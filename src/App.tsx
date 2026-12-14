@@ -469,14 +469,30 @@ function AppShell() {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser && fbUser.emailVerified) {
         try {
-          const synced = await syncSignedInUserProfile(fbUser);
+          let displayName = (fbUser.displayName || 'عضو سَمَر').trim().slice(0, 50);
+          let handle = (fbUser.email?.split('@')[0] || `samar_${fbUser.uid.slice(0, 6)}`)
+            .replace(/[^a-zA-Z0-9_.]/g, '')
+            .slice(0, 32) || 'samar.user';
+          let avatarUrl = (fbUser.photoURL || '').slice(0, 500);
+          let bio = 'مستمع ومتفاعل في غرف سَمَر الصوتية';
+
+          try {
+            const synced = await syncSignedInUserProfile(fbUser);
+            displayName = synced.displayName;
+            handle = synced.handle;
+            avatarUrl = synced.avatarUrl;
+            bio = synced.bio;
+          } catch {
+            // Firestore is optional when using MongoDB backend + custom Firebase Auth project
+          }
+
           const sessionRes = await syncSessionApi({
             uid: fbUser.uid,
-            displayName: synced.displayName,
-            handle: synced.handle,
-            avatarUrl: synced.avatarUrl,
+            displayName,
+            handle,
+            avatarUrl,
             email: fbUser.email || undefined,
-            bio: synced.bio,
+            bio,
           });
           setCurrentUser((prev) => ({ ...prev, ...sessionRes.user }));
           setIsFirebaseSignedIn(true);

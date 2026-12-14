@@ -327,6 +327,47 @@ async function startServer(): Promise<void> {
     });
   });
 
+  app.get('/api/config/public', (_req, res) => {
+    const apiKey = String(
+      process.env.VITE_FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || ''
+    ).trim();
+    const authDomain = String(
+      process.env.VITE_FIREBASE_AUTH_DOMAIN || process.env.FIREBASE_AUTH_DOMAIN || ''
+    ).trim();
+    const projectId = String(
+      process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || ''
+    ).trim();
+    const appId = String(
+      process.env.VITE_FIREBASE_APP_ID || process.env.FIREBASE_APP_ID || ''
+    ).trim();
+    const storageBucket = String(
+      process.env.VITE_FIREBASE_STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || ''
+    ).trim();
+    const messagingSenderId = String(
+      process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || process.env.FIREBASE_MESSAGING_SENDER_ID || ''
+    ).trim();
+    const firestoreDatabaseId = String(
+      process.env.VITE_FIREBASE_DATABASE_ID || process.env.FIREBASE_DATABASE_ID || ''
+    ).trim();
+
+    const hasCustom = Boolean(apiKey && authDomain && projectId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      firebase: hasCustom
+        ? {
+            apiKey,
+            authDomain,
+            projectId,
+            appId: appId || undefined,
+            storageBucket: storageBucket || `${projectId}.firebasestorage.app`,
+            messagingSenderId: messagingSenderId || undefined,
+            firestoreDatabaseId: firestoreDatabaseId || '(default)',
+          }
+        : null,
+    });
+  });
+
   app.post('/api/auth/session', (req: Request, res: Response) => {
     try {
       const { uid, displayName, handle, avatarUrl, email, bio } = req.body as Record<string, string>;
