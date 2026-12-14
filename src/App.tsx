@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from 'firebase/auth';
 import {
   Bell,
   Coins,
@@ -14,7 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { auth, googleProvider } from './firebase';
+import { auth, firebaseProjectId, googleProvider } from './firebase';
 import {
   COMMUNITY_USERS,
   createDefaultGuestUser,
@@ -71,11 +77,13 @@ import {
   hydrateGiftMediaApi,
   hydratePersistenceApi,
   joinGameApi,
+  loginWithEmailApi,
   markNotificationsReadApi,
   moderateMemberApi,
   performGameActionApi,
   purchaseThemeApi,
   purchaseVipApi,
+  registerWithEmailApi,
   requestMicApi,
   respondFriendRequestApi,
   sendDirectMessageApi,
@@ -442,6 +450,19 @@ function AppShell() {
     setAdminToken('');
     void loadBootstrap(activeUid);
   }, [activeUid, loadBootstrap]);
+
+  useEffect(() => {
+    void getRedirectResult(auth).catch((err: unknown) => {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAuthError(
+          `النطاق (${host}) غير مصرح به في مشروع Firebase (${firebaseProjectId}). تأكد من إضافة "${host}" في Authorized domains لهذا المشروع، أو استخدم تسجيل الدخول بالبريد الإلكتروني أدناه.`
+        );
+      }
+    });
+  }, []);
 
   // Firebase Auth listener (merges Google account cleanly into backend session)
   useEffect(() => {
@@ -1357,13 +1378,58 @@ function AppShell() {
     try {
       await signInWithPopup(auth, googleProvider);
       showToast('تم تسجيل الدخول بحساب Google بنجاح');
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'تعذر تسجيل الدخول.');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : 'تعذر تسجيل الدخول.';
+      if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirErr) {
+          const redirMsg = redirErr instanceof Error ? redirErr.message : msg;
+          setAuthError(redirMsg);
+          return;
+        }
+      }
+      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAuthError(
+          `النطاق (${host}) غير مصرح به في مشروع Firebase (${firebaseProjectId}). أضف "${host}" إلى Authorized domains في هذا المشروع أو استخدم الدخول بالبريد الإلكتروني أدناه.`
+        );
+        return;
+      }
+      setAuthError(msg);
     }
   };
 
+  const handleEmailRegister = async (displayName: string, email: string, password: string) => {
+    setAuthError('');
+    const res = await registerWithEmailApi({ displayName, email, password });
+    if (activeRoomId) {
+      handleLeaveRoom();
+    }
+    setAdminToken('');
+    setCurrentUser(res.user);
+    saveActiveUid(res.user.uid);
+    setActiveUid(res.user.uid);
+    showToast('تم إنشاء الحساب وتسجيل الدخول بنجاح');
+  };
+
+  const handleEmailLogin = async (email: string, password: string) => {
+    setAuthError('');
+    const res = await loginWithEmailApi({ email, password });
+    if (activeRoomId) {
+      handleLeaveRoom();
+    }
+    setAdminToken('');
+    setCurrentUser(res.user);
+    saveActiveUid(res.user.uid);
+    setActiveUid(res.user.uid);
+    showToast('تم تسجيل الدخول بنجاح');
+  };
+
   const handleSignOut = async () => {
-    await signOut(auth);
+    await signOut(auth).catch(() => {});
     setIsFirebaseSignedIn(false);
     setAdminToken('');
     saveActiveUid('guest_samar_user');
@@ -1591,13 +1657,15 @@ function AppShell() {
                   currentUser={currentUser}
                   ownedRooms={ownedRooms}
                   giftCatalog={giftCatalog}
-                  isFirebaseSignedIn={isFirebaseSignedIn}
+                  isFirebaseSignedIn={isFirebaseSignedIn || activeUid.startsWith('user_')}
                   authError={authError}
                   transactions={walletTransactions}
                   dailyClaimed={dailyClaimed}
                   giftPreferences={giftPreferences}
                   onUpdateGiftPreferences={handleUpdateGiftPreferences}
                   onGoogleSignIn={handleGoogleSignIn}
+                  onEmailLogin={handleEmailLogin}
+                  onEmailRegister={handleEmailRegister}
                   onSignOut={handleSignOut}
                   onSwitchAccount={handleSwitchAccount}
                   onOpenAdminDashboard={

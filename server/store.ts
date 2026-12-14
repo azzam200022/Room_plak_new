@@ -134,6 +134,15 @@ export interface PersistedStore {
   idempotencyKeys: string[];
   unlockedRoomsByUser: Record<string, string[]>;
   adminPasscodeHash?: string;
+  userCredentials?: Record<
+    string,
+    {
+      uid: string;
+      email: string;
+      passwordHash: string;
+      createdAt: number;
+    }
+  >;
   deletedRoomIds?: string[];
   deletedGiftIds?: string[];
 }
@@ -259,6 +268,7 @@ function createSeedStore(): PersistedStore {
     activeGameIdByRoom: {},
     idempotencyKeys: [],
     unlockedRoomsByUser: {},
+    userCredentials: {},
     deletedRoomIds: [],
     deletedGiftIds: [],
   };
@@ -269,6 +279,7 @@ class SawtnaStore {
   private saveTimer: NodeJS.Timeout | null = null;
   private idempotencySet: Set<string>;
   private adminPinAttempts = new Map<string, { count: number; resetAt: number }>();
+  private loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
   constructor() {
     this.data = this.loadFromDisk();
@@ -354,6 +365,7 @@ class SawtnaStore {
     parsed.deletedRoomIds = parsed.deletedRoomIds ?? [];
     parsed.deletedGiftIds = parsed.deletedGiftIds ?? [];
     parsed.idempotencyKeys = parsed.idempotencyKeys ?? [];
+    parsed.userCredentials = parsed.userCredentials ?? {};
     return parsed;
   }
 
@@ -778,6 +790,114 @@ class SawtnaStore {
     this.data.notificationsByUser[uid] = createInitialNotifications(uid);
     this.scheduleSave();
     return created;
+  }
+
+  registerWithEmail(input: {
+    email: string;
+    password: string;
+    displayName: string;
+  }): { ok: boolean; status?: number; user?: UserProfile; error?: string } {
+    const email = String(input.email || '').trim().toLowerCase();
+    const password = String(input.password || '');
+    const displayName = String(input.displayName || '').trim();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+      return { ok: false, status: 400, error: 'يرجى إدخال بريد إلكتروني صحيح.' };
+    }
+    if (displayName.length < 2 || displayName.length > 50) {
+      return { ok: false, status: 400, error: 'الاسم يجب أن يكون بين حرفين و50 حرفاً.' };
+    }
+    if (password.length < 6 || password.length > 128) {
+      return { ok: false, status: 400, error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.' };
+    }
+
+    const creds = this.data.userCredentials ?? {};
+    if (creds[email]) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'هذا البريد الإلكتروني مسجل مسبقاً. يمكنك تسجيل الدخول مباشرة.',
+      };
+    }
+
+    const existingEmailOwner = Object.values(this.data.userEmails).some(
+      (e) => e.toLowerCase() === email
+    );
+    if (email === this.getPrimaryOwnerEmail() || existingEmailOwner) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'هذا البريد مرتبط بحساب قائم. استخدم تسجيل الدخول بحساب Google أو بريداً آخر.',
+      };
+    }
+
+    const uid = `user_${randomBytes(6).toString('hex')}`;
+    const handleBase = email.split('@')[0].replace(/[^a-zA-Z0-9_.]/g, '').slice(0, 20) || 'sawtna';
+    const user = this.identifyOrSyncUser({
+      uid,
+      displayName,
+      handle: `${handleBase}_${uid.slice(-4)}`,
+      email,
+      bio: 'عضو مسجل في منصة سَمَر الصوتية',
+    });
+
+    this.data.userCredentials = {
+      ...creds,
+      [email]: {
+        uid,
+        email,
+        passwordHash: hashPassword(password),
+        createdAt: Date.now(),
+      },
+    };
+    this.persistNow();
+    return { ok: true, user: this.decorateUser(user) };
+  }
+
+  loginWithEmail(input: {
+    email: string;
+    password: string;
+  }): { ok: boolean; status?: number; user?: UserProfile; error?: string } {
+    const email = String(input.email || '').trim().toLowerCase();
+    const password = String(input.password || '');
+
+    if (!email || !password) {
+      return { ok: false, status: 400, error: 'البريد الإلكتروني وكلمة المرور مطلوبان.' };
+    }
+
+    const now = Date.now();
+    const attempt = this.loginAttempts.get(email);
+    if (attempt && attempt.resetAt > now && attempt.count >= 6) {
+      const waitSec = Math.ceil((attempt.resetAt - now) / 1000);
+      return {
+        ok: false,
+        status: 429,
+        error: `محاولات متكررة كثيرة. يرجى الانتظار ${waitSec} ثانية.`,
+      };
+    }
+
+    const cred = this.data.userCredentials?.[email];
+    if (!cred || !verifyPasswordHash(password, cred.passwordHash)) {
+      const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+      this.loginAttempts.set(email, {
+        count: nextCount,
+        resetAt: attempt && attempt.resetAt > now ? attempt.resetAt : now + 60_000,
+      });
+      return { ok: false, status: 401, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
+    }
+
+    const existing = this.data.users[cred.uid];
+    if (!existing) {
+      return { ok: false, status: 404, error: 'لم يتم العثور على بيانات الحساب.' };
+    }
+    if (existing.isBanned) {
+      return { ok: false, status: 403, error: 'تم حظر هذا الحساب من دخول المنصة.' };
+    }
+
+    this.loginAttempts.delete(email);
+    existing.isOnline = true;
+    this.scheduleSave();
+    return { ok: true, user: this.decorateUser(existing) };
   }
 
   getBootstrap(uid: string) {

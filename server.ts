@@ -341,6 +341,33 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.post('/api/auth/register', (req: Request, res: Response) => {
+    const { email, password, displayName } = (req.body || {}) as Record<string, string>;
+    const result = sawtnaStore.registerWithEmail({
+      email: email || '',
+      password: password || '',
+      displayName: displayName || '',
+    });
+    if (!result.ok || !result.user) {
+      res.status(result.status || 400).json(result);
+      return;
+    }
+    res.json({ ok: true, user: result.user });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const { email, password } = (req.body || {}) as Record<string, string>;
+    const result = sawtnaStore.loginWithEmail({
+      email: email || '',
+      password: password || '',
+    });
+    if (!result.ok || !result.user) {
+      res.status(result.status || 401).json(result);
+      return;
+    }
+    res.json({ ok: true, user: result.user });
+  });
+
   app.get('/api/bootstrap', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const data = sawtnaStore.getBootstrap(uid);

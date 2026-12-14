@@ -40,6 +40,8 @@ interface ProfileViewProps {
   giftPreferences: GiftPreferences;
   onUpdateGiftPreferences: (next: GiftPreferences) => void;
   onGoogleSignIn: () => Promise<void>;
+  onEmailLogin?: (email: string, password: string) => Promise<void>;
+  onEmailRegister?: (displayName: string, email: string, password: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onSwitchAccount?: (uid: string) => void;
   onOpenAdminDashboard?: () => void;
@@ -73,6 +75,8 @@ export function ProfileView({
   giftPreferences,
   onUpdateGiftPreferences,
   onGoogleSignIn,
+  onEmailLogin,
+  onEmailRegister,
   onSignOut,
   onSwitchAccount,
   onOpenAdminDashboard,
@@ -90,6 +94,12 @@ export function ProfileView({
   const [validationError, setValidationError] = useState('');
   const [showAllTransactions, setShowAllTransactions] = useState(false);
   const [showDemoSwitcher, setShowDemoSwitcher] = useState(false);
+  const [emailAuthMode, setEmailAuthMode] = useState<'login' | 'register'>('login');
+  const [authDisplayName, setAuthDisplayName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [emailAuthError, setEmailAuthError] = useState('');
+  const [emailAuthSubmitting, setEmailAuthSubmitting] = useState(false);
 
   const visibleTransactions = showAllTransactions ? transactions : transactions.slice(0, 6);
   const levelProgressPct = Math.min(
@@ -581,7 +591,7 @@ export function ProfileView({
             </button>
           </div>
 
-          <div className="border-t border-white/10 pt-3">
+          <div className="border-t border-white/10 pt-3 space-y-3">
             {isFirebaseSignedIn ? (
               <button
                 type="button"
@@ -589,19 +599,114 @@ export function ProfileView({
                 className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/12 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
               >
                 <LogOut className="h-4 w-4" aria-hidden="true" />
-                <span>تسجيل الخروج من Google</span>
+                <span>تسجيل الخروج</span>
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => void onGoogleSignIn()}
-                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-100 via-white to-amber-50 text-xs font-bold text-[#090712] hover:brightness-95"
-              >
-                <LogIn className="h-4 w-4" aria-hidden="true" />
-                <span>تسجيل الدخول والمزامنة عبر Google</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void onGoogleSignIn()}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-100 via-white to-amber-50 text-xs font-bold text-[#090712] hover:brightness-95"
+                >
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                  <span>تسجيل الدخول والمزامنة عبر Google</span>
+                </button>
+                {authError && (
+                  <p className="rounded-xl border border-rose-500/25 bg-rose-500/10 p-2.5 text-[11px] leading-relaxed text-rose-200">
+                    {authError}
+                  </p>
+                )}
+
+                {(onEmailLogin || onEmailRegister) && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setEmailAuthError('');
+                      setEmailAuthSubmitting(true);
+                      try {
+                        if (emailAuthMode === 'register' && onEmailRegister) {
+                          await onEmailRegister(authDisplayName, authEmail, authPassword);
+                        } else if (onEmailLogin) {
+                          await onEmailLogin(authEmail, authPassword);
+                        }
+                        setAuthPassword('');
+                      } catch (err) {
+                        setEmailAuthError(
+                          err instanceof Error ? err.message : 'تعذر إتمام العملية.'
+                        );
+                      } finally {
+                        setEmailAuthSubmitting(false);
+                      }
+                    }}
+                    className="space-y-2.5 rounded-2xl border border-white/10 bg-[#120F24] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-white">
+                        {emailAuthMode === 'login'
+                          ? 'الدخول بالبريد الإلكتروني'
+                          : 'إنشاء حساب جديد'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmailAuthMode((m) => (m === 'login' ? 'register' : 'login'));
+                          setEmailAuthError('');
+                        }}
+                        className="text-[11px] font-semibold text-amber-300 hover:text-amber-200"
+                      >
+                        {emailAuthMode === 'login' ? 'إنشاء حساب جديد' : 'لديك حساب؟ دخول'}
+                      </button>
+                    </div>
+
+                    {emailAuthMode === 'register' && (
+                      <input
+                        type="text"
+                        value={authDisplayName}
+                        onChange={(e) => setAuthDisplayName(e.target.value)}
+                        placeholder="الاسم المعروض"
+                        required
+                        minLength={2}
+                        maxLength={50}
+                        className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                      />
+                    )}
+                    <input
+                      type="email"
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      placeholder="البريد الإلكتروني"
+                      required
+                      dir="ltr"
+                      className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      placeholder="كلمة المرور (6 أحرف فأكثر)"
+                      required
+                      minLength={6}
+                      dir="ltr"
+                      className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                    />
+                    {emailAuthError && (
+                      <p className="text-[11px] text-rose-300">{emailAuthError}</p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={emailAuthSubmitting}
+                      className="luxe-gold-btn min-h-[40px] w-full rounded-xl text-xs font-extrabold disabled:opacity-60"
+                    >
+                      {emailAuthSubmitting
+                        ? 'جاري التنفيذ...'
+                        : emailAuthMode === 'login'
+                          ? 'تسجيل الدخول بالبريد'
+                          : 'إنشاء الحساب والدخول'}
+                    </button>
+                  </form>
+                )}
+              </>
             )}
-            {authError && <p className="mt-2 text-xs text-rose-300">{authError}</p>}
           </div>
 
           {onSwitchAccount && (

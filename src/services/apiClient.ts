@@ -68,6 +68,27 @@ export function syncSessionApi(payload: {
   });
 }
 
+export function registerWithEmailApi(payload: {
+  displayName: string;
+  email: string;
+  password: string;
+}): Promise<{ ok: true; user: UserProfile }> {
+  return apiFetch('/api/auth/register', 'guest_samar_user', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginWithEmailApi(payload: {
+  email: string;
+  password: string;
+}): Promise<{ ok: true; user: UserProfile }> {
+  return apiFetch('/api/auth/login', 'guest_samar_user', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function updateProfileApi(uid: string, displayName: string, bio: string): Promise<{ ok: true; user: UserProfile }> {
   return apiFetch('/api/profile', uid, {
     method: 'PATCH',
