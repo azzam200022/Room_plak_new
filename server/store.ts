@@ -1,0 +1,2922 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import type {
+  AppNotification,
+  AuditLogEntry,
+  AudioConnectionStatus,
+  DirectMessage,
+  FriendshipRecord,
+  GiftEvent,
+  GiftItem,
+  MicRequestItem,
+  ModerationReport,
+  ModeratorPermission,
+  RoomCategory,
+  RoomGamePlayer,
+  RoomGameState,
+  RoomGameType,
+  RoomLanguage,
+  RoomMemberInfo,
+  RoomMessage,
+  RoomPrivacy,
+  UserProfile,
+  VoiceRoom,
+  WalletTransaction,
+} from '../src/types.ts';
+import { GIFT_REGISTRY } from '../src/data/giftRegistry.ts';
+import {
+  buildEmptySeats,
+  COMMUNITY_USERS,
+  createDefaultGuestUser,
+  createInitialFriendships,
+  createInitialNotifications,
+  INITIAL_DIRECT_MESSAGES,
+  INITIAL_MESSAGES_BY_ROOM,
+  INITIAL_ROOMS,
+  INITIAL_WALLET_TRANSACTIONS,
+} from '../src/data/seedData.ts';
+import { ROOM_THEMES_CATALOG, VIP_PACKAGES } from '../src/data/themesRegistry.ts';
+import {
+  ROOM_SEAT_TIERS,
+  calculateRoomLevelFromXp,
+  getInitialRoomProgressForSeats,
+  getRoomLevelDef,
+  getRoomSeatLimitError,
+} from '../src/utils/roomLevels.ts';
+import { sanitizeReplyTarget } from '../src/utils/chatMessageHelpers.ts';
+import { lockAllEmptySeatsInList, unlockAllSeatsInList } from '../src/utils/roomLogic.ts';
+import {
+  calculateGiftSplit,
+  isUserPresentInRoom,
+  resolveGiftSectionByValue,
+} from '../src/utils/giftCatalogUtils.ts';
+import {
+  applyGameAction,
+  createRoomGame,
+  joinRoomGame,
+  sanitizeGameForViewer,
+  startRoomGame,
+} from './gameEngines.ts';
+import {
+  collectGiftUploadUrls,
+  collectRoomUploadUrls,
+  extractPersistableGiftChanges,
+  mergeGiftCatalogSnapshots,
+  mergeRoomsSnapshots,
+} from '../src/utils/persistenceSync.ts';
+import {
+  initMongo,
+  isMongoConnected,
+  loadStoreFromMongo,
+  queueSaveStoreToMongo,
+  saveStoreToMongoNow,
+} from './mongo.ts';
+
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const STORE_FILE = path.join(DATA_DIR, 'sawtna-store.json');
+
+export const DEFAULT_PRIMARY_OWNER_EMAIL = 'zzam8160@gmail.com';
+export const ADMIN_EMAILS = new Set([DEFAULT_PRIMARY_OWNER_EMAIL]);
+
+function validateMediaUrlInput(raw: unknown): { valid: boolean; value?: string } {
+  if (raw === undefined) return { valid: true, value: undefined };
+  if (typeof raw !== 'string') return { valid: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true, value: '' };
+  if (trimmed.length > 600 || /[\s\\]/.test(trimmed) || trimmed.includes('..')) {
+    return { valid: false };
+  }
+  if (trimmed.startsWith('/')) {
+    if (/^\/(uploads|assets|src\/assets)\/[a-zA-Z0-9_.\-\/]+$/.test(trimmed)) {
+      return { valid: true, value: trimmed };
+    }
+    return { valid: false };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { valid: false };
+    }
+    return { valid: true, value: parsed.toString() };
+  } catch {
+    return { valid: false };
+  }
+}
+
+const DEFAULT_MOD_PERMISSIONS: ModeratorPermission[] = [
+  'mute_speakers',
+  'kick_users',
+  'lock_seats',
+  'manage_mic_requests',
+  'manage_messages',
+];
+
+export interface PersistedStore {
+  primaryOwnerEmail?: string;
+  users: Record<string, UserProfile>;
+  userEmails: Record<string, string>;
+  rooms: Record<string, VoiceRoom>;
+  roomPasswordHashes: Record<string, string>;
+  messagesByRoom: Record<string, RoomMessage[]>;
+  giftCatalog: GiftItem[];
+  categories: Exclude<RoomCategory, 'الكل'>[];
+  giftEvents: GiftEvent[];
+  walletTransactionsByUser: Record<string, WalletTransaction[]>;
+  dailyClaimDates: Record<string, string>;
+  friendships: FriendshipRecord[];
+  directMessages: DirectMessage[];
+  notificationsByUser: Record<string, AppNotification[]>;
+  reports: ModerationReport[];
+  auditLogs: AuditLogEntry[];
+  gamesById: Record<string, RoomGameState>;
+  activeGameIdByRoom: Record<string, string>;
+  idempotencyKeys: string[];
+  unlockedRoomsByUser: Record<string, string[]>;
+  adminPasscodeHash?: string;
+  deletedRoomIds?: string[];
+  deletedGiftIds?: string[];
+}
+
+const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
+const ADMIN_SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET || randomBytes(32).toString('hex');
+
+function signAdminSession(uid: string, expiresAt: number): string {
+  const payload = `${uid}:${expiresAt}`;
+  const sig = createHmac('sha256', ADMIN_SESSION_SECRET).update(payload).digest('hex');
+  return `${uid}.${expiresAt}.${sig}`;
+}
+
+function verifySecretConstantTime(candidate: string, expected: string): boolean {
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString('hex');
+  const derived = scryptSync(password, salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordHash(password: string, storedHash: string): boolean {
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex) return false;
+  const candidate = scryptSync(password, salt, 32);
+  const target = Buffer.from(keyHex, 'hex');
+  if (candidate.length !== target.length) return false;
+  return timingSafeEqual(candidate, target);
+}
+
+function createSeedStore(): PersistedStore {
+  const guest = createDefaultGuestUser();
+  const adminAccount: UserProfile = {
+    uid: 'admin_zzam',
+    displayName: 'إدارة صَوتنا',
+    handle: 'sawtna.admin',
+    avatarUrl: COMMUNITY_USERS[0].avatarUrl,
+    bio: 'المشرف العام لمنصة صَوتنا الصوتية',
+    coins: 95000,
+    totalGiftsSent: 15000,
+    totalGiftsReceived: 22000,
+    level: 50,
+    vipTier: 'royal',
+    isAdmin: true,
+    isPrimaryOwner: true,
+    hasUnlimitedCoins: true,
+    ownedThemes: ROOM_THEMES_CATALOG.map((t) => t.id),
+    favoriteRoomIds: ['room_oud_night'],
+    isOnline: true,
+  };
+
+  const users: Record<string, UserProfile> = {
+    [guest.uid]: guest,
+    [adminAccount.uid]: adminAccount,
+  };
+  for (const u of COMMUNITY_USERS) {
+    users[u.uid] = {
+      ...u,
+      ownedThemes: ['theme_royal_spotlight', 'theme_velvet_oud', 'theme_violet_aurora'],
+      favoriteRoomIds: [],
+    };
+  }
+
+  const rooms: Record<string, VoiceRoom> = {};
+  for (const r of INITIAL_ROOMS) {
+    rooms[r.id] = r;
+  }
+
+  return {
+    primaryOwnerEmail: DEFAULT_PRIMARY_OWNER_EMAIL,
+    users,
+    userEmails: {
+      [adminAccount.uid]: DEFAULT_PRIMARY_OWNER_EMAIL,
+    },
+    rooms,
+    roomPasswordHashes: {
+      room_vip_private_club: hashPassword('1234'),
+    },
+    messagesByRoom: { ...INITIAL_MESSAGES_BY_ROOM },
+    giftCatalog: [...GIFT_REGISTRY],
+    categories: ['موسيقى وطرب', 'دردشة', 'ألعاب', 'شعر وثقافة', 'تقنية وريادة'],
+    giftEvents: [],
+    walletTransactionsByUser: {
+      [guest.uid]: [...INITIAL_WALLET_TRANSACTIONS],
+    },
+    dailyClaimDates: {},
+    friendships: createInitialFriendships(guest.uid),
+    directMessages: [...INITIAL_DIRECT_MESSAGES],
+    notificationsByUser: {
+      [guest.uid]: createInitialNotifications(guest.uid),
+    },
+    reports: [
+      {
+        id: 'rep_seed_1',
+        reporterId: 'member_faisal',
+        reporterName: 'فيصل السبيعي',
+        targetType: 'room',
+        targetId: 'room_vip_private_club',
+        targetLabel: 'نادي كبار الشخصيات المغلق',
+        roomId: 'room_vip_private_club',
+        reason: 'مراجعة عنوان الغرفة والوصف للتأكد من المطابقة',
+        status: 'open',
+        createdAt: Date.now() - 1000 * 60 * 35,
+      },
+    ],
+    auditLogs: [
+      {
+        id: 'audit_seed_1',
+        actorUid: adminAccount.uid,
+        actorName: adminAccount.displayName,
+        action: 'تأسيس المنصة',
+        target: 'نظام الغرف والألعاب صَوتنا',
+        createdAt: Date.now() - 1000 * 60 * 120,
+      },
+    ],
+    gamesById: {},
+    activeGameIdByRoom: {},
+    idempotencyKeys: [],
+    unlockedRoomsByUser: {},
+    deletedRoomIds: [],
+    deletedGiftIds: [],
+  };
+}
+
+class SawtnaStore {
+  private data: PersistedStore;
+  private saveTimer: NodeJS.Timeout | null = null;
+  private idempotencySet: Set<string>;
+  private adminPinAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  constructor() {
+    this.data = this.loadFromDisk();
+    this.idempotencySet = new Set(this.data.idempotencyKeys);
+  }
+
+  private normalizeRoom(room: VoiceRoom): VoiceRoom {
+    const seatMin = getInitialRoomProgressForSeats(room.maxSeats || 8);
+    const existingXp = typeof room.roomXp === 'number' ? room.roomXp : room.giftCoinsTotal ?? 0;
+    const effectiveXp = Math.max(seatMin.roomXp, existingXp);
+    const levelInfo = calculateRoomLevelFromXp(effectiveXp);
+    return {
+      ...room,
+      roomLevel: room.roomLevel ? Math.max(room.roomLevel, levelInfo.level) : levelInfo.level,
+      roomXp: effectiveXp,
+      maxListeners:
+        room.maxListeners ??
+        Math.max(levelInfo.maxListenersAllowed, (room.listenerCount ?? 0) + 10),
+      micAccessMode: room.micAccessMode ?? 'open',
+      isPermanent: room.isPermanent ?? true,
+    };
+  }
+
+  private normalizeLoadedStore(parsed: PersistedStore): PersistedStore {
+    parsed.primaryOwnerEmail =
+      (parsed.primaryOwnerEmail || DEFAULT_PRIMARY_OWNER_EMAIL).trim().toLowerCase() ||
+      DEFAULT_PRIMARY_OWNER_EMAIL;
+    ADMIN_EMAILS.clear();
+    ADMIN_EMAILS.add(parsed.primaryOwnerEmail);
+    parsed.userEmails = parsed.userEmails ?? {};
+    if (
+      parsed.primaryOwnerEmail === DEFAULT_PRIMARY_OWNER_EMAIL &&
+      parsed.users['admin_zzam'] &&
+      !parsed.userEmails['admin_zzam']
+    ) {
+      parsed.userEmails['admin_zzam'] = DEFAULT_PRIMARY_OWNER_EMAIL;
+    }
+    for (const [uid, email] of Object.entries(parsed.userEmails)) {
+      const isOwner = email.toLowerCase() === parsed.primaryOwnerEmail;
+      if (parsed.users[uid]) {
+        if (isOwner) {
+          parsed.users[uid].isAdmin = true;
+          parsed.users[uid].isPrimaryOwner = true;
+          parsed.users[uid].hasUnlimitedCoins = true;
+          parsed.users[uid].vipTier = 'royal';
+          parsed.users[uid].isBanned = false;
+          parsed.users[uid].ownedThemes = ROOM_THEMES_CATALOG.map((t) => t.id);
+        } else {
+          parsed.users[uid].isPrimaryOwner = false;
+          parsed.users[uid].hasUnlimitedCoins = false;
+        }
+      }
+    }
+    for (const id of Object.keys(parsed.rooms)) {
+      parsed.rooms[id] = this.normalizeRoom(parsed.rooms[id]);
+    }
+    // Merge updated GIFT_REGISTRY into persisted catalog while preserving admin edits and custom gifts
+    const existingById = new Map((parsed.giftCatalog ?? []).map((g) => [g.id, g]));
+    const registryIds = new Set(GIFT_REGISTRY.map((g) => g.id));
+    const mergedCatalog: GiftItem[] = GIFT_REGISTRY.map((regGift) => {
+      const saved = existingById.get(regGift.id);
+      if (!saved) return regGift;
+      return {
+        ...regGift,
+        name: saved.name || regGift.name,
+        subtitle: saved.subtitle ?? regGift.subtitle,
+        price: typeof saved.price === 'number' && saved.price > 0 ? saved.price : regGift.price,
+        tier: saved.tier || regGift.tier,
+        displayMode: saved.displayMode || regGift.displayMode,
+        accentHex: saved.accentHex || regGift.accentHex,
+        imageUrl: saved.imageUrl !== undefined ? saved.imageUrl : regGift.imageUrl,
+        videoUrl: saved.videoUrl !== undefined ? saved.videoUrl : regGift.videoUrl,
+        enabled: saved.enabled !== false,
+      };
+    });
+    const deletedGiftSet = new Set(parsed.deletedGiftIds ?? []);
+    for (const saved of parsed.giftCatalog ?? []) {
+      if (!registryIds.has(saved.id) && !deletedGiftSet.has(saved.id)) {
+        mergedCatalog.push(saved);
+      }
+    }
+    parsed.giftCatalog = mergedCatalog;
+    parsed.deletedRoomIds = parsed.deletedRoomIds ?? [];
+    parsed.deletedGiftIds = parsed.deletedGiftIds ?? [];
+    parsed.idempotencyKeys = parsed.idempotencyKeys ?? [];
+    return parsed;
+  }
+
+  private loadFromDisk(): PersistedStore {
+    try {
+      if (fs.existsSync(STORE_FILE)) {
+        const raw = fs.readFileSync(STORE_FILE, 'utf8');
+        const parsed = JSON.parse(raw) as PersistedStore;
+        if (parsed && parsed.rooms && parsed.users) {
+          return this.normalizeLoadedStore(parsed);
+        }
+      }
+    } catch {
+      // Fallback to fresh seed store if file is unreadable
+    }
+    const seed = createSeedStore();
+    this.persistToDisk(seed);
+    return seed;
+  }
+
+  private persistToDisk(target: PersistedStore = this.data): void {
+    try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      const tmp = `${STORE_FILE}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(target), 'utf8');
+      fs.renameSync(tmp, STORE_FILE);
+    } catch {
+      // Ignore write error in read-only environments
+    }
+  }
+
+  private persistNow(target: PersistedStore = this.data): void {
+    this.persistToDisk(target);
+    if (isMongoConnected()) {
+      queueSaveStoreToMongo(structuredClone(target));
+    }
+  }
+
+  async initPersistence(): Promise<void> {
+    const mongoReady = await initMongo();
+    if (!mongoReady) return;
+
+    const remoteStore = await loadStoreFromMongo();
+    if (remoteStore && remoteStore.rooms && remoteStore.users) {
+      this.data = this.normalizeLoadedStore(remoteStore);
+      this.idempotencySet = new Set(this.data.idempotencyKeys);
+      this.persistToDisk(this.data);
+      console.log('[MongoDB] Loaded persisted application state from MongoDB');
+    } else {
+      await saveStoreToMongoNow(structuredClone(this.data));
+      console.log('[MongoDB] Initialized new MongoDB database with seed data');
+    }
+  }
+
+  async flushPersistence(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.data.idempotencyKeys = Array.from(this.idempotencySet).slice(-2000);
+    this.persistToDisk(this.data);
+    if (isMongoConnected()) {
+      await saveStoreToMongoNow(structuredClone(this.data));
+    }
+  }
+
+  private scheduleSave(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.data.idempotencyKeys = Array.from(this.idempotencySet).slice(-2000);
+      this.persistNow();
+    }, 120);
+  }
+
+  private consumeIdempotency(key?: string): boolean {
+    if (!key) return true;
+    if (this.idempotencySet.has(key)) return false;
+    this.idempotencySet.add(key);
+    if (this.idempotencySet.size > 2000) {
+      const oldest = this.idempotencySet.values().next().value;
+      if (oldest) this.idempotencySet.delete(oldest);
+    }
+    return true;
+  }
+
+  getPrimaryOwnerEmail(): string {
+    return (this.data.primaryOwnerEmail || DEFAULT_PRIMARY_OWNER_EMAIL).toLowerCase();
+  }
+
+  isAppAdmin(uid: string): boolean {
+    const u = this.data.users[uid];
+    const email = (this.data.userEmails[uid] ?? '').toLowerCase();
+    const primaryEmail = this.getPrimaryOwnerEmail();
+    return Boolean(!u?.isBanned && (u?.isAdmin || email === primaryEmail));
+  }
+
+  private isPrimaryAdmin(uid: string): boolean {
+    const primaryEmail = this.getPrimaryOwnerEmail();
+    const email = (this.data.userEmails[uid] ?? '').toLowerCase();
+    if (email && email === primaryEmail) return true;
+    return uid === 'admin_zzam' && primaryEmail === DEFAULT_PRIMARY_OWNER_EMAIL;
+  }
+
+  private decorateUser(user: UserProfile): UserProfile {
+    const isOwner = this.isPrimaryAdmin(user.uid);
+    if (!isOwner) {
+      return {
+        ...user,
+        isPrimaryOwner: false,
+        hasUnlimitedCoins: false,
+      };
+    }
+    return {
+      ...user,
+      isAdmin: true,
+      isPrimaryOwner: true,
+      hasUnlimitedCoins: true,
+      vipTier: 'royal',
+      isBanned: false,
+      ownedThemes: ROOM_THEMES_CATALOG.map((t) => t.id),
+    };
+  }
+
+  private decorateRoom(room: VoiceRoom): VoiceRoom {
+    return {
+      ...room,
+      seats: room.seats.map((s) =>
+        s.occupiedByUid
+          ? { ...s, isPrimaryOwner: this.isPrimaryAdmin(s.occupiedByUid) }
+          : { ...s, isPrimaryOwner: false }
+      ),
+      members: room.members?.map((m) => ({
+        ...m,
+        isPrimaryOwner: this.isPrimaryAdmin(m.uid),
+      })),
+      listeners: room.listeners.map((l) => this.decorateUser(l)),
+    };
+  }
+
+  getAdminSecurityStatus(uid: string): {
+    isAdmin: boolean;
+    hasConfiguredPin: boolean;
+    source: 'env' | 'claimed' | 'unset';
+  } {
+    const isAdmin = this.isAppAdmin(uid);
+    const envPin = (process.env.ADMIN_PASSCODE || '').trim();
+    if (envPin.length > 0) {
+      return { isAdmin, hasConfiguredPin: true, source: 'env' };
+    }
+    if (this.data.adminPasscodeHash) {
+      return { isAdmin, hasConfiguredPin: true, source: 'claimed' };
+    }
+    return { isAdmin, hasConfiguredPin: false, source: 'unset' };
+  }
+
+  setupAdminPin(
+    uid: string,
+    pin: string
+  ): { ok: boolean; token?: string; expiresAt?: number; error?: string } {
+    if (!this.isAppAdmin(uid)) {
+      return { ok: false, error: 'صلاحيات المشرف العام مطلوبة.' };
+    }
+    if ((process.env.ADMIN_PASSCODE || '').trim() || this.data.adminPasscodeHash) {
+      return { ok: false, error: 'تم إعداد رمز أمان الإدارة مسبقاً.' };
+    }
+    const clean = pin.trim();
+    if (clean.length < 4 || clean.length > 32) {
+      return { ok: false, error: 'رمز الأمان يجب أن يكون بين 4 و 32 حرفاً أو رقماً.' };
+    }
+    this.data.adminPasscodeHash = hashPassword(clean);
+    this.pushAudit(uid, 'تعيين رمز أمان الإدارة', 'حماية لوحة التحكم');
+    this.persistNow();
+    const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+    return { ok: true, token: signAdminSession(uid, expiresAt), expiresAt };
+  }
+
+  verifyAdminPin(
+    uid: string,
+    pin: string
+  ): { ok: boolean; status?: number; token?: string; expiresAt?: number; error?: string } {
+    if (!this.isAppAdmin(uid)) {
+      return { ok: false, status: 403, error: 'صلاحيات المشرف العام مطلوبة.' };
+    }
+    const now = Date.now();
+    const record = this.adminPinAttempts.get(uid);
+    if (record && record.resetAt > now && record.count >= 5) {
+      const waitSec = Math.ceil((record.resetAt - now) / 1000);
+      return {
+        ok: false,
+        status: 429,
+        error: `تم تجاوز الحد المسموح للمحاولات. يرجى الانتظار ${waitSec} ثانية.`,
+      };
+    }
+
+    const clean = pin.trim();
+    const envPin = (process.env.ADMIN_PASSCODE || '').trim();
+    let matched = false;
+    if (envPin.length > 0) {
+      matched = verifySecretConstantTime(clean, envPin);
+    } else if (this.data.adminPasscodeHash) {
+      matched = verifyPasswordHash(clean, this.data.adminPasscodeHash);
+    } else {
+      return { ok: false, status: 400, error: 'يرجى إنشاء رمز أمان الإدارة أولاً.' };
+    }
+
+    if (!matched) {
+      const nextCount = record && record.resetAt > now ? record.count + 1 : 1;
+      this.adminPinAttempts.set(uid, {
+        count: nextCount,
+        resetAt: record && record.resetAt > now ? record.resetAt : now + 60_000,
+      });
+      this.pushAudit(uid, 'محاولة دخول فاشلة للإدارة', 'رمز أمان غير صحيح');
+      this.scheduleSave();
+      return { ok: false, status: 401, error: 'رمز أمان الإدارة غير صحيح.' };
+    }
+
+    this.adminPinAttempts.delete(uid);
+    this.pushAudit(uid, 'فتح جلسة إدارة مؤمنة', 'تحقق رمز الأمان');
+    this.scheduleSave();
+    const expiresAt = now + ADMIN_SESSION_TTL_MS;
+    return { ok: true, token: signAdminSession(uid, expiresAt), expiresAt };
+  }
+
+  verifyAdminToken(uid: string, token: string | undefined): boolean {
+    if (!this.isAppAdmin(uid) || !token) return false;
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const [tokenUid, expiresStr, sig] = parts;
+    if (tokenUid !== uid) return false;
+    const expiresAt = Number(expiresStr);
+    if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
+    const expectedSig = createHmac('sha256', ADMIN_SESSION_SECRET)
+      .update(`${tokenUid}:${expiresAt}`)
+      .digest('hex');
+    return verifySecretConstantTime(sig, expectedSig);
+  }
+
+  private resolveAppAdminUid(): string {
+    const primaryEmail = this.getPrimaryOwnerEmail();
+    for (const [uid, email] of Object.entries(this.data.userEmails)) {
+      if (uid !== 'admin_zzam' && email.toLowerCase() === primaryEmail && this.data.users[uid]) {
+        return uid;
+      }
+    }
+    if (primaryEmail === DEFAULT_PRIMARY_OWNER_EMAIL && this.data.users['admin_zzam']) {
+      return 'admin_zzam';
+    }
+    for (const [uid, email] of Object.entries(this.data.userEmails)) {
+      if (email.toLowerCase() === primaryEmail && this.data.users[uid]) {
+        return uid;
+      }
+    }
+    const anyAdmin = Object.values(this.data.users).find((u) => u.isAdmin);
+    return anyAdmin?.uid ?? 'admin_zzam';
+  }
+
+  private pushAudit(actorUid: string, action: string, target: string): void {
+    const actor = this.data.users[actorUid];
+    this.data.auditLogs.unshift({
+      id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      actorUid,
+      actorName: actor?.displayName ?? 'مشرف النظام',
+      action,
+      target,
+      createdAt: Date.now(),
+    });
+    this.data.auditLogs = this.data.auditLogs.slice(0, 120);
+  }
+
+  pushNotification(
+    recipientUid: string,
+    payload: Omit<AppNotification, 'id' | 'recipientUid' | 'isRead' | 'createdAt'>
+  ): AppNotification {
+    const notif: AppNotification = {
+      id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      recipientUid,
+      isRead: false,
+      createdAt: Date.now(),
+      ...payload,
+    };
+    const list = this.data.notificationsByUser[recipientUid] ?? [];
+    this.data.notificationsByUser[recipientUid] = [notif, ...list].slice(0, 60);
+    this.scheduleSave();
+    return notif;
+  }
+
+  appendWalletTx(uid: string, tx: Omit<WalletTransaction, 'id' | 'createdAt' | 'uid'>): WalletTransaction {
+    const entry: WalletTransaction = {
+      id: `wt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      uid,
+      createdAt: Date.now(),
+      ...tx,
+    };
+    const list = this.data.walletTransactionsByUser[uid] ?? [];
+    this.data.walletTransactionsByUser[uid] = [entry, ...list].slice(0, 100);
+    return entry;
+  }
+
+  private awardRoomXp(roomId: string, deltaXp: number): RoomMessage | undefined {
+    const room = this.data.rooms[roomId];
+    if (!room || deltaXp <= 0) return undefined;
+    const prevLevel = room.roomLevel ?? 1;
+    const nextXp = (room.roomXp ?? 0) + Math.floor(deltaXp);
+    const info = calculateRoomLevelFromXp(nextXp);
+    room.roomXp = info.xp;
+    room.roomLevel = info.level;
+    room.maxListeners = Math.max(room.maxListeners ?? 30, info.maxListenersAllowed);
+    if (info.level > prevLevel) {
+      return this.appendRoomMessage(roomId, {
+        senderId: 'system',
+        senderName: 'نظام المستويات',
+        text: `ارتقت الغرفة إلى المستوى ${info.level} (${info.title}) — ${info.unlockSummary}!`,
+        type: 'system',
+      });
+    }
+    return undefined;
+  }
+
+  appendRoomMessage(roomId: string, msg: Omit<RoomMessage, 'id' | 'roomId' | 'createdAt'> & { id?: string }): RoomMessage {
+    const isOwnerSender = this.isPrimaryAdmin(msg.senderId);
+    const sanitizedReply = sanitizeReplyTarget(msg.replyTo);
+    const imageCheck = validateMediaUrlInput(msg.imageUrl);
+    const safeImageUrl = imageCheck.valid && imageCheck.value ? imageCheck.value : undefined;
+    const resolvedType =
+      msg.type === 'image' && safeImageUrl ? 'image' : msg.type === 'image' ? 'chat' : msg.type;
+    const full: RoomMessage = {
+      id: msg.id || `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      roomId,
+      createdAt: Date.now(),
+      ...msg,
+      type: resolvedType,
+      imageUrl: safeImageUrl,
+      replyTo: sanitizedReply,
+      isPrimaryOwner: msg.isPrimaryOwner ?? isOwnerSender,
+    };
+    const list = this.data.messagesByRoom[roomId] ?? [];
+    if (!list.some((m) => m.id === full.id)) {
+      this.data.messagesByRoom[roomId] = [...list.slice(-140), full];
+      if (full.type === 'chat' || full.type === 'image') {
+        this.awardRoomXp(roomId, 10);
+      }
+    }
+    this.scheduleSave();
+    return full;
+  }
+
+  identifyOrSyncUser(input: {
+    uid: string;
+    displayName?: string;
+    handle?: string;
+    avatarUrl?: string;
+    email?: string;
+    bio?: string;
+  }): UserProfile {
+    const uid = input.uid.trim().slice(0, 128);
+    if (!uid) throw new Error('Invalid UID');
+    if (input.email) {
+      this.data.userEmails[uid] = input.email.toLowerCase();
+    }
+    const existing = this.data.users[uid];
+    const primaryEmail = this.getPrimaryOwnerEmail();
+    const resolvedEmail = (input.email || this.data.userEmails[uid] || '').toLowerCase();
+    const isPrimaryOwner =
+      resolvedEmail === primaryEmail ||
+      (uid === 'admin_zzam' && primaryEmail === DEFAULT_PRIMARY_OWNER_EMAIL);
+    const isAdmin = Boolean(existing?.isAdmin) || isPrimaryOwner;
+
+    if (existing) {
+      const updated: UserProfile = {
+        ...existing,
+        displayName: input.displayName?.trim().slice(0, 50) || existing.displayName,
+        avatarUrl: input.avatarUrl !== undefined ? input.avatarUrl.slice(0, 500) : existing.avatarUrl,
+        vipTier: isPrimaryOwner ? 'royal' : existing.vipTier,
+        isBanned: isPrimaryOwner ? false : existing.isBanned,
+        isAdmin,
+        isPrimaryOwner,
+        hasUnlimitedCoins: isPrimaryOwner,
+        ownedThemes: isPrimaryOwner
+          ? ROOM_THEMES_CATALOG.map((t) => t.id)
+          : existing.ownedThemes,
+        isOnline: true,
+      };
+      this.data.users[uid] = updated;
+      this.scheduleSave();
+      return updated;
+    }
+
+    const created: UserProfile = {
+      uid,
+      displayName: (input.displayName || 'عضو صَوتنا').trim().slice(0, 50),
+      handle: (input.handle || `user_${uid.slice(0, 6)}`).replace(/[^a-zA-Z0-9_.]/g, '').slice(0, 32) || 'sawtna.user',
+      avatarUrl: (input.avatarUrl || '').slice(0, 500),
+      bio: (input.bio || 'عضو جديد في غرف صَوتنا الصوتية').slice(0, 180),
+      coins: isPrimaryOwner ? 95000 : 5000,
+      totalGiftsSent: 0,
+      totalGiftsReceived: 0,
+      level: isPrimaryOwner ? 50 : 1,
+      vipTier: isAdmin ? 'royal' : 'none',
+      isAdmin,
+      isPrimaryOwner,
+      hasUnlimitedCoins: isPrimaryOwner,
+      ownedThemes: isPrimaryOwner
+        ? ROOM_THEMES_CATALOG.map((t) => t.id)
+        : ['theme_royal_spotlight', 'theme_velvet_oud', 'theme_violet_aurora'],
+      favoriteRoomIds: [],
+      isOnline: true,
+    };
+    this.data.users[uid] = created;
+    this.data.walletTransactionsByUser[uid] = [
+      {
+        id: `wt_welcome_${uid}`,
+        uid,
+        kind: 'topup',
+        title: 'رصيد ترحيبي لحساب صَوتنا',
+        amount: 5000,
+        createdAt: Date.now(),
+      },
+    ];
+    this.data.notificationsByUser[uid] = createInitialNotifications(uid);
+    this.scheduleSave();
+    return created;
+  }
+
+  getBootstrap(uid: string) {
+    const rawUser = this.data.users[uid] ?? this.identifyOrSyncUser({ uid });
+    const user = this.decorateUser(rawUser);
+    const rooms = Object.values(this.data.rooms)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.decorateRoom(r));
+    const messagesByRoom: Record<string, RoomMessage[]> = {};
+    for (const [roomId, msgs] of Object.entries(this.data.messagesByRoom)) {
+      messagesByRoom[roomId] = msgs.map((m) => ({
+        ...m,
+        isPrimaryOwner: m.isPrimaryOwner || this.isPrimaryAdmin(m.senderId),
+      }));
+    }
+    const activeGamesByRoom: Record<string, RoomGameState> = {};
+    for (const [roomId, gameId] of Object.entries(this.data.activeGameIdByRoom)) {
+      const g = this.data.gamesById[gameId];
+      if (g) {
+        activeGamesByRoom[roomId] = sanitizeGameForViewer(g, uid);
+      }
+    }
+
+    return {
+      currentUser: user,
+      communityUsers: Object.values(this.data.users).map((u) => this.decorateUser(u)),
+      rooms,
+      messagesByRoom,
+      giftCatalog: this.data.giftCatalog.filter((g) => g.enabled !== false),
+      categories: this.data.categories,
+      walletTransactions: this.data.walletTransactionsByUser[uid] ?? [],
+      dailyClaimed:
+        this.data.dailyClaimDates[uid] === new Date().toISOString().slice(0, 10),
+      friendships: this.data.friendships.filter((f) => f.participants.includes(uid)),
+      directMessages: this.data.directMessages.filter(
+        (m) => m.senderUid === uid || m.friendUid === uid
+      ),
+      notifications: this.data.notificationsByUser[uid] ?? [],
+      activeGamesByRoom,
+      deletedRoomIds: this.data.deletedRoomIds ?? [],
+      deletedGiftIds: this.data.deletedGiftIds ?? [],
+    };
+  }
+
+  getUser(uid: string): UserProfile | undefined {
+    const u = this.data.users[uid];
+    return u ? this.decorateUser(u) : undefined;
+  }
+
+  getRoom(roomId: string): VoiceRoom | undefined {
+    const r = this.data.rooms[roomId];
+    return r ? this.decorateRoom(r) : undefined;
+  }
+
+  updateUserProfile(uid: string, displayName: string, bio: string): { ok: boolean; user?: UserProfile; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+    const cleanName = displayName.trim().slice(0, 50);
+    if (!cleanName) return { ok: false, error: 'الاسم المعروض مطلوب.' };
+    const updated: UserProfile = {
+      ...user,
+      displayName: cleanName,
+      bio: bio.trim().slice(0, 180),
+    };
+    this.data.users[uid] = updated;
+    // Also reflect displayName in any seated rooms
+    for (const room of Object.values(this.data.rooms)) {
+      if (room.hostId === uid) room.hostName = cleanName;
+      room.seats = room.seats.map((s) =>
+        s.occupiedByUid === uid ? { ...s, displayName: cleanName } : s
+      );
+      if (room.members) {
+        room.members = room.members.map((m) =>
+          m.uid === uid ? { ...m, displayName: cleanName } : m
+        );
+      }
+    }
+    this.scheduleSave();
+    return { ok: true, user: updated };
+  }
+
+  createRoom(
+    hostUid: string,
+    payload: {
+      title: string;
+      category: Exclude<RoomCategory, 'الكل'>;
+      description?: string;
+      maxSeats?: number;
+      privacy?: RoomPrivacy;
+      password?: string;
+      language?: RoomLanguage;
+      backgroundId?: string;
+      coverImage?: string;
+      announcement?: string;
+      isLiveBroadcast?: boolean;
+      micAccessMode?: 'open' | 'request_only';
+    }
+  ): { ok: boolean; room?: VoiceRoom; systemMessage?: RoomMessage; error?: string } {
+    const host = this.data.users[hostUid];
+    if (!host) return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
+    if (host.isBanned) return { ok: false, error: 'حسابك محظور ولا يمكنه إنشاء غرف.' };
+
+    const existingOwnedRoom = Object.values(this.data.rooms).find((r) => r.hostId === hostUid);
+    if (existingOwnedRoom) {
+      return {
+        ok: false,
+        error: 'لديك غرفتك الدائمة بالفعل ولا يمكن إنشاء غرفة أخرى.',
+      };
+    }
+
+    const cleanTitle = (payload.title || '').trim().slice(0, 80);
+    if (cleanTitle.length < 2) {
+      return { ok: false, error: 'عنوان الغرفة يجب أن لا يقل عن حرفين.' };
+    }
+    const startingLevel = 1;
+    const requestedSeats = Number(payload.maxSeats || 8);
+    const seatErr = getRoomSeatLimitError(startingLevel, requestedSeats);
+    const maxSeats = seatErr ? 8 : requestedSeats;
+    const privacy: RoomPrivacy = payload.privacy === 'private' ? 'private' : 'public';
+    const rawPassword = (payload.password || '').trim();
+    if (privacy === 'private' && rawPassword.length < 3) {
+      return { ok: false, error: 'الغرفة الخاصة تتطلب كلمة مرور من 3 أحرف أو أرقام على الأقل.' };
+    }
+
+    const coverCheck = validateMediaUrlInput(payload.coverImage);
+    if (!coverCheck.valid) {
+      return { ok: false, error: 'رابط صورة الغرفة غير صالح.' };
+    }
+
+    const roomId = `room_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const roomNumber = Math.floor(10000 + Math.random() * 89999);
+    const theme =
+      ROOM_THEMES_CATALOG.find((t) => t.id === payload.backgroundId) ?? ROOM_THEMES_CATALOG[0];
+    const startDef = getRoomLevelDef(startingLevel);
+
+    const room: VoiceRoom = {
+      id: roomId,
+      roomNumber,
+      title: cleanTitle,
+      category: payload.category || 'دردشة',
+      description:
+        (payload.description || '').trim().slice(0, 240) ||
+        'غرفة صوتية دائمة للحوار والتفاعل وتبادل الهدايا والألعاب.',
+      coverImage: coverCheck.value || theme.imageUrl,
+      backgroundId: theme.id,
+      announcement:
+        (payload.announcement || '').trim().slice(0, 240) ||
+        `مرحباً بكم في غرفة ${cleanTitle}! تفضل بالصعود إلى المايك أو المشاركة في الدردشة.`,
+      privacy,
+      hasPassword: privacy === 'private',
+      language: payload.language || 'ar',
+      isFeatured: false,
+      isLiveBroadcast: Boolean(payload.isLiveBroadcast),
+      hostId: host.uid,
+      hostName: host.displayName,
+      hostAvatar: host.avatarUrl,
+      maxSeats,
+      roomLevel: startingLevel,
+      roomXp: 0,
+      maxListeners: startDef.maxListenersAllowed,
+      micAccessMode: payload.micAccessMode === 'request_only' ? 'request_only' : 'open',
+      isPermanent: true,
+      status: 'live',
+      listenerCount: 1,
+      giftCoinsTotal: 0,
+      seats: buildEmptySeats(maxSeats, [
+        {
+          seatIndex: 0,
+          occupiedByUid: host.uid,
+          displayName: host.displayName,
+          avatarUrl: host.avatarUrl,
+          isMuted: false,
+          isLocked: false,
+          isSpeaking: false,
+          isHost: true,
+          charmCoins: 0,
+          audioStatus: 'disconnected',
+        },
+      ]),
+      listeners: [host],
+      members: [
+        {
+          uid: host.uid,
+          displayName: host.displayName,
+          avatarUrl: host.avatarUrl,
+          level: host.level,
+          role: 'owner',
+          permissions: [
+            'mute_speakers',
+            'kick_users',
+            'ban_users',
+            'lock_seats',
+            'manage_mic_requests',
+            'manage_messages',
+            'edit_room',
+          ],
+          isMutedByMod: false,
+          audioStatus: 'disconnected',
+          joinedAt: Date.now(),
+        },
+      ],
+      micRequests: [],
+      bans: [],
+      createdAt: Date.now(),
+    };
+
+    this.data.rooms[roomId] = room;
+    if (privacy === 'private' && rawPassword) {
+      this.data.roomPasswordHashes[roomId] = hashPassword(rawPassword);
+      const unlocked = this.data.unlockedRoomsByUser[hostUid] ?? [];
+      this.data.unlockedRoomsByUser[hostUid] = Array.from(new Set([...unlocked, roomId]));
+    }
+
+    const systemMessage = this.appendRoomMessage(roomId, {
+      senderId: 'system',
+      senderName: 'صَوتنا',
+      text: `تم إنشاء وحفظ غرفتك الدائمة "${room.title}" (#${roomNumber}) بنجاح! المستوى 1 (8 مايكات · سعة ${startDef.maxListenersAllowed} مستمع).`,
+      type: 'system',
+    });
+
+    // Notify friends who favorited host or accepted friends
+    for (const fr of this.data.friendships) {
+      if (fr.status === 'accepted' && fr.participants.includes(hostUid)) {
+        const friendUid = fr.requesterId === hostUid ? fr.recipientId : fr.requesterId;
+        this.pushNotification(friendUid, {
+          type: 'favorite_live',
+          title: 'صديقك بدأ غرفة مباشرة',
+          body: `افتتح ${host.displayName} غرفة "${room.title}" الآن`,
+          roomId,
+          fromUid: hostUid,
+          fromName: host.displayName,
+        });
+      }
+    }
+
+    // Flush immediately so user-created rooms survive restarts & page reloads reliably
+    this.persistNow();
+    return { ok: true, room, systemMessage };
+  }
+
+  hasRoomPerm(room: VoiceRoom, actorUid: string, perm: ModeratorPermission): boolean {
+    if (room.hostId === actorUid || this.isAppAdmin(actorUid)) return true;
+    const m = room.members?.find((item) => item.uid === actorUid);
+    if (!m) return false;
+    if (m.role === 'owner') return true;
+    if (m.role === 'moderator') return m.permissions.includes(perm);
+    return false;
+  }
+
+  verifyRoomEntry(roomId: string, uid: string, password?: string): { ok: boolean; error?: string; needsPassword?: boolean } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (room.status === 'ended') return { ok: false, error: 'انتهت هذه الغرفة بالفعل.' };
+    const user = this.data.users[uid];
+    if (user?.isBanned) return { ok: false, error: 'حسابك محظور من دخول الغرف.' };
+    if (room.bans?.some((b) => b.uid === uid)) {
+      return { ok: false, error: 'أنت محظور من دخول هذه الغرفة.' };
+    }
+    if (room.hasPassword && room.hostId !== uid && !this.isAppAdmin(uid)) {
+      const unlocked = this.data.unlockedRoomsByUser[uid] ?? [];
+      if (!unlocked.includes(roomId)) {
+        if (!password) {
+          return { ok: false, needsPassword: true, error: 'هذه الغرفة محمية بكلمة مرور.' };
+        }
+        const hash = this.data.roomPasswordHashes[roomId];
+        if (!hash || !verifyPasswordHash(password.trim(), hash)) {
+          return { ok: false, needsPassword: true, error: 'كلمة مرور الغرفة غير صحيحة.' };
+        }
+        this.data.unlockedRoomsByUser[uid] = Array.from(new Set([...unlocked, roomId]));
+        this.scheduleSave();
+      }
+    }
+    return { ok: true };
+  }
+
+  joinRoomMember(roomId: string, uid: string): { ok: boolean; room?: VoiceRoom; joinMessage?: RoomMessage; error?: string } {
+    const entry = this.verifyRoomEntry(roomId, uid);
+    if (!entry.ok) return { ok: false, error: entry.error };
+    const room = this.data.rooms[roomId];
+    const user = this.data.users[uid] ?? this.identifyOrSyncUser({ uid });
+
+    const maxCap = room.maxListeners ?? getRoomLevelDef(room.roomLevel ?? 1).maxListenersAllowed;
+    if (
+      !room.listeners.some((l) => l.uid === uid) &&
+      room.listenerCount >= maxCap &&
+      room.hostId !== uid &&
+      !this.isAppAdmin(uid)
+    ) {
+      return {
+        ok: false,
+        error: `وصلت الغرفة إلى السعة القصوى (${maxCap} مستمع)؛ ارفع مستوى الغرفة لزيادة السعة.`,
+      };
+    }
+
+    if (!room.listeners.some((l) => l.uid === uid)) {
+      room.listeners = [user, ...room.listeners.filter((l) => l.uid !== uid)];
+      room.listenerCount += 1;
+    }
+
+    room.members = room.members ?? [];
+    const existingMember = room.members.find((m) => m.uid === uid);
+    if (!existingMember) {
+      room.members.push({
+        uid: user.uid,
+        displayName: user.displayName,
+        avatarUrl: user.avatarUrl,
+        level: user.level,
+        role: room.hostId === uid ? 'owner' : 'listener',
+        permissions: room.hostId === uid ? ['mute_speakers', 'kick_users', 'ban_users', 'lock_seats', 'manage_mic_requests', 'manage_messages', 'edit_room'] : [],
+        isMutedByMod: false,
+        isPrimaryOwner: this.isPrimaryAdmin(user.uid),
+        audioStatus: 'disconnected',
+        joinedAt: Date.now(),
+      });
+    }
+
+    user.currentRoomId = roomId;
+    user.currentRoomTitle = room.title;
+
+    const joinMessage = this.appendRoomMessage(roomId, {
+      senderId: user.uid,
+      senderName: user.displayName,
+      senderAvatar: user.avatarUrl,
+      text: `انضم ${user.displayName} إلى الغرفة`,
+      type: 'join',
+    });
+
+    this.scheduleSave();
+    return { ok: true, room, joinMessage };
+  }
+
+  leaveRoomMember(roomId: string, uid: string): { room?: VoiceRoom; leaveMessage?: RoomMessage } {
+    const room = this.data.rooms[roomId];
+    if (!room) return {};
+    const user = this.data.users[uid];
+
+    const hadListener = room.listeners.some((l) => l.uid === uid);
+    room.listeners = room.listeners.filter((l) => l.uid !== uid);
+    if (hadListener) {
+      room.listenerCount = Math.max(0, room.listenerCount - 1);
+    }
+
+    room.seats = room.seats.map((s) =>
+      s.occupiedByUid === uid
+        ? {
+            ...s,
+            occupiedByUid: '',
+            displayName: '',
+            avatarUrl: '',
+            isMuted: true,
+            isSpeaking: false,
+            audioStatus: 'disconnected',
+          }
+        : s
+    );
+
+    if (room.members) {
+      room.members = room.members.map((m) =>
+        m.uid === uid ? { ...m, audioStatus: 'disconnected' } : m
+      );
+    }
+
+    if (user && user.currentRoomId === roomId) {
+      user.currentRoomId = null;
+      user.currentRoomTitle = null;
+    }
+
+    const leaveMessage = user
+      ? this.appendRoomMessage(roomId, {
+          senderId: user.uid,
+          senderName: user.displayName,
+          text: `غادر ${user.displayName} الغرفة`,
+          type: 'leave',
+        })
+      : undefined;
+
+    this.scheduleSave();
+    return { room, leaveMessage };
+  }
+
+  updateAudioStatus(roomId: string, uid: string, audioStatus: AudioConnectionStatus): VoiceRoom | undefined {
+    const room = this.data.rooms[roomId];
+    if (!room) return undefined;
+    room.members = room.members ?? [];
+    const member = room.members.find((m) => m.uid === uid);
+    if (member) {
+      member.audioStatus = audioStatus;
+    }
+    room.seats = room.seats.map((s) =>
+      s.occupiedByUid === uid ? { ...s, audioStatus } : s
+    );
+    this.scheduleSave();
+    return room;
+  }
+
+  handleSeatAction(
+    roomId: string,
+    actorUid: string,
+    payload: {
+      action:
+        | 'claim'
+        | 'leave'
+        | 'mute'
+        | 'speaking'
+        | 'lock'
+        | 'lock_all_empty'
+        | 'unlock_all'
+        | 'mod_mute'
+        | 'demote';
+      seatIndex?: number;
+      targetUid?: string;
+      isMuted?: boolean;
+      isLocked?: boolean;
+      isSpeaking?: boolean;
+    }
+  ): { ok: boolean; room?: VoiceRoom; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    const user = this.data.users[actorUid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    if (room.bans?.some((b) => b.uid === actorUid)) {
+      return { ok: false, error: 'أنت محظور في هذه الغرفة.' };
+    }
+
+    const member = room.members?.find((m) => m.uid === actorUid);
+
+    if (payload.action === 'claim') {
+      const idx = Number(payload.seatIndex);
+      const targetSeat = room.seats.find((s) => s.seatIndex === idx);
+      if (!targetSeat) return { ok: false, error: 'المقعد غير موجود.' };
+      if (targetSeat.isLocked && !this.hasRoomPerm(room, actorUid, 'lock_seats')) {
+        return { ok: false, error: 'هذا المايك مغلق ولا يمكن استخدامه حالياً.' };
+      }
+      if (
+        (room.micAccessMode ?? 'open') === 'request_only' &&
+        !this.hasRoomPerm(room, actorUid, 'manage_mic_requests')
+      ) {
+        return { ok: false, error: 'الصعود للمايك مغلق حالياً؛ أرسل طلب مايك للمشرف.' };
+      }
+      if (targetSeat.occupiedByUid && targetSeat.occupiedByUid !== actorUid) {
+        return { ok: false, error: 'هذا المقعد مشغول حالياً.' };
+      }
+      const alreadySeatedSameSpot = targetSeat.occupiedByUid === actorUid;
+      room.seats = room.seats.map((s) => {
+        if (s.seatIndex === idx) {
+          return {
+            ...s,
+            occupiedByUid: actorUid,
+            displayName: user.displayName,
+            avatarUrl: user.avatarUrl,
+            isMuted: member?.isMutedByMod ? true : Boolean(payload.isMuted ?? false),
+            isLocked: false,
+            isSpeaking: false,
+            isHost: room.hostId === actorUid,
+            isModerator: member?.role === 'moderator',
+            isPrimaryOwner: this.isPrimaryAdmin(actorUid),
+            audioStatus: member?.audioStatus ?? 'disconnected',
+          };
+        }
+        if (s.occupiedByUid === actorUid) {
+          return {
+            ...s,
+            occupiedByUid: '',
+            displayName: '',
+            avatarUrl: '',
+            isMuted: true,
+            isSpeaking: false,
+            isHost: false,
+            isModerator: false,
+            isPrimaryOwner: false,
+          };
+        }
+        return s;
+      });
+      if (member && member.role === 'listener') member.role = 'speaker';
+      if (!alreadySeatedSameSpot) {
+        this.awardRoomXp(roomId, 15);
+      }
+    } else if (payload.action === 'leave') {
+      room.seats = room.seats.map((s) =>
+        s.occupiedByUid === actorUid
+          ? {
+              ...s,
+              occupiedByUid: '',
+              displayName: '',
+              avatarUrl: '',
+              isMuted: true,
+              isSpeaking: false,
+              isHost: false,
+              isModerator: false,
+            }
+          : s
+      );
+      if (member && member.role === 'speaker') member.role = 'listener';
+    } else if (payload.action === 'mute') {
+      if (member?.isMutedByMod && payload.isMuted === false && !this.hasRoomPerm(room, actorUid, 'mute_speakers')) {
+        return { ok: false, error: 'تم كتم المايك من قِبل المشرف.' };
+      }
+      room.seats = room.seats.map((s) =>
+        s.occupiedByUid === actorUid
+          ? {
+              ...s,
+              isMuted: Boolean(payload.isMuted),
+              isSpeaking: Boolean(payload.isMuted) ? false : s.isSpeaking,
+            }
+          : s
+      );
+    } else if (payload.action === 'speaking') {
+      room.seats = room.seats.map((s) =>
+        s.occupiedByUid === actorUid
+          ? { ...s, isSpeaking: Boolean(payload.isSpeaking) && !s.isMuted }
+          : s
+      );
+    } else if (payload.action === 'lock') {
+      if (!this.hasRoomPerm(room, actorUid, 'lock_seats')) {
+        return { ok: false, error: 'ليست لديك صلاحية قفل وفتح المقاعد.' };
+      }
+      const idx = Number(payload.seatIndex);
+      const currentSeat = room.seats.find((s) => s.seatIndex === idx);
+      if (!currentSeat) return { ok: false, error: 'المقعد غير موجود.' };
+      const nextLocked = payload.isLocked !== undefined ? Boolean(payload.isLocked) : !currentSeat.isLocked;
+      if (nextLocked && currentSeat.occupiedByUid === room.hostId) {
+        return { ok: false, error: 'لا يمكن إغلاق مايك مالك الغرفة.' };
+      }
+      if (
+        nextLocked &&
+        currentSeat.occupiedByUid &&
+        this.isPrimaryAdmin(currentSeat.occupiedByUid) &&
+        actorUid !== currentSeat.occupiedByUid
+      ) {
+        return { ok: false, error: 'لا يمكن إغلاق مقعد المالك الرئيسي للمنصة.' };
+      }
+      const vacatedUid = nextLocked ? currentSeat.occupiedByUid : '';
+      room.seats = room.seats.map((s) =>
+        s.seatIndex === idx
+          ? {
+              ...s,
+              isLocked: nextLocked,
+              ...(nextLocked && s.occupiedByUid
+                ? {
+                    occupiedByUid: '',
+                    displayName: '',
+                    avatarUrl: '',
+                    isMuted: true,
+                    isSpeaking: false,
+                    isModerator: false,
+                    isPrimaryOwner: false,
+                  }
+                : {}),
+            }
+          : s
+      );
+      if (vacatedUid) {
+        const vacatedMember = room.members?.find((m) => m.uid === vacatedUid);
+        if (vacatedMember && vacatedMember.role === 'speaker') {
+          vacatedMember.role = 'listener';
+        }
+      }
+    } else if (payload.action === 'lock_all_empty') {
+      if (!this.hasRoomPerm(room, actorUid, 'lock_seats')) {
+        return { ok: false, error: 'ليست لديك صلاحية قفل المقاعد.' };
+      }
+      room.seats = lockAllEmptySeatsInList(room.seats);
+    } else if (payload.action === 'unlock_all') {
+      if (!this.hasRoomPerm(room, actorUid, 'lock_seats')) {
+        return { ok: false, error: 'ليست لديك صلاحية فتح المقاعد.' };
+      }
+      room.seats = unlockAllSeatsInList(room.seats);
+    } else if (payload.action === 'mod_mute') {
+      if (!this.hasRoomPerm(room, actorUid, 'mute_speakers')) {
+        return { ok: false, error: 'ليست لديك صلاحية كتم المتحدثين.' };
+      }
+      const targetUid = payload.targetUid;
+      if (!targetUid) return { ok: false, error: 'لم يتم تحديد المتحدث.' };
+      if (this.isPrimaryAdmin(targetUid) && actorUid !== targetUid) {
+        return { ok: false, error: 'لا يمكن كتم المالك الرئيسي للمنصة.' };
+      }
+      const targetMember = room.members?.find((m) => m.uid === targetUid);
+      const nextMuted = Boolean(payload.isMuted ?? true);
+      if (targetMember) targetMember.isMutedByMod = nextMuted;
+      room.seats = room.seats.map((s) =>
+        s.occupiedByUid === targetUid
+          ? { ...s, isMuted: nextMuted, isSpeaking: nextMuted ? false : s.isSpeaking }
+          : s
+      );
+    } else if (payload.action === 'demote') {
+      if (!this.hasRoomPerm(room, actorUid, 'kick_users') && !this.hasRoomPerm(room, actorUid, 'manage_mic_requests')) {
+        return { ok: false, error: 'ليست لديك صلاحية إنزال المتحدث.' };
+      }
+      const targetUid = payload.targetUid;
+      if (!targetUid) return { ok: false, error: 'لم يتم تحديد المتحدث.' };
+      if (targetUid === room.hostId) return { ok: false, error: 'لا يمكن إنزال مالك الغرفة.' };
+      if (this.isPrimaryAdmin(targetUid) && actorUid !== targetUid) {
+        return { ok: false, error: 'لا يمكن إنزال المالك الرئيسي للمنصة من المايك.' };
+      }
+      room.seats = room.seats.map((s) =>
+        s.occupiedByUid === targetUid
+          ? {
+              ...s,
+              occupiedByUid: '',
+              displayName: '',
+              avatarUrl: '',
+              isMuted: true,
+              isSpeaking: false,
+              isModerator: false,
+              isPrimaryOwner: false,
+            }
+          : s
+      );
+      const targetMember = room.members?.find((m) => m.uid === targetUid);
+      if (targetMember && targetMember.role === 'speaker') {
+        targetMember.role = 'listener';
+      }
+    }
+
+    this.scheduleSave();
+    return { ok: true, room };
+  }
+
+  requestMic(roomId: string, uid: string): { ok: boolean; room?: VoiceRoom; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    if (room.seats.some((s) => s.occupiedByUid === uid)) {
+      return { ok: false, error: 'أنت جالس على مقعد صوتي بالفعل.' };
+    }
+    room.micRequests = room.micRequests ?? [];
+    if (room.micRequests.some((r) => r.uid === uid && r.status === 'pending')) {
+      return { ok: false, error: 'لديك طلب مايك معلق بالفعل.' };
+    }
+    const req: MicRequestItem = {
+      id: `mreq_${Date.now()}_${uid}`,
+      uid: user.uid,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      level: user.level,
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+    room.micRequests.unshift(req);
+    this.scheduleSave();
+    return { ok: true, room };
+  }
+
+  decideMicRequest(
+    roomId: string,
+    actorUid: string,
+    reqId: string,
+    decision: 'accepted' | 'rejected'
+  ): { ok: boolean; room?: VoiceRoom; notification?: AppNotification; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!this.hasRoomPerm(room, actorUid, 'manage_mic_requests')) {
+      return { ok: false, error: 'ليست لديك صلاحية إدارة طلبات المايك.' };
+    }
+    room.micRequests = room.micRequests ?? [];
+    const req = room.micRequests.find((r) => r.id === reqId && r.status === 'pending');
+    if (!req) return { ok: false, error: 'الطلب غير موجود أو تم البت فيه.' };
+
+    req.status = decision;
+    let notif: AppNotification | undefined;
+    if (decision === 'accepted') {
+      const openSeat = room.seats.find((s) => !s.occupiedByUid && !s.isLocked);
+      if (!openSeat) {
+        req.status = 'pending';
+        return { ok: false, error: 'لا توجد مقاعد فارغة متاحة حالياً.' };
+      }
+      const targetUser = this.data.users[req.uid];
+      room.seats = room.seats.map((s) =>
+        s.seatIndex === openSeat.seatIndex
+          ? {
+              ...s,
+              occupiedByUid: req.uid,
+              displayName: targetUser?.displayName ?? req.displayName,
+              avatarUrl: targetUser?.avatarUrl ?? req.avatarUrl,
+              isMuted: false,
+              isSpeaking: false,
+              isHost: room.hostId === req.uid,
+            }
+          : s
+      );
+      const m = room.members?.find((item) => item.uid === req.uid);
+      if (m && m.role === 'listener') m.role = 'speaker';
+
+      notif = this.pushNotification(req.uid, {
+        type: 'mic_accepted',
+        title: 'تمت الموافقة على صعودك للمايك',
+        body: `أصبح بإمكانك التحدث الآن في غرفة "${room.title}"`,
+        roomId,
+        fromUid: actorUid,
+      });
+    }
+    this.scheduleSave();
+    return { ok: true, room, notification: notif };
+  }
+
+  moderateMember(
+    roomId: string,
+    actorUid: string,
+    payload: {
+      action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator';
+      targetUid: string;
+      permissions?: ModeratorPermission[];
+      reason?: string;
+    }
+  ): { ok: boolean; room?: VoiceRoom; notification?: AppNotification; kickedUid?: string; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+
+    if (payload.targetUid === room.hostId && payload.action !== 'unban') {
+      return { ok: false, error: 'لا يمكن تطبيق هذا الإجراء على مالك الغرفة.' };
+    }
+    if (
+      this.isPrimaryAdmin(payload.targetUid) &&
+      payload.action !== 'unban' &&
+      actorUid !== payload.targetUid
+    ) {
+      return { ok: false, error: 'لا يمكن طرد أو حظر المالك الرئيسي للمنصة.' };
+    }
+
+    if (payload.action === 'set_moderator' || payload.action === 'revoke_moderator') {
+      if (room.hostId !== actorUid && !this.isAppAdmin(actorUid)) {
+        return { ok: false, error: 'مالك الغرفة فقط يمكنه تعيين المشرفين وتخصيص صلاحياتهم.' };
+      }
+      room.members = room.members ?? [];
+      let target = room.members.find((m) => m.uid === payload.targetUid);
+      const profile = this.data.users[payload.targetUid];
+      if (!target && profile) {
+        target = {
+          uid: profile.uid,
+          displayName: profile.displayName,
+          avatarUrl: profile.avatarUrl,
+          level: profile.level,
+          role: 'listener',
+          permissions: [],
+          isMutedByMod: false,
+          audioStatus: 'disconnected',
+          joinedAt: Date.now(),
+        };
+        room.members.push(target);
+      }
+      if (!target) return { ok: false, error: 'العضو غير موجود في الغرفة.' };
+
+      if (payload.action === 'set_moderator') {
+        target.role = 'moderator';
+        target.permissions = payload.permissions?.length ? payload.permissions : [...DEFAULT_MOD_PERMISSIONS];
+      } else {
+        target.role = room.seats.some((s) => s.occupiedByUid === target!.uid) ? 'speaker' : 'listener';
+        target.permissions = [];
+      }
+      room.seats = room.seats.map((s) =>
+        s.occupiedByUid === target!.uid
+          ? { ...s, isModerator: target!.role === 'moderator' }
+          : s
+      );
+
+      const notif =
+        payload.action === 'set_moderator'
+          ? this.pushNotification(target.uid, {
+              type: 'moderator_assigned',
+              title: 'ترقية إلى مشرف غرفة',
+              body: `تم تعيينك مشرفاً في غرفة "${room.title}"`,
+              roomId,
+              fromUid: actorUid,
+            })
+          : undefined;
+      this.scheduleSave();
+      return { ok: true, room, notification: notif };
+    }
+
+    if (payload.action === 'kick') {
+      if (!this.hasRoomPerm(room, actorUid, 'kick_users')) {
+        return { ok: false, error: 'ليست لديك صلاحية طرد الأعضاء.' };
+      }
+      this.leaveRoomMember(roomId, payload.targetUid);
+      room.members = (room.members ?? []).filter((m) => m.uid !== payload.targetUid);
+      this.scheduleSave();
+      return { ok: true, room, kickedUid: payload.targetUid };
+    }
+
+    if (payload.action === 'ban') {
+      if (!this.hasRoomPerm(room, actorUid, 'ban_users')) {
+        return { ok: false, error: 'ليست لديك صلاحية حظر الأعضاء.' };
+      }
+      const targetUser = this.data.users[payload.targetUid];
+      this.leaveRoomMember(roomId, payload.targetUid);
+      room.members = (room.members ?? []).filter((m) => m.uid !== payload.targetUid);
+      room.bans = room.bans ?? [];
+      if (!room.bans.some((b) => b.uid === payload.targetUid)) {
+        room.bans.push({
+          uid: payload.targetUid,
+          displayName: targetUser?.displayName ?? 'عضو',
+          bannedBy: actorUid,
+          reason: (payload.reason || 'مخالفة قوانين الغرفة').slice(0, 200),
+          createdAt: Date.now(),
+        });
+      }
+      this.scheduleSave();
+      return { ok: true, room, kickedUid: payload.targetUid };
+    }
+
+    if (payload.action === 'unban') {
+      if (!this.hasRoomPerm(room, actorUid, 'ban_users')) {
+        return { ok: false, error: 'ليست لديك صلاحية فك الحظر.' };
+      }
+      room.bans = (room.bans ?? []).filter((b) => b.uid !== payload.targetUid);
+      this.scheduleSave();
+      return { ok: true, room };
+    }
+
+    return { ok: false, error: 'إجراء غير مدعوم.' };
+  }
+
+  updateRoomSettings(
+    roomId: string,
+    actorUid: string,
+    patch: {
+      title?: string;
+      category?: Exclude<RoomCategory, 'الكل'>;
+      description?: string;
+      privacy?: RoomPrivacy;
+      password?: string;
+      language?: RoomLanguage;
+      maxSeats?: number;
+      micAccessMode?: 'open' | 'request_only';
+      backgroundId?: string;
+      coverImage?: string;
+      announcement?: string;
+      status?: 'live' | 'ended';
+      transferHostUid?: string;
+    }
+  ): { ok: boolean; room?: VoiceRoom; systemMessage?: RoomMessage; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+
+    const isOwnerOrAdmin = room.hostId === actorUid || this.isAppAdmin(actorUid);
+    if (!isOwnerOrAdmin && !this.hasRoomPerm(room, actorUid, 'edit_room')) {
+      return { ok: false, error: 'ليست لديك صلاحية تعديل إعدادات الغرفة.' };
+    }
+
+    if (patch.transferHostUid) {
+      if (!isOwnerOrAdmin) return { ok: false, error: 'مالك الغرفة فقط يمكنه نقل الملكية.' };
+      const targetUser = this.data.users[patch.transferHostUid];
+      if (!targetUser) return { ok: false, error: 'المستلم غير موجود.' };
+      const prevHostId = room.hostId;
+      room.hostId = targetUser.uid;
+      room.hostName = targetUser.displayName;
+      room.hostAvatar = targetUser.avatarUrl;
+      room.seats = room.seats.map((s) => ({
+        ...s,
+        isHost: s.occupiedByUid === targetUser.uid,
+        isModerator: s.occupiedByUid === prevHostId ? true : s.isModerator,
+      }));
+      room.members = (room.members ?? []).map((m) => {
+        if (m.uid === targetUser.uid) {
+          return {
+            ...m,
+            role: 'owner',
+            permissions: ['mute_speakers', 'kick_users', 'ban_users', 'lock_seats', 'manage_mic_requests', 'manage_messages', 'edit_room'],
+          };
+        }
+        if (m.uid === prevHostId) {
+          return { ...m, role: 'moderator', permissions: [...DEFAULT_MOD_PERMISSIONS] };
+        }
+        return m;
+      });
+    }
+
+    if (patch.title !== undefined && patch.title.trim().length >= 2) {
+      room.title = patch.title.trim().slice(0, 80);
+    }
+    if (patch.category !== undefined) {
+      room.category = patch.category;
+    }
+    if (patch.description !== undefined) {
+      room.description = patch.description.trim().slice(0, 240);
+    }
+    if (patch.language !== undefined) {
+      room.language = patch.language;
+    }
+    if (patch.micAccessMode === 'open' || patch.micAccessMode === 'request_only') {
+      room.micAccessMode = patch.micAccessMode;
+    }
+    if (patch.privacy !== undefined) {
+      room.privacy = patch.privacy;
+      room.hasPassword = patch.privacy === 'private';
+      if (patch.privacy === 'private' && patch.password?.trim()) {
+        this.data.roomPasswordHashes[roomId] = hashPassword(patch.password.trim());
+      }
+      if (patch.privacy === 'public') {
+        delete this.data.roomPasswordHashes[roomId];
+        room.hasPassword = false;
+      }
+    }
+    if (patch.backgroundId) {
+      const theme = ROOM_THEMES_CATALOG.find((t) => t.id === patch.backgroundId);
+      if (theme) {
+        const owner = this.data.users[room.hostId];
+        if (
+          theme.price === 0 ||
+          owner?.ownedThemes?.includes(theme.id) ||
+          owner?.vipTier === 'royal' ||
+          this.isAppAdmin(actorUid)
+        ) {
+          room.backgroundId = theme.id;
+          room.coverImage = theme.imageUrl;
+        }
+      }
+    }
+    if (patch.coverImage !== undefined) {
+      const coverCheck = validateMediaUrlInput(patch.coverImage);
+      if (!coverCheck.valid) {
+        return { ok: false, error: 'رابط صورة الغرفة غير صالح.' };
+      }
+      if (coverCheck.value) {
+        room.coverImage = coverCheck.value;
+      } else {
+        const theme = ROOM_THEMES_CATALOG.find((t) => t.id === room.backgroundId) ?? ROOM_THEMES_CATALOG[0];
+        room.coverImage = theme.imageUrl;
+      }
+    }
+    let systemMessage: RoomMessage | undefined;
+    if (patch.announcement !== undefined) {
+      room.announcement = patch.announcement.trim().slice(0, 240);
+      if (room.announcement) {
+        systemMessage = this.appendRoomMessage(roomId, {
+          senderId: actorUid,
+          senderName: this.data.users[actorUid]?.displayName ?? 'الإدارة',
+          text: `إعلان الغرفة: ${room.announcement}`,
+          type: 'announcement',
+        });
+      }
+    }
+    if (patch.maxSeats !== undefined && patch.maxSeats !== room.maxSeats) {
+      const requested = Number(patch.maxSeats);
+      if (!ROOM_SEAT_TIERS.includes(requested as (typeof ROOM_SEAT_TIERS)[number])) {
+        return { ok: false, error: 'عدد المقاعد المطلوب غير مدعوم.' };
+      }
+      const seatLimitError = getRoomSeatLimitError(room.roomLevel ?? 1, requested);
+      if (seatLimitError && !this.isAppAdmin(actorUid)) {
+        return { ok: false, error: seatLimitError };
+      }
+      room.maxSeats = requested;
+      room.seats = buildEmptySeats(requested, room.seats.filter((s) => s.seatIndex < requested));
+    }
+    if (patch.status === 'ended' || patch.status === 'live') {
+      if (!isOwnerOrAdmin) return { ok: false, error: 'مالك الغرفة فقط يمكنه فتح أو إغلاق الغرفة.' };
+      room.status = patch.status;
+    }
+
+    this.persistNow();
+    return { ok: true, room, systemMessage };
+  }
+
+  deleteRoom(roomId: string, actorUid: string): { ok: boolean; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!this.isAppAdmin(actorUid)) {
+      return { ok: false, error: 'الغرفة الدائمة محفوظة باسم صاحبها ولا يمكن حذفها.' };
+    }
+    delete this.data.rooms[roomId];
+    delete this.data.roomPasswordHashes[roomId];
+    delete this.data.messagesByRoom[roomId];
+    this.data.deletedRoomIds = Array.from(
+      new Set([...(this.data.deletedRoomIds ?? []), roomId])
+    ).slice(-500);
+    if (this.isAppAdmin(actorUid)) {
+      this.pushAudit(actorUid, 'حذف غرفة', room.title);
+    }
+    this.persistNow();
+    return { ok: true };
+  }
+
+  deleteMessage(roomId: string, messageId: string, actorUid: string): { ok: boolean; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    const list = this.data.messagesByRoom[roomId] ?? [];
+    const target = list.find((m) => m.id === messageId);
+    if (!target) return { ok: false, error: 'الرسالة غير موجودة.' };
+    if (target.senderId !== actorUid && !this.hasRoomPerm(room, actorUid, 'manage_messages')) {
+      return { ok: false, error: 'ليست لديك صلاحية حذف هذه الرسالة.' };
+    }
+    this.data.messagesByRoom[roomId] = list.filter((m) => m.id !== messageId);
+    this.scheduleSave();
+    return { ok: true };
+  }
+
+  sendGift(payload: {
+    senderUid: string;
+    roomId: string;
+    giftId: string;
+    recipientUid: string; // uid or 'all_speakers'
+    quantity: number;
+    idempotencyKey?: string;
+  }): {
+    ok: boolean;
+    error?: string;
+    sender?: UserProfile;
+    room?: VoiceRoom;
+    events?: GiftEvent[];
+    messages?: RoomMessage[];
+    walletTransactions?: WalletTransaction[];
+    notifications?: AppNotification[];
+    creditedUsers?: UserProfile[];
+  } {
+    if (!this.consumeIdempotency(payload.idempotencyKey)) {
+      return { ok: false, error: 'تمت معالجة هذه الهدية مسبقاً.' };
+    }
+    const sender = this.data.users[payload.senderUid];
+    const room = this.data.rooms[payload.roomId];
+    const gift = this.data.giftCatalog.find((g) => g.id === payload.giftId && g.enabled !== false);
+    if (!sender || !room || !gift) {
+      return { ok: false, error: 'بيانات الإهداء غير صالحة.' };
+    }
+    if (sender.isBanned || (room.bans ?? []).some((b) => b.uid === sender.uid)) {
+      return { ok: false, error: 'غير مصرح لك بإرسال الهدايا داخل هذه الغرفة.' };
+    }
+    const qty = Number(payload.quantity);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
+      return { ok: false, error: 'الكمية يجب أن تكون بين 1 و 99.' };
+    }
+
+    let targets: Array<{ uid: string; name: string; avatarUrl: string }> = [];
+    if (payload.recipientUid === 'all_speakers') {
+      targets = room.seats
+        .filter((s) => Boolean(s.occupiedByUid) && s.occupiedByUid !== sender.uid)
+        .map((s) => ({ uid: s.occupiedByUid, name: s.displayName, avatarUrl: s.avatarUrl }));
+      if (targets.length === 0) {
+        return { ok: false, error: 'لا يوجد متحدثون متواجدون داخل الغرفة حالياً لاستلام الهدية.' };
+      }
+    } else {
+      const recUser = this.data.users[payload.recipientUid];
+      const recSeat = room.seats.find((s) => s.occupiedByUid === payload.recipientUid);
+      const recListener = room.listeners.find((l) => l.uid === payload.recipientUid);
+      const isRecipientInRoom = isUserPresentInRoom(
+        room,
+        payload.recipientUid,
+        recUser?.currentRoomId
+      );
+      if (!isRecipientInRoom) {
+        return { ok: false, error: 'لا يمكن منح هدية لأي شخص غير متواجد داخل الغرفة حالياً.' };
+      }
+      targets = [
+        {
+          uid: payload.recipientUid,
+          name: recUser?.displayName || recSeat?.displayName || recListener?.displayName || 'مشارك',
+          avatarUrl: recUser?.avatarUrl || recSeat?.avatarUrl || recListener?.avatarUrl || '',
+        },
+      ];
+    }
+
+    const perRecipientCost = gift.price * qty;
+    const totalCost = perRecipientCost * targets.length;
+    const isUnlimitedSender = this.isPrimaryAdmin(sender.uid);
+    if (!isUnlimitedSender && sender.coins < totalCost) {
+      return { ok: false, error: 'رصيد العملات غير كافٍ لإرسال هذه الهدية.' };
+    }
+
+    if (!isUnlimitedSender) {
+      sender.coins -= totalCost;
+    }
+    sender.totalGiftsSent += totalCost;
+    sender.level = Math.max(sender.level, 1 + Math.floor(sender.totalGiftsSent / 1000));
+    room.giftCoinsTotal += totalCost;
+
+    const ownerUser = this.data.users[room.hostId];
+    const isRoomOwnerPresent =
+      room.listeners.some((l) => l.uid === room.hostId) ||
+      room.seats.some((s) => s.occupiedByUid === room.hostId) ||
+      ownerUser?.currentRoomId === room.id;
+    const appAdminUid = this.resolveAppAdminUid();
+
+    const createdEvents: GiftEvent[] = [];
+    const createdMsgs: RoomMessage[] = [];
+    const senderTxs: WalletTransaction[] = [];
+    const notifications: AppNotification[] = [];
+    const creditedUidSet = new Set<string>();
+
+    const ROLE_LABEL_MAP = {
+      recipient: 'مستلم',
+      room_owner: 'صاحب الغرفة',
+      app_admin: 'مدير التطبيق',
+    } as const;
+
+    for (const target of targets) {
+      const split = calculateGiftSplit({
+        totalAmount: perRecipientCost,
+        recipientUid: target.uid,
+        roomOwnerUid: room.hostId,
+        isRoomOwnerPresent,
+        appAdminUid,
+      });
+
+      const ev: GiftEvent = {
+        id: `gift_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        roomId: room.id,
+        senderId: sender.uid,
+        senderName: sender.displayName,
+        senderAvatar: sender.avatarUrl,
+        recipientId: target.uid,
+        recipientName: target.name,
+        recipientAvatar: target.avatarUrl,
+        gift,
+        quantity: qty,
+        totalCoins: perRecipientCost,
+        createdAt: Date.now(),
+      };
+      createdEvents.push(ev);
+      this.data.giftEvents.unshift(ev);
+
+      for (const credit of Object.values(split.creditsByUid)) {
+        const creditUser = this.data.users[credit.uid];
+        if (creditUser) {
+          creditUser.coins += credit.totalCoins;
+          creditUser.totalGiftsReceived += credit.totalCoins;
+          creditedUidSet.add(credit.uid);
+        }
+        const roleLabel = credit.roles.map((r) => ROLE_LABEL_MAP[r]).join(' + ');
+        const sharePct = credit.roles.length * 33;
+        const tx = this.appendWalletTx(credit.uid, {
+          kind: 'gift_received',
+          title: `حصة ${sharePct}% من هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${roleLabel})`,
+          amount: credit.totalCoins,
+          counterpartyName: sender.displayName,
+        });
+        if (credit.uid === sender.uid) {
+          senderTxs.push(tx);
+        }
+      }
+
+      room.seats = room.seats.map((s) => {
+        if (!s.occupiedByUid) return s;
+        const seatCredit = split.creditsByUid[s.occupiedByUid];
+        if (!seatCredit) return s;
+        return { ...s, charmCoins: (s.charmCoins ?? 0) + seatCredit.totalCoins };
+      });
+
+      const splitSummary = isRoomOwnerPresent
+        ? `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
+        : `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')}) (صاحب الغرفة غير متواجد)`;
+
+      const gmsg = this.appendRoomMessage(room.id, {
+        senderId: sender.uid,
+        senderName: sender.displayName,
+        senderAvatar: sender.avatarUrl,
+        text: `أرسل ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} · ${splitSummary}`,
+        type: 'gift',
+        giftId: gift.id,
+        giftName: gift.name,
+        giftCoins: perRecipientCost,
+        giftQuantity: qty,
+        recipientId: target.uid,
+        recipientName: target.name,
+        recipientAvatar: target.avatarUrl,
+      });
+      createdMsgs.push(gmsg);
+
+      senderTxs.push(
+        this.appendWalletTx(sender.uid, {
+          kind: 'gift_sent',
+          title: isUnlimitedSender
+            ? `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (رصيد المالك بلا حدود)`
+            : `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''}`,
+          amount: isUnlimitedSender ? 0 : -perRecipientCost,
+          counterpartyName: target.name,
+          idempotencyKey: payload.idempotencyKey,
+        })
+      );
+
+      if (target.uid !== sender.uid) {
+        notifications.push(
+          this.pushNotification(target.uid, {
+            type: 'gift',
+            title: `هدية جديدة من ${sender.displayName}`,
+            body: `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (33%)`,
+            roomId: room.id,
+            fromUid: sender.uid,
+            fromName: sender.displayName,
+          })
+        );
+      }
+
+      if (isRoomOwnerPresent && room.hostId !== sender.uid && room.hostId !== target.uid) {
+        notifications.push(
+          this.pushNotification(room.hostId, {
+            type: 'gift',
+            title: `عائد 33% في غرفتك "${room.title}"`,
+            body: `حصلت على ${split.roomOwnerShare.toLocaleString('en-US')} عملة (33%) من هدية ${gift.name} المرسلة إلى ${target.name}`,
+            roomId: room.id,
+            fromUid: sender.uid,
+            fromName: sender.displayName,
+          })
+        );
+      }
+    }
+
+    const levelUpMsg = this.awardRoomXp(room.id, totalCost);
+    if (levelUpMsg) {
+      createdMsgs.push(levelUpMsg);
+    }
+
+    const creditedUsers = Array.from(creditedUidSet)
+      .map((id) => this.data.users[id])
+      .filter((u): u is UserProfile => Boolean(u))
+      .map((u) => this.decorateUser(u));
+
+    this.data.giftEvents = this.data.giftEvents.slice(0, 300);
+    this.persistNow();
+    return {
+      ok: true,
+      sender: this.decorateUser(sender),
+      room: this.decorateRoom(room),
+      events: createdEvents,
+      messages: createdMsgs,
+      walletTransactions: this.data.walletTransactionsByUser[sender.uid] ?? senderTxs,
+      notifications,
+      creditedUsers,
+    };
+  }
+
+  claimDailyReward(uid: string): { ok: boolean; user?: UserProfile; tx?: WalletTransaction; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+    const today = new Date().toISOString().slice(0, 10);
+    if (this.data.dailyClaimDates[uid] === today) {
+      return { ok: false, error: 'تم استلام المكافأة اليومية لهذا اليوم مسبقاً.' };
+    }
+    this.data.dailyClaimDates[uid] = today;
+    user.coins += 300;
+    const tx = this.appendWalletTx(uid, {
+      kind: 'daily_reward',
+      title: 'مكافأة الحضور اليومية',
+      amount: 300,
+    });
+    this.scheduleSave();
+    return { ok: true, user, tx };
+  }
+
+  purchaseTheme(
+    uid: string,
+    themeId: string,
+    roomId?: string
+  ): { ok: boolean; user?: UserProfile; room?: VoiceRoom; tx?: WalletTransaction; error?: string } {
+    const user = this.data.users[uid];
+    const theme = ROOM_THEMES_CATALOG.find((t) => t.id === themeId);
+    if (!user || !theme) return { ok: false, error: 'الثيم غير متاح.' };
+
+    const owned = user.ownedThemes ?? [];
+    const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    let tx: WalletTransaction | undefined;
+    if (!owned.includes(themeId) && theme.price > 0 && user.vipTier !== 'royal' && !isUnlimitedOwner) {
+      if (user.coins < theme.price) {
+        return { ok: false, error: 'رصيد العملات غير كافٍ لشراء هذا الثيم.' };
+      }
+      user.coins -= theme.price;
+      user.ownedThemes = [...owned, themeId];
+      tx = this.appendWalletTx(uid, {
+        kind: 'theme_purchase',
+        title: `شراء خلفية ${theme.name}`,
+        amount: -theme.price,
+      });
+    } else if (!owned.includes(themeId)) {
+      user.ownedThemes = [...owned, themeId];
+    }
+
+    let updatedRoom: VoiceRoom | undefined;
+    if (roomId) {
+      const room = this.data.rooms[roomId];
+      if (room && this.hasRoomPerm(room, uid, 'edit_room')) {
+        room.backgroundId = theme.id;
+        room.coverImage = theme.imageUrl;
+        updatedRoom = this.decorateRoom(room);
+      }
+    }
+
+    this.scheduleSave();
+    return { ok: true, user: this.decorateUser(user), room: updatedRoom, tx };
+  }
+
+  purchaseVip(
+    uid: string,
+    packageId: string
+  ): { ok: boolean; user?: UserProfile; tx?: WalletTransaction; error?: string } {
+    const user = this.data.users[uid];
+    const pkg = VIP_PACKAGES.find((p) => p.id === packageId);
+    if (!user || !pkg) return { ok: false, error: 'الباقة غير موجودة.' };
+    const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    if (!isUnlimitedOwner) {
+      if (user.coins < pkg.priceCoins) {
+        return { ok: false, error: 'رصيد العملات غير كافٍ لتفعيل هذه العضوية.' };
+      }
+      user.coins -= pkg.priceCoins;
+    }
+    user.vipTier = isUnlimitedOwner ? 'royal' : pkg.tier;
+    const tx = this.appendWalletTx(uid, {
+      kind: 'vip_purchase',
+      title: isUnlimitedOwner ? `تفعيل ${pkg.name} (امتياز المالك الرئيسي)` : `ترقية إلى ${pkg.name}`,
+      amount: isUnlimitedOwner ? 0 : -pkg.priceCoins,
+    });
+    this.scheduleSave();
+    return { ok: true, user: this.decorateUser(user), tx };
+  }
+
+  markNotificationsRead(uid: string, notifId?: string): AppNotification[] {
+    const list = this.data.notificationsByUser[uid] ?? [];
+    this.data.notificationsByUser[uid] = list.map((n) =>
+      !notifId || n.id === notifId ? { ...n, isRead: true } : n
+    );
+    this.scheduleSave();
+    return this.data.notificationsByUser[uid];
+  }
+
+  sendFriendRequest(requesterUid: string, recipientUid: string): { ok: boolean; friendship?: FriendshipRecord; notification?: AppNotification; error?: string } {
+    const reqUser = this.data.users[requesterUid];
+    const recUser = this.data.users[recipientUid];
+    if (!reqUser || !recUser) return { ok: false, error: 'المستخدم غير موجود.' };
+    if (requesterUid === recipientUid) return { ok: false, error: 'لا يمكنك إضافة نفسك.' };
+    const existing = this.data.friendships.find(
+      (f) => f.status !== 'declined' && f.participants.includes(requesterUid) && f.participants.includes(recipientUid)
+    );
+    if (existing) return { ok: false, error: 'يوجد طلب صداقة أو صداقة قائمة بالفعل.' };
+
+    const fr: FriendshipRecord = {
+      id: `fr_${requesterUid}_${recipientUid}_${Date.now()}`,
+      requesterId: reqUser.uid,
+      recipientId: recUser.uid,
+      requesterName: reqUser.displayName,
+      requesterAvatar: reqUser.avatarUrl,
+      recipientName: recUser.displayName,
+      recipientAvatar: recUser.avatarUrl,
+      status: 'pending',
+      participants: [reqUser.uid, recUser.uid],
+      createdAt: Date.now(),
+    };
+    this.data.friendships.unshift(fr);
+    const notif = this.pushNotification(recUser.uid, {
+      type: 'system',
+      title: 'طلب صداقة جديد',
+      body: `أرسل لك ${reqUser.displayName} طلب صداقة على صَوتنا`,
+      fromUid: reqUser.uid,
+      fromName: reqUser.displayName,
+    });
+    this.scheduleSave();
+    return { ok: true, friendship: fr, notification: notif };
+  }
+
+  respondFriendRequest(friendshipId: string, actorUid: string, decision: 'accepted' | 'declined'): { ok: boolean; friendship?: FriendshipRecord; error?: string } {
+    const fr = this.data.friendships.find((f) => f.id === friendshipId);
+    if (!fr) return { ok: false, error: 'الطلب غير موجود.' };
+    if (fr.recipientId !== actorUid) return { ok: false, error: 'المستلم فقط يملك القرار.' };
+    if (fr.status !== 'pending') return { ok: false, error: 'تم الرد على الطلب مسبقاً.' };
+    fr.status = decision;
+    if (decision === 'accepted') {
+      this.pushNotification(fr.requesterId, {
+        type: 'friend_joined',
+        title: 'تم قبول طلب الصداقة',
+        body: `وافق ${fr.recipientName} على صداقتكما`,
+        fromUid: fr.recipientId,
+        fromName: fr.recipientName,
+      });
+    }
+    this.scheduleSave();
+    return { ok: true, friendship: fr };
+  }
+
+  sendDirectMessage(senderUid: string, friendUid: string, text: string, inviteRoomId?: string): { ok: boolean; message?: DirectMessage; notification?: AppNotification; error?: string } {
+    const sender = this.data.users[senderUid];
+    if (!sender) return { ok: false, error: 'الحساب غير موجود.' };
+    const cleanText = text.trim().slice(0, 400);
+    if (!cleanText) return { ok: false, error: 'اكتب نص الرسالة.' };
+    const room = inviteRoomId ? this.data.rooms[inviteRoomId] : undefined;
+
+    const msg: DirectMessage = {
+      id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      friendUid,
+      senderUid,
+      senderName: sender.displayName,
+      text: cleanText,
+      inviteRoomId: room?.id,
+      inviteRoomTitle: room?.title,
+      createdAt: Date.now(),
+    };
+    this.data.directMessages.push(msg);
+
+    const notif = this.pushNotification(friendUid, {
+      type: room ? 'invite' : 'message',
+      title: room ? `دعوة لغرفة "${room.title}"` : `رسالة خاصة من ${sender.displayName}`,
+      body: cleanText,
+      roomId: room?.id,
+      fromUid: sender.uid,
+      fromName: sender.displayName,
+    });
+    this.scheduleSave();
+    return { ok: true, message: msg, notification: notif };
+  }
+
+  submitReport(reporterUid: string, payload: { targetType: 'user' | 'room' | 'message'; targetId: string; targetLabel?: string; roomId?: string; reason: string }): { ok: boolean; report?: ModerationReport; error?: string } {
+    const user = this.data.users[reporterUid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    const reason = payload.reason.trim().slice(0, 240);
+    if (reason.length < 2) return { ok: false, error: 'يرجى كتابة سبب البلاغ.' };
+    const rep: ModerationReport = {
+      id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      reporterId: reporterUid,
+      reporterName: user.displayName,
+      targetType: payload.targetType,
+      targetId: payload.targetId.slice(0, 128),
+      targetLabel: payload.targetLabel?.slice(0, 80),
+      roomId: payload.roomId?.slice(0, 128),
+      reason,
+      status: 'open',
+      createdAt: Date.now(),
+    };
+    this.data.reports.unshift(rep);
+    this.scheduleSave();
+    return { ok: true, report: rep };
+  }
+
+  /* ==================== GAMES ==================== */
+
+  createGame(roomId: string, hostUid: string, gameType: RoomGameType): { ok: boolean; game?: RoomGameState; error?: string } {
+    const room = this.data.rooms[roomId];
+    const user = this.data.users[hostUid];
+    if (!room || !user) return { ok: false, error: 'الغرفة أو المستخدم غير موجود.' };
+
+    const activeId = this.data.activeGameIdByRoom[roomId];
+    const existing = activeId ? this.data.gamesById[activeId] : undefined;
+    if (existing && existing.status !== 'finished') {
+      return { ok: false, error: 'توجد طاولة لعب نشطة في الغرفة بالفعل. يمكنك الانضمام إليها أو إنهاؤها.' };
+    }
+
+    const id = `game_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const player: RoomGamePlayer = {
+      uid: user.uid,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      seat: 0,
+    };
+    const game = createRoomGame(id, roomId, gameType, player);
+    this.data.gamesById[id] = game;
+    this.data.activeGameIdByRoom[roomId] = id;
+
+    this.appendRoomMessage(roomId, {
+      senderId: 'system',
+      senderName: 'صَوتنا',
+      text: `فتح ${user.displayName} طاولة لعبة ${
+        gameType === 'tarneeb' ? 'الطرنيب' : gameType === 'chess' ? 'الشطرنج' : gameType === 'ludo' ? 'اللودو' : 'الزهر'
+      } داخل الغرفة!`,
+      type: 'system',
+    });
+
+    this.scheduleSave();
+    return { ok: true, game };
+  }
+
+  joinGame(gameId: string, uid: string): { ok: boolean; game?: RoomGameState; error?: string } {
+    const game = this.data.gamesById[gameId];
+    const user = this.data.users[uid];
+    if (!game || !user) return { ok: false, error: 'اللعبة غير موجودة.' };
+    const res = joinRoomGame(game, {
+      uid: user.uid,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      seat: game.players.length,
+    });
+    if (!res.ok || !res.game) return { ok: false, error: res.error };
+    this.data.gamesById[gameId] = res.game;
+    this.scheduleSave();
+    return { ok: true, game: res.game };
+  }
+
+  startGame(gameId: string, actorUid: string): { ok: boolean; game?: RoomGameState; error?: string } {
+    const game = this.data.gamesById[gameId];
+    if (!game) return { ok: false, error: 'اللعبة غير موجودة.' };
+    const res = startRoomGame(game, actorUid);
+    if (!res.ok || !res.game) return { ok: false, error: res.error };
+    this.data.gamesById[gameId] = res.game;
+    this.scheduleSave();
+    return { ok: true, game: res.game };
+  }
+
+  performGameAction(gameId: string, actorUid: string, action: Record<string, unknown>): { ok: boolean; game?: RoomGameState; error?: string } {
+    const game = this.data.gamesById[gameId];
+    if (!game) return { ok: false, error: 'اللعبة غير موجودة.' };
+    const res = applyGameAction(game, actorUid, action);
+    if (!res.ok || !res.game) return { ok: false, error: res.error };
+    this.data.gamesById[gameId] = res.game;
+    if (res.eventText && res.game.status === 'finished') {
+      this.appendRoomMessage(game.roomId, {
+        senderId: 'system',
+        senderName: 'طاولة الألعاب',
+        text: res.eventText,
+        type: 'system',
+      });
+      this.awardRoomXp(game.roomId, 120);
+    }
+    this.scheduleSave();
+    return { ok: true, game: res.game };
+  }
+
+  closeGame(gameId: string, actorUid: string): { ok: boolean; roomId?: string; error?: string } {
+    const game = this.data.gamesById[gameId];
+    if (!game) return { ok: false, error: 'اللعبة غير موجودة.' };
+    const room = this.data.rooms[game.roomId];
+    if (game.hostUid !== actorUid && room?.hostId !== actorUid && !this.isAppAdmin(actorUid)) {
+      return { ok: false, error: 'صلاحية إغلاق الطاولة لمضيف اللعبة أو الغرفة فقط.' };
+    }
+    delete this.data.activeGameIdByRoom[game.roomId];
+    this.scheduleSave();
+    return { ok: true, roomId: game.roomId };
+  }
+
+  getGameForViewer(gameId: string, viewerUid: string): RoomGameState | undefined {
+    const g = this.data.gamesById[gameId];
+    return g ? sanitizeGameForViewer(g, viewerUid) : undefined;
+  }
+
+  getActiveGameForRoomViewer(roomId: string, viewerUid: string): RoomGameState | undefined {
+    const gid = this.data.activeGameIdByRoom[roomId];
+    if (!gid) return undefined;
+    return this.getGameForViewer(gid, viewerUid);
+  }
+
+  /* ==================== ADMIN DASHBOARD ==================== */
+
+  getAdminDashboard(actorUid: string) {
+    if (!this.isAppAdmin(actorUid)) return null;
+    const rawUsers = Object.values(this.data.users).map((u) => this.decorateUser(u));
+    const users = rawUsers.map((u) => ({
+      ...u,
+      email: this.data.userEmails[u.uid],
+      isPrimaryOwner: this.isPrimaryAdmin(u.uid),
+    }));
+    const rooms = Object.values(this.data.rooms).map((r) => this.decorateRoom(r));
+    const games = Object.values(this.data.gamesById);
+    const totalCoinsInCirculation = rawUsers.reduce((sum, u) => sum + u.coins, 0);
+    const totalGiftsCoins = this.data.giftEvents.reduce((sum, g) => sum + g.totalCoins, 0);
+    const totalAdminRevenue = this.data.giftEvents.reduce(
+      (sum, g) => sum + Math.floor((g.totalCoins * 33) / 100),
+      0
+    );
+
+    return {
+      primaryOwnerEmail: this.getPrimaryOwnerEmail(),
+      primaryOwnerUid: this.resolveAppAdminUid(),
+      isActorPrimaryOwner: this.isPrimaryAdmin(actorUid),
+      stats: {
+        totalUsers: rawUsers.length,
+        bannedUsers: rawUsers.filter((u) => u.isBanned).length,
+        liveRooms: rooms.filter((r) => r.status === 'live').length,
+        totalRooms: rooms.length,
+        totalGiftsSent: this.data.giftEvents.length,
+        totalGiftsCoins,
+        totalAdminRevenue,
+        totalCoinsInCirculation,
+        openReports: this.data.reports.filter((r) => r.status === 'open').length,
+        activeGames: games.filter((g) => g.status === 'playing' || g.status === 'waiting').length,
+        disabledGifts: this.data.giftCatalog.filter((g) => g.enabled === false).length,
+      },
+      users,
+      rooms,
+      categories: this.data.categories,
+      giftCatalog: this.data.giftCatalog,
+      reports: this.data.reports,
+      games,
+      auditLogs: this.data.auditLogs,
+    };
+  }
+
+  executeAdminAction(
+    actorUid: string,
+    payload: {
+      action:
+        | 'ban_user'
+        | 'unban_user'
+        | 'adjust_coins'
+        | 'set_vip'
+        | 'set_admin'
+        | 'transfer_primary_owner'
+        | 'transfer_room_owner'
+        | 'kick_from_room'
+        | 'feature_room'
+        | 'close_room'
+        | 'open_room'
+        | 'set_room_level'
+        | 'delete_room'
+        | 'toggle_gift'
+        | 'update_gift'
+        | 'add_gift'
+        | 'delete_gift'
+        | 'add_category'
+        | 'resolve_report'
+        | 'dismiss_report'
+        | 'reset_game';
+      targetId?: string;
+      newOwnerUid?: string;
+      amount?: number;
+      vipTier?: UserProfile['vipTier'];
+      isAdmin?: boolean;
+      roomLevel?: number;
+      reason?: string;
+      enforceAction?: 'none' | 'ban_user' | 'close_room';
+      gift?: Partial<GiftItem>;
+      categoryName?: string;
+    }
+  ): {
+    ok: boolean;
+    error?: string;
+    updatedUser?: UserProfile;
+    kickedUser?: { uid: string; roomId: string; reason: string };
+    updatedRoom?: VoiceRoom;
+    catalogUpdated?: boolean;
+  } {
+    if (!this.isAppAdmin(actorUid)) {
+      return { ok: false, error: 'صلاحيات المشرف العام مطلوبة.' };
+    }
+
+    const cleanReason = (payload.reason || '').trim().slice(0, 140);
+    let updatedUser: UserProfile | undefined;
+    let kickedUser: { uid: string; roomId: string; reason: string } | undefined;
+    let updatedRoom: VoiceRoom | undefined;
+    let catalogUpdated = false;
+
+    switch (payload.action) {
+      case 'ban_user': {
+        const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
+        if (u.uid === actorUid) {
+          return { ok: false, error: 'لا يمكن حظر حسابك الإداري الحالي.' };
+        }
+        if (this.isPrimaryAdmin(u.uid)) {
+          return { ok: false, error: 'لا يمكن حظر الحساب الرئيسي لمالك المنصة.' };
+        }
+        u.isBanned = true;
+        const prevRoomId = u.currentRoomId;
+        if (prevRoomId) {
+          this.leaveRoomMember(prevRoomId, u.uid);
+          kickedUser = {
+            uid: u.uid,
+            roomId: prevRoomId,
+            reason: cleanReason || 'تم حظر الحساب من قِبل الإدارة العامة.',
+          };
+        }
+        updatedUser = u;
+        this.pushAudit(
+          actorUid,
+          'حظر حساب',
+          `${u.displayName}${cleanReason ? ` (${cleanReason})` : ''}`
+        );
+        break;
+      }
+      case 'unban_user': {
+        const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
+        u.isBanned = false;
+        updatedUser = u;
+        this.pushAudit(actorUid, 'فك حظر حساب', u.displayName);
+        break;
+      }
+      case 'kick_from_room': {
+        const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
+        if (!u.currentRoomId) {
+          return { ok: false, error: 'المستخدم غير متواجد داخل أي غرفة حالياً.' };
+        }
+        const prevRoomId = u.currentRoomId;
+        const leaveRes = this.leaveRoomMember(prevRoomId, u.uid);
+        updatedRoom = leaveRes.room;
+        updatedUser = u;
+        kickedUser = {
+          uid: u.uid,
+          roomId: prevRoomId,
+          reason: cleanReason || 'تم إخراجك من الغرفة بقرار إداري.',
+        };
+        this.pushAudit(actorUid, 'إخراج مستخدم من الغرفة', `${u.displayName} (${prevRoomId})`);
+        break;
+      }
+      case 'adjust_coins': {
+        const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
+        const rawDelta = Number(payload.amount ?? 0);
+        if (!Number.isInteger(rawDelta) || rawDelta === 0 || Math.abs(rawDelta) > 1_000_000) {
+          return {
+            ok: false,
+            error: 'قيمة التعديل يجب أن تكون عدداً صحيحاً بين -1,000,000 و +1,000,000.',
+          };
+        }
+        if (u.coins + rawDelta < 0) {
+          return { ok: false, error: 'لا يمكن خصم مبلغ يتجاوز الرصيد المتاح للحساب.' };
+        }
+        u.coins += rawDelta;
+        updatedUser = u;
+        this.appendWalletTx(u.uid, {
+          kind: 'topup',
+          title: cleanReason ? `تعديل إداري: ${cleanReason}` : 'تعديل رصيد إداري',
+          amount: rawDelta,
+        });
+        this.pushAudit(
+          actorUid,
+          `تعديل رصيد (${rawDelta > 0 ? `+${rawDelta}` : rawDelta})`,
+          `${u.displayName}${cleanReason ? ` · ${cleanReason}` : ''}`
+        );
+        break;
+      }
+      case 'set_vip': {
+        const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
+        const allowedTiers = new Set<UserProfile['vipTier']>(['none', 'silver', 'gold', 'royal']);
+        const nextTier = payload.vipTier ?? 'gold';
+        if (!allowedTiers.has(nextTier)) {
+          return { ok: false, error: 'فئة VIP غير صالحة.' };
+        }
+        u.vipTier = nextTier;
+        updatedUser = u;
+        this.pushAudit(actorUid, `تعيين باقة VIP (${nextTier})`, u.displayName);
+        break;
+      }
+      case 'set_admin': {
+        const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
+        if (this.isPrimaryAdmin(u.uid) && payload.isAdmin === false) {
+          return { ok: false, error: 'لا يمكن سحب صلاحيات المالك الرئيسي.' };
+        }
+        if (u.uid === actorUid && payload.isAdmin === false) {
+          return { ok: false, error: 'لا يمكنك سحب صلاحيتك بنفسك.' };
+        }
+        u.isAdmin = Boolean(payload.isAdmin);
+        updatedUser = u;
+        this.pushAudit(
+          actorUid,
+          u.isAdmin ? 'منح صلاحية مشرف نظام' : 'سحب صلاحية مشرف نظام',
+          u.displayName
+        );
+        break;
+      }
+      case 'transfer_primary_owner': {
+        if (!this.isPrimaryAdmin(actorUid)) {
+          return { ok: false, error: 'نقل الملكية الرئيسية مسموح للمالك الرئيسي الحالي فقط.' };
+        }
+        const target = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!target) return { ok: false, error: 'الحساب المستهدف غير موجود.' };
+        const nextEmail = (this.data.userEmails[target.uid] || '').trim().toLowerCase();
+        if (!nextEmail || !nextEmail.includes('@')) {
+          return { ok: false, error: 'يجب أن يكون الحساب المستهدف مرتبطاً ببريد إلكتروني موثق.' };
+        }
+        this.data.primaryOwnerEmail = nextEmail;
+        ADMIN_EMAILS.clear();
+        ADMIN_EMAILS.add(nextEmail);
+        target.isAdmin = true;
+        target.vipTier = 'royal';
+        target.isBanned = false;
+        updatedUser = target;
+        this.pushAudit(actorUid, 'نقل الملكية الرئيسية للمنصة', `${target.displayName} (${nextEmail})`);
+        break;
+      }
+      case 'transfer_room_owner': {
+        const r = payload.targetId ? this.data.rooms[payload.targetId] : undefined;
+        if (!r) return { ok: false, error: 'الغرفة غير موجودة.' };
+        const newOwner = payload.newOwnerUid ? this.data.users[payload.newOwnerUid] : undefined;
+        if (!newOwner) return { ok: false, error: 'المالك الجديد غير موجود.' };
+        const prevHostId = r.hostId;
+        r.hostId = newOwner.uid;
+        r.hostName = newOwner.displayName;
+        r.hostAvatar = newOwner.avatarUrl;
+        r.members = (r.members ?? []).map((m) => {
+          if (m.uid === prevHostId && m.uid !== newOwner.uid) {
+            return { ...m, role: 'moderator' as const };
+          }
+          if (m.uid === newOwner.uid) {
+            return {
+              ...m,
+              role: 'owner' as const,
+              permissions: [
+                'mute_speakers',
+                'kick_users',
+                'ban_users',
+                'lock_seats',
+                'manage_mic_requests',
+                'manage_messages',
+                'edit_room',
+              ],
+            };
+          }
+          return m;
+        });
+        r.seats = r.seats.map((s) => ({
+          ...s,
+          isHost: s.occupiedByUid === newOwner.uid,
+        }));
+        updatedRoom = r;
+        this.pushAudit(actorUid, 'نقل ملكية غرفة', `${r.title} -> ${newOwner.displayName}`);
+        break;
+      }
+      case 'feature_room': {
+        const r = payload.targetId ? this.data.rooms[payload.targetId] : undefined;
+        if (!r) return { ok: false, error: 'الغرفة غير موجودة.' };
+        r.isFeatured = !r.isFeatured;
+        updatedRoom = r;
+        this.pushAudit(actorUid, r.isFeatured ? 'تمييز غرفة' : 'إلغاء تمييز غرفة', r.title);
+        break;
+      }
+      case 'close_room': {
+        const r = payload.targetId ? this.data.rooms[payload.targetId] : undefined;
+        if (!r) return { ok: false, error: 'الغرفة غير موجودة.' };
+        r.status = 'ended';
+        updatedRoom = r;
+        this.pushAudit(actorUid, 'إغلاق غرفة', r.title);
+        break;
+      }
+      case 'open_room': {
+        const r = payload.targetId ? this.data.rooms[payload.targetId] : undefined;
+        if (!r) return { ok: false, error: 'الغرفة غير موجودة.' };
+        r.status = 'live';
+        updatedRoom = r;
+        this.pushAudit(actorUid, 'إعادة فتح غرفة', r.title);
+        break;
+      }
+      case 'set_room_level': {
+        const r = payload.targetId ? this.data.rooms[payload.targetId] : undefined;
+        if (!r) return { ok: false, error: 'الغرفة غير موجودة.' };
+        const lvl = Math.max(1, Math.min(30, Math.floor(Number(payload.roomLevel ?? 1))));
+        const def = getRoomLevelDef(lvl);
+        r.roomLevel = def.level;
+        r.roomXp = def.minXp;
+        r.maxListeners = Math.max(def.maxListenersAllowed, r.listenerCount ?? 0);
+        updatedRoom = r;
+        this.pushAudit(actorUid, `ضبط مستوى الغرفة إلى Lv.${lvl}`, r.title);
+        break;
+      }
+      case 'delete_room': {
+        if (!payload.targetId) return { ok: false, error: 'الغرفة غير موجودة.' };
+        return this.deleteRoom(payload.targetId, actorUid);
+      }
+      case 'toggle_gift': {
+        const g = this.data.giftCatalog.find((item) => item.id === payload.targetId);
+        if (!g) return { ok: false, error: 'الهدية غير موجودة.' };
+        g.enabled = g.enabled === false ? true : false;
+        catalogUpdated = true;
+        this.pushAudit(actorUid, g.enabled ? 'تفعيل هدية' : 'إيقاف هدية', g.name);
+        break;
+      }
+      case 'update_gift': {
+        const g = this.data.giftCatalog.find((item) => item.id === payload.targetId);
+        if (!g) return { ok: false, error: 'الهدية غير موجودة.' };
+        const imageCheck = validateMediaUrlInput(payload.gift?.imageUrl);
+        if (!imageCheck.valid) {
+          return { ok: false, error: 'رابط صورة الهدية غير صالح.' };
+        }
+        const videoCheck = validateMediaUrlInput(payload.gift?.videoUrl);
+        if (!videoCheck.valid) {
+          return { ok: false, error: 'رابط فيديو الهدية غير صالح.' };
+        }
+        const nextPrice =
+          payload.gift?.price !== undefined
+            ? Math.max(1, Math.min(1_000_000, Math.floor(Number(payload.gift.price))))
+            : g.price;
+        const nextName = payload.gift?.name?.trim()
+          ? payload.gift.name.trim().slice(0, 40)
+          : g.name;
+        const prevSummary = `${g.name} (${g.price})`;
+        g.name = nextName;
+        if (payload.gift?.subtitle !== undefined) {
+          g.subtitle = payload.gift.subtitle.trim().slice(0, 80) || g.subtitle;
+        }
+        if (
+          payload.gift?.accentHex &&
+          /^#[0-9a-fA-F]{6}$/.test(payload.gift.accentHex.trim())
+        ) {
+          g.accentHex = payload.gift.accentHex.trim();
+        }
+        if (imageCheck.value !== undefined) {
+          g.imageUrl = imageCheck.value || undefined;
+        }
+        if (videoCheck.value !== undefined) {
+          g.videoUrl = videoCheck.value || undefined;
+        }
+        g.price = nextPrice;
+        g.tier = resolveGiftSectionByValue(nextPrice);
+        g.displayMode = g.videoUrl
+          ? 'cinematic_vip'
+          : g.tier === 'classic'
+            ? 'combo_banner'
+            : 'cinematic_vip';
+        catalogUpdated = true;
+        this.pushAudit(actorUid, 'تعديل هدية', `${prevSummary} -> ${g.name} (${g.price})`);
+        break;
+      }
+      case 'add_gift': {
+        if (!payload.gift?.name?.trim() || !payload.gift?.price) {
+          return { ok: false, error: 'بيانات الهدية ناقصة.' };
+        }
+        const imageCheck = validateMediaUrlInput(payload.gift.imageUrl);
+        if (!imageCheck.valid) {
+          return { ok: false, error: 'رابط صورة الهدية غير صالح.' };
+        }
+        const videoCheck = validateMediaUrlInput(payload.gift.videoUrl);
+        if (!videoCheck.valid) {
+          return { ok: false, error: 'رابط فيديو الهدية غير صالح.' };
+        }
+        const price = Math.max(1, Math.min(1_000_000, Math.floor(Number(payload.gift.price))));
+        if (!Number.isFinite(price) || price < 1) {
+          return { ok: false, error: 'سعر الهدية غير صالح.' };
+        }
+        const sectionTier = resolveGiftSectionByValue(price);
+        const accentHex =
+          payload.gift.accentHex && /^#[0-9a-fA-F]{6}$/.test(payload.gift.accentHex.trim())
+            ? payload.gift.accentHex.trim()
+            : '#F59E0B';
+        const videoUrl = videoCheck.value || undefined;
+        const imageUrl = imageCheck.value || undefined;
+        const created: GiftItem = {
+          id: `gift_custom_${Date.now()}`,
+          name: payload.gift.name.trim().slice(0, 40),
+          subtitle: (payload.gift.subtitle || 'هدية مضافة من الإدارة').trim().slice(0, 80),
+          price,
+          tier: sectionTier,
+          accentHex,
+          displayMode: videoUrl
+            ? 'cinematic_vip'
+            : sectionTier === 'classic'
+              ? 'combo_banner'
+              : 'cinematic_vip',
+          imageUrl,
+          videoUrl,
+          enabled: true,
+        };
+        this.data.giftCatalog.push(created);
+        catalogUpdated = true;
+        this.pushAudit(actorUid, 'إضافة هدية جديدة', `${created.name} (${created.price})`);
+        break;
+      }
+      case 'delete_gift': {
+        const idx = this.data.giftCatalog.findIndex((item) => item.id === payload.targetId);
+        if (idx === -1) return { ok: false, error: 'الهدية غير موجودة.' };
+        const target = this.data.giftCatalog[idx];
+        if (!target.id.startsWith('gift_custom_')) {
+          return { ok: false, error: 'الهدايا الأساسية يمكن تعطيلها فقط، الحذف النهائي متاح للهدايا المضافة.' };
+        }
+        this.data.giftCatalog.splice(idx, 1);
+        this.data.deletedGiftIds = Array.from(
+          new Set([...(this.data.deletedGiftIds ?? []), target.id])
+        ).slice(-500);
+        catalogUpdated = true;
+        this.pushAudit(actorUid, 'حذف هدية مخصصة', target.name);
+        break;
+      }
+      case 'add_category': {
+        const cat = (payload.categoryName || '').trim().slice(0, 32) as Exclude<RoomCategory, 'الكل'>;
+        if (!cat) return { ok: false, error: 'اسم التصنيف مطلوب.' };
+        if (!this.data.categories.includes(cat)) {
+          this.data.categories.push(cat);
+          this.pushAudit(actorUid, 'إضافة تصنيف', cat);
+        }
+        break;
+      }
+      case 'resolve_report':
+      case 'dismiss_report': {
+        const rep = this.data.reports.find((r) => r.id === payload.targetId);
+        if (!rep) return { ok: false, error: 'البلاغ غير موجود.' };
+        rep.status = payload.action === 'resolve_report' ? 'resolved' : 'dismissed';
+        if (payload.action === 'resolve_report' && payload.enforceAction === 'close_room' && rep.roomId) {
+          const r = this.data.rooms[rep.roomId];
+          if (r) {
+            r.status = 'ended';
+            updatedRoom = r;
+          }
+        } else if (
+          payload.action === 'resolve_report' &&
+          payload.enforceAction === 'ban_user' &&
+          rep.targetType === 'user' &&
+          !this.isPrimaryAdmin(rep.targetId) &&
+          rep.targetId !== actorUid
+        ) {
+          const targetU = this.data.users[rep.targetId];
+          if (targetU) {
+            targetU.isBanned = true;
+            updatedUser = targetU;
+            if (targetU.currentRoomId) {
+              const prevRid = targetU.currentRoomId;
+              this.leaveRoomMember(prevRid, targetU.uid);
+              kickedUser = {
+                uid: targetU.uid,
+                roomId: prevRid,
+                reason: cleanReason || 'تم حظر الحساب بناءً على بلاغ مُثبت.',
+              };
+            }
+          }
+        }
+        this.pushAudit(
+          actorUid,
+          rep.status === 'resolved' ? 'معالجة بلاغ' : 'تجاهل بلاغ',
+          `${rep.targetLabel || rep.reason}${cleanReason ? ` · ${cleanReason}` : ''}`
+        );
+        break;
+      }
+      case 'reset_game': {
+        if (!payload.targetId) return { ok: false, error: 'المباراة غير موجودة.' };
+        const g = this.data.gamesById[payload.targetId];
+        if (!g) return { ok: false, error: 'المباراة غير موجودة.' };
+        g.status = 'finished';
+        delete this.data.activeGameIdByRoom[g.roomId];
+        this.pushAudit(actorUid, 'إنهاء لعبة إدارياً', `${g.gameType} (${g.roomId})`);
+        break;
+      }
+    }
+
+    this.persistNow();
+    return { ok: true, updatedUser, kickedUser, updatedRoom, catalogUpdated };
+  }
+
+  hydratePersistentSnapshot(
+    payload: {
+      rooms?: VoiceRoom[];
+      giftCatalog?: GiftItem[];
+      deletedRoomIds?: string[];
+      deletedGiftIds?: string[];
+    },
+    giftUploadsDir: string
+  ): {
+    ok: true;
+    changedRooms: boolean;
+    changedCatalog: boolean;
+    rooms: VoiceRoom[];
+    giftCatalog: GiftItem[];
+    allGiftCatalog: GiftItem[];
+    missingMediaUrls: string[];
+  } {
+    const seedRoomIds = new Set(INITIAL_ROOMS.map((r) => r.id));
+    const mergedDeletedRooms = Array.from(
+      new Set([...(this.data.deletedRoomIds ?? []), ...(payload.deletedRoomIds ?? [])])
+    ).slice(-500);
+    const mergedDeletedGifts = Array.from(
+      new Set([...(this.data.deletedGiftIds ?? []), ...(payload.deletedGiftIds ?? [])])
+    ).slice(-500);
+
+    const roomRes = mergeRoomsSnapshots(
+      this.data.rooms,
+      Array.isArray(payload.rooms) ? payload.rooms : [],
+      mergedDeletedRooms,
+      seedRoomIds
+    );
+
+    if (roomRes.changed) {
+      const normalizedRooms: Record<string, VoiceRoom> = {};
+      for (const [rid, r] of Object.entries(roomRes.rooms)) {
+        const clampedSeats = Math.min(24, Math.max(4, Number(r.maxSeats || 8)));
+        if (r.hostId && !this.data.users[r.hostId]) {
+          this.identifyOrSyncUser({
+            uid: r.hostId,
+            displayName: r.hostName || 'مضيف صَوتنا',
+            avatarUrl: r.hostAvatar || '',
+          });
+        }
+        const host = this.data.users[r.hostId];
+        const hydratedRoom: VoiceRoom = {
+          ...r,
+          maxSeats: clampedSeats,
+          seats: buildEmptySeats(
+            clampedSeats,
+            Array.isArray(r.seats) && r.seats.length > 0
+              ? r.seats
+              : host
+                ? [
+                    {
+                      seatIndex: 0,
+                      occupiedByUid: host.uid,
+                      displayName: host.displayName,
+                      avatarUrl: host.avatarUrl,
+                      isMuted: false,
+                      isLocked: false,
+                      isSpeaking: false,
+                      isHost: true,
+                      charmCoins: 0,
+                      audioStatus: 'disconnected',
+                    },
+                  ]
+                : []
+          ),
+          listeners: Array.isArray(r.listeners) ? r.listeners : [],
+          members: Array.isArray(r.members) ? r.members : [],
+          micRequests: Array.isArray(r.micRequests) ? r.micRequests : [],
+          bans: Array.isArray(r.bans) ? r.bans : [],
+        };
+        normalizedRooms[rid] = this.normalizeRoom(hydratedRoom);
+      }
+      this.data.rooms = normalizedRooms;
+    }
+
+    const incomingGiftChanges = Array.isArray(payload.giftCatalog) ? payload.giftCatalog : [];
+    const currentServerChanges = extractPersistableGiftChanges(this.data.giftCatalog);
+    const mergedCatalog = mergeGiftCatalogSnapshots(
+      GIFT_REGISTRY,
+      [incomingGiftChanges, currentServerChanges],
+      mergedDeletedGifts
+    );
+
+    const changedCatalog =
+      JSON.stringify(mergedCatalog) !== JSON.stringify(this.data.giftCatalog);
+    if (changedCatalog) {
+      this.data.giftCatalog = mergedCatalog;
+    }
+
+    this.data.deletedRoomIds = mergedDeletedRooms;
+    this.data.deletedGiftIds = mergedDeletedGifts;
+
+    if (roomRes.changed || changedCatalog) {
+      this.persistNow();
+    }
+
+    const uploadUrls = collectGiftUploadUrls(this.data.giftCatalog);
+    const missingGiftUrls = uploadUrls.filter((url) => {
+      const filename = url.slice('/uploads/gifts/'.length);
+      if (!filename || filename.includes('..') || filename.includes('/')) return false;
+      return !fs.existsSync(path.join(giftUploadsDir, filename));
+    });
+    const roomUploadsDir = path.resolve(path.dirname(giftUploadsDir), 'rooms');
+    const roomUploadUrls = collectRoomUploadUrls(Object.values(this.data.rooms));
+    const missingRoomUrls = roomUploadUrls.filter((url) => {
+      const filename = url.slice('/uploads/rooms/'.length);
+      if (!filename || filename.includes('..') || filename.includes('/')) return false;
+      return !fs.existsSync(path.join(roomUploadsDir, filename));
+    });
+    const missingMediaUrls = Array.from(new Set([...missingGiftUrls, ...missingRoomUrls]));
+
+    const rooms = Object.values(this.data.rooms)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.decorateRoom(r));
+
+    return {
+      ok: true,
+      changedRooms: roomRes.changed,
+      changedCatalog,
+      rooms,
+      giftCatalog: this.data.giftCatalog.filter((g) => g.enabled !== false),
+      allGiftCatalog: this.data.giftCatalog,
+      missingMediaUrls,
+    };
+  }
+}
+
+export const sawtnaStore = new SawtnaStore();

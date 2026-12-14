@@ -1,0 +1,445 @@
+import type {
+  AppNotification,
+  DirectMessage,
+  FriendshipRecord,
+  GiftItem,
+  ModerationReport,
+  ModeratorPermission,
+  RoomCategory,
+  RoomGameState,
+  RoomGameType,
+  RoomLanguage,
+  RoomMessage,
+  RoomPrivacy,
+  UserProfile,
+  VoiceRoom,
+  WalletTransaction,
+} from '../types';
+
+async function apiFetch<T>(url: string, uid: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-sawtna-uid': uid,
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = (await res.json()) as T & { ok?: boolean; error?: string };
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || 'تعذر تنفيذ العملية على الخادم.');
+  }
+  return data;
+}
+
+export interface BootstrapResponse {
+  ok: true;
+  currentUser: UserProfile;
+  communityUsers: UserProfile[];
+  rooms: VoiceRoom[];
+  messagesByRoom: Record<string, RoomMessage[]>;
+  giftCatalog: GiftItem[];
+  categories: Exclude<RoomCategory, 'الكل'>[];
+  walletTransactions: WalletTransaction[];
+  dailyClaimed: boolean;
+  friendships: FriendshipRecord[];
+  directMessages: DirectMessage[];
+  notifications: AppNotification[];
+  activeGamesByRoom: Record<string, RoomGameState>;
+  deletedRoomIds?: string[];
+  deletedGiftIds?: string[];
+}
+
+export function fetchBootstrap(uid: string): Promise<BootstrapResponse> {
+  return apiFetch<BootstrapResponse>(`/api/bootstrap?uid=${encodeURIComponent(uid)}`, uid);
+}
+
+export function syncSessionApi(payload: {
+  uid: string;
+  displayName?: string;
+  handle?: string;
+  avatarUrl?: string;
+  email?: string;
+  bio?: string;
+}): Promise<{ ok: true; user: UserProfile }> {
+  return apiFetch('/api/auth/session', payload.uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProfileApi(uid: string, displayName: string, bio: string): Promise<{ ok: true; user: UserProfile }> {
+  return apiFetch('/api/profile', uid, {
+    method: 'PATCH',
+    body: JSON.stringify({ displayName, bio }),
+  });
+}
+
+export function createRoomApi(
+  uid: string,
+  payload: {
+    title: string;
+    category: Exclude<RoomCategory, 'الكل'>;
+    description?: string;
+    maxSeats?: number;
+    privacy?: RoomPrivacy;
+    password?: string;
+    language?: RoomLanguage;
+    backgroundId?: string;
+    coverImage?: string;
+    announcement?: string;
+    isLiveBroadcast?: boolean;
+    micAccessMode?: 'open' | 'request_only';
+  }
+): Promise<{ ok: true; room: VoiceRoom; systemMessage?: RoomMessage }> {
+  return apiFetch('/api/rooms', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function verifyRoomPasswordApi(uid: string, roomId: string, password: string): Promise<{ ok: true }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/verify-password`, uid, {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
+}
+
+export function updateRoomApi(
+  uid: string,
+  roomId: string,
+  patch: Record<string, unknown>
+): Promise<{ ok: true; room: VoiceRoom; systemMessage?: RoomMessage }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}`, uid, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteRoomApi(uid: string, roomId: string): Promise<{ ok: true }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}`, uid, {
+    method: 'DELETE',
+  });
+}
+
+export function requestMicApi(uid: string, roomId: string): Promise<{ ok: true; room: VoiceRoom }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/mic-requests`, uid, {
+    method: 'POST',
+  });
+}
+
+export function decideMicRequestApi(
+  uid: string,
+  roomId: string,
+  reqId: string,
+  decision: 'accepted' | 'rejected'
+): Promise<{ ok: true; room: VoiceRoom }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/mic-requests/${encodeURIComponent(reqId)}`, uid, {
+    method: 'POST',
+    body: JSON.stringify({ decision }),
+  });
+}
+
+export function moderateMemberApi(
+  uid: string,
+  roomId: string,
+  payload: {
+    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator';
+    targetUid: string;
+    permissions?: ModeratorPermission[];
+    reason?: string;
+  }
+): Promise<{ ok: true; room: VoiceRoom }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/moderation`, uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMessageApi(uid: string, roomId: string, msgId: string): Promise<{ ok: true }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(msgId)}`, uid, {
+    method: 'DELETE',
+  });
+}
+
+export function sendGiftApi(
+  uid: string,
+  payload: {
+    roomId: string;
+    giftId: string;
+    recipientUid: string;
+    quantity: number;
+    idempotencyKey: string;
+  }
+) {
+  return apiFetch<{
+    ok: true;
+    sender: UserProfile;
+    room: VoiceRoom;
+    events: unknown[];
+    walletTransactions: WalletTransaction[];
+  }>('/api/gifts/send', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function claimDailyRewardApi(uid: string) {
+  return apiFetch<{ ok: true; user: UserProfile; tx: WalletTransaction }>('/api/wallet/daily-reward', uid, {
+    method: 'POST',
+  });
+}
+
+export function purchaseThemeApi(uid: string, themeId: string, roomId?: string) {
+  return apiFetch<{ ok: true; user: UserProfile; room?: VoiceRoom; tx?: WalletTransaction }>('/api/themes/purchase', uid, {
+    method: 'POST',
+    body: JSON.stringify({ themeId, roomId }),
+  });
+}
+
+export function purchaseVipApi(uid: string, packageId: string) {
+  return apiFetch<{ ok: true; user: UserProfile; tx?: WalletTransaction }>('/api/vip/purchase', uid, {
+    method: 'POST',
+    body: JSON.stringify({ packageId }),
+  });
+}
+
+export function markNotificationsReadApi(uid: string, notifId?: string) {
+  return apiFetch<{ ok: true; notifications: AppNotification[] }>('/api/notifications/read', uid, {
+    method: 'POST',
+    body: JSON.stringify({ notifId }),
+  });
+}
+
+export function sendFriendRequestApi(uid: string, recipientUid: string) {
+  return apiFetch<{ ok: true; friendship: FriendshipRecord }>('/api/friends/request', uid, {
+    method: 'POST',
+    body: JSON.stringify({ recipientUid }),
+  });
+}
+
+export function respondFriendRequestApi(uid: string, friendshipId: string, decision: 'accepted' | 'declined') {
+  return apiFetch<{ ok: true; friendship: FriendshipRecord }>('/api/friends/respond', uid, {
+    method: 'POST',
+    body: JSON.stringify({ friendshipId, decision }),
+  });
+}
+
+export function sendDirectMessageApi(uid: string, friendUid: string, text: string, inviteRoomId?: string) {
+  return apiFetch<{ ok: true; message: DirectMessage }>('/api/direct-messages', uid, {
+    method: 'POST',
+    body: JSON.stringify({ friendUid, text, inviteRoomId }),
+  });
+}
+
+export function submitReportApi(
+  uid: string,
+  payload: { targetType: 'user' | 'room' | 'message'; targetId: string; targetLabel?: string; roomId?: string; reason: string }
+) {
+  return apiFetch<{ ok: true; report: ModerationReport }>('/api/reports', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createGameApi(uid: string, roomId: string, gameType: RoomGameType) {
+  return apiFetch<{ ok: true; game: RoomGameState }>(`/api/rooms/${encodeURIComponent(roomId)}/games`, uid, {
+    method: 'POST',
+    body: JSON.stringify({ gameType }),
+  });
+}
+
+export function joinGameApi(uid: string, gameId: string) {
+  return apiFetch<{ ok: true; game: RoomGameState }>(`/api/games/${encodeURIComponent(gameId)}/join`, uid, {
+    method: 'POST',
+  });
+}
+
+export function startGameApi(uid: string, gameId: string) {
+  return apiFetch<{ ok: true; game: RoomGameState }>(`/api/games/${encodeURIComponent(gameId)}/start`, uid, {
+    method: 'POST',
+  });
+}
+
+export function performGameActionApi(uid: string, gameId: string, action: Record<string, unknown>) {
+  return apiFetch<{ ok: true; game: RoomGameState }>(`/api/games/${encodeURIComponent(gameId)}/action`, uid, {
+    method: 'POST',
+    body: JSON.stringify(action),
+  });
+}
+
+export function closeGameApi(uid: string, gameId: string) {
+  return apiFetch<{ ok: true }>(`/api/games/${encodeURIComponent(gameId)}`, uid, {
+    method: 'DELETE',
+  });
+}
+
+export interface AdminDashboardUser extends UserProfile {
+  email?: string;
+  isPrimaryOwner?: boolean;
+}
+
+export interface AdminDashboardPayload {
+  ok: true;
+  primaryOwnerEmail?: string;
+  primaryOwnerUid?: string;
+  isActorPrimaryOwner?: boolean;
+  stats: Record<string, number>;
+  users: AdminDashboardUser[];
+  rooms: VoiceRoom[];
+  categories: Exclude<RoomCategory, 'الكل'>[];
+  giftCatalog: GiftItem[];
+  reports: ModerationReport[];
+  games: RoomGameState[];
+  auditLogs: Array<{
+    id: string;
+    actorUid?: string;
+    actorName: string;
+    action: string;
+    target: string;
+    createdAt: number;
+  }>;
+}
+
+export function fetchAdminSecurityStatusApi(uid: string, adminToken?: string) {
+  return apiFetch<{
+    ok: true;
+    isAdmin: boolean;
+    hasConfiguredPin: boolean;
+    source: 'env' | 'claimed' | 'unset';
+    unlocked: boolean;
+  }>('/api/admin/security-status', uid, {
+    headers: adminToken ? { 'x-admin-token': adminToken } : undefined,
+  });
+}
+
+export function setupAdminPinApi(uid: string, pin: string) {
+  return apiFetch<{ ok: true; token: string; expiresAt: number }>(
+    '/api/admin/security/setup',
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    }
+  );
+}
+
+export function verifyAdminPinApi(uid: string, pin: string) {
+  return apiFetch<{ ok: true; token: string; expiresAt: number }>(
+    '/api/admin/security/verify',
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    }
+  );
+}
+
+export function fetchAdminDashboardApi(uid: string, adminToken: string) {
+  return apiFetch<AdminDashboardPayload>('/api/admin/dashboard', uid, {
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function executeAdminActionApi(
+  uid: string,
+  adminToken: string,
+  payload: Record<string, unknown>
+) {
+  return apiFetch<{ ok: true; dashboard: AdminDashboardPayload }>(
+    '/api/admin/action',
+    uid,
+    {
+      method: 'POST',
+      headers: { 'x-admin-token': adminToken },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function uploadAdminMediaApi(
+  uid: string,
+  adminToken: string,
+  file: File
+): Promise<{ ok: true; url: string }> {
+  const res = await fetch('/api/admin/upload-media', {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-sawtna-uid': uid,
+      'x-admin-token': adminToken,
+    },
+    body: file,
+  });
+  const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+  if (!res.ok || data.ok === false || !data.url) {
+    throw new Error(data.error || 'تعذر رفع الملف إلى الخادم.');
+  }
+  return { ok: true, url: data.url };
+}
+
+export async function uploadUserImageApi(
+  uid: string,
+  file: File,
+  kind: 'room' | 'chat'
+): Promise<{ ok: true; url: string }> {
+  const res = await fetch('/api/uploads/image', {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-sawtna-uid': uid,
+      'x-upload-kind': kind,
+    },
+    body: file,
+  });
+  const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+  if (!res.ok || data.ok === false || !data.url) {
+    throw new Error(data.error || 'تعذر رفع الصورة إلى الخادم.');
+  }
+  return { ok: true, url: data.url };
+}
+
+export function hydratePersistenceApi(
+  uid: string,
+  payload: {
+    rooms: VoiceRoom[];
+    giftCatalog: GiftItem[];
+    deletedRoomIds: string[];
+    deletedGiftIds: string[];
+  }
+) {
+  return apiFetch<{
+    ok: true;
+    changedRooms: boolean;
+    changedCatalog: boolean;
+    rooms: VoiceRoom[];
+    giftCatalog: GiftItem[];
+    allGiftCatalog: GiftItem[];
+    missingMediaUrls: string[];
+  }>('/api/persistence/hydrate', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function hydrateGiftMediaApi(
+  uid: string,
+  mediaUrl: string,
+  mimeType: string,
+  bytes: ArrayBuffer
+): Promise<{ ok: true; url: string }> {
+  const res = await fetch('/api/persistence/hydrate-media', {
+    method: 'POST',
+    headers: {
+      'Content-Type': mimeType,
+      'x-sawtna-uid': uid,
+      'x-media-url': mediaUrl,
+    },
+    body: bytes,
+  });
+  const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || 'تعذر استعادة ملف الهدية.');
+  }
+  return { ok: true, url: data.url || mediaUrl };
+}

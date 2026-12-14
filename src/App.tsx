@@ -1,0 +1,1901 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  Bell,
+  Coins,
+  Gamepad2,
+  Headphones,
+  Lock,
+  Mic,
+  MicOff,
+  Plus,
+  ShoppingBag,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
+import { auth, googleProvider } from './firebase';
+import {
+  COMMUNITY_USERS,
+  createDefaultGuestUser,
+  createInitialFriendships,
+  INITIAL_DIRECT_MESSAGES,
+  INITIAL_MESSAGES_BY_ROOM,
+  INITIAL_ROOMS,
+  INITIAL_WALLET_TRANSACTIONS,
+} from './data/seedData';
+import { GIFT_REGISTRY } from './data/giftRegistry';
+import type {
+  AppNotification,
+  AppTab,
+  DirectMessage,
+  FriendshipRecord,
+  GiftEvent,
+  GiftItem,
+  GiftPreferences,
+  ModeratorPermission,
+  RoomCategory,
+  RoomGameState,
+  RoomGameType,
+  RoomLanguage,
+  RoomMessage,
+  RoomMessageReply,
+  RoomPrivacy,
+  RoomThemeItem,
+  UserProfile,
+  VoiceRoom,
+  WalletTransaction,
+} from './types';
+import {
+  completeActiveVip,
+  createInitialGiftQueueState,
+  dismissExpiredBanners,
+  enqueueGiftEvent,
+  syncActiveVipDuration,
+  type GiftQueueState,
+} from './utils/giftQueue';
+import { loadGiftPreferences, saveGiftPreferences } from './utils/giftAudio';
+import {
+  filterRoomsByCategoryAndSearch,
+  releaseSeatInList,
+  toggleSeatMuteInList,
+} from './utils/roomLogic';
+import {
+  claimDailyRewardApi,
+  createGameApi,
+  createRoomApi,
+  decideMicRequestApi,
+  deleteMessageApi,
+  deleteRoomApi,
+  fetchBootstrap,
+  hydrateGiftMediaApi,
+  hydratePersistenceApi,
+  joinGameApi,
+  markNotificationsReadApi,
+  moderateMemberApi,
+  performGameActionApi,
+  purchaseThemeApi,
+  purchaseVipApi,
+  requestMicApi,
+  respondFriendRequestApi,
+  sendDirectMessageApi,
+  sendFriendRequestApi,
+  sendGiftApi,
+  startGameApi,
+  submitReportApi,
+  syncSessionApi,
+  updateProfileApi,
+  updateRoomApi,
+  verifyRoomPasswordApi,
+  closeGameApi,
+  type BootstrapResponse,
+} from './services/apiClient';
+import {
+  createFirestoreRoom,
+  deleteFirestoreRoom,
+  fetchFirestoreGiftCatalog,
+  fetchFirestoreRooms,
+  fetchGiftMediaFromFirestore,
+  syncSignedInUserProfile,
+  upsertFirestoreGift,
+  upsertFirestoreRoom,
+} from './services/firestoreService';
+import {
+  loadMediaBlobBackup,
+  readLocalPersistedSnapshot,
+  removeLocalPersistedRoom,
+  saveLocalPersistedCatalog,
+  saveLocalPersistedRoom,
+  saveLocalPersistedRoomsBulk,
+  saveMediaBlobBackup,
+} from './services/localPersistenceBackup';
+import {
+  extractPersistableGiftChanges,
+  isLocalGiftUploadUrl,
+  mergeGiftCatalogSnapshots,
+  mergeRoomsSnapshots,
+} from './utils/persistenceSync';
+import { useWebRTCAudio } from './hooks/useWebRTCAudio';
+import { Avatar } from './components/Avatar';
+import { GiftCelebrationOverlay } from './components/GiftArtwork';
+import { RoomsView } from './components/RoomsView';
+import { VoiceRoomStage } from './components/VoiceRoomStage';
+import { GiftDrawerModal } from './components/GiftDrawerModal';
+import { CreateRoomModal } from './components/CreateRoomModal';
+import { RoomThemeModal } from './components/RoomThemeModal';
+import { GameTableModal } from './components/GameTableModal';
+import { FriendsView } from './components/FriendsView';
+import { GamesHubView } from './components/GamesHubView';
+import { StoreView } from './components/StoreView';
+import { ProfileView } from './components/ProfileView';
+import { NotificationsModal } from './components/NotificationsModal';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { OwnerEmblem } from './components/OwnerEmblem';
+import {
+  formatUserCoins,
+  hasUserUnlimitedCoins,
+  isUserPrimaryOwner,
+} from './utils/ownerPrivileges';
+
+const DEFAULT_CATEGORIES: Exclude<RoomCategory, 'الكل'>[] = [
+  'موسيقى وطرب',
+  'دردشة',
+  'ألعاب',
+  'شعر وثقافة',
+  'تقنية وريادة',
+];
+
+function readSavedUid(): string {
+  try {
+    return window.localStorage.getItem('sawtna_active_uid_v1') || 'guest_samar_user';
+  } catch {
+    return 'guest_samar_user';
+  }
+}
+
+function saveActiveUid(uid: string): void {
+  try {
+    window.localStorage.setItem('sawtna_active_uid_v1', uid);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readFavoriteRooms(uid: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(`sawtna_fav_rooms_${uid}`);
+    if (raw) return JSON.parse(raw) as string[];
+  } catch {
+    // Ignore
+  }
+  return [];
+}
+
+function writeFavoriteRooms(uid: string, ids: string[]): void {
+  try {
+    window.localStorage.setItem(`sawtna_fav_rooms_${uid}`, JSON.stringify(ids));
+  } catch {
+    // Ignore
+  }
+}
+
+function AppShell() {
+  const [activeUid, setActiveUid] = useState<string>(readSavedUid);
+  const [isFirebaseSignedIn, setIsFirebaseSignedIn] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const [currentUser, setCurrentUser] = useState<UserProfile>(createDefaultGuestUser);
+  const [communityUsers, setCommunityUsers] = useState<UserProfile[]>(COMMUNITY_USERS);
+  const [rooms, setRooms] = useState<VoiceRoom[]>(INITIAL_ROOMS);
+  const [messagesByRoom, setMessagesByRoom] =
+    useState<Record<string, RoomMessage[]>>(INITIAL_MESSAGES_BY_ROOM);
+  const [giftCatalog, setGiftCatalog] = useState<GiftItem[]>(GIFT_REGISTRY);
+  const [categories, setCategories] = useState<Exclude<RoomCategory, 'الكل'>[]>(DEFAULT_CATEGORIES);
+  const [walletTransactions, setWalletTransactions] =
+    useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
+  const [dailyClaimed, setDailyClaimed] = useState(false);
+  const [friendships, setFriendships] = useState<FriendshipRecord[]>(() =>
+    createInitialFriendships('guest_samar_user')
+  );
+  const [directMessages, setDirectMessages] = useState<DirectMessage[]>(INITIAL_DIRECT_MESSAGES);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [activeGamesByRoom, setActiveGamesByRoom] = useState<Record<string, RoomGameState>>({});
+
+  const [activeTab, setActiveTab] = useState<AppTab>('rooms');
+  const [selectedCategory, setSelectedCategory] = useState<RoomCategory>('الكل');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [privacyFilter, setPrivacyFilter] = useState<'all' | RoomPrivacy>('all');
+  const [languageFilter, setLanguageFilter] = useState<'all' | RoomLanguage>('all');
+
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [showStageScreen, setShowStageScreen] = useState(false);
+
+  const [showCreateRoomModal, setShowCreateRoomModal] = useState(false);
+  const [showThemeModal, setShowThemeModal] = useState(false);
+  const [showGameModal, setShowGameModal] = useState(false);
+  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [giftDrawerState, setGiftDrawerState] = useState<{ open: boolean; recipientUid?: string }>({
+    open: false,
+  });
+
+  const [passwordPromptRoom, setPasswordPromptRoom] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordChecking, setPasswordChecking] = useState(false);
+
+  const [giftQueue, setGiftQueue] = useState<GiftQueueState>(createInitialGiftQueueState);
+  const [giftPreferences, setGiftPreferences] = useState<GiftPreferences>(loadGiftPreferences);
+  const [toastNotice, setToastNotice] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState('');
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const [wsReady, setWsReady] = useState(false);
+  const seenGiftIdsRef = useRef<Set<string>>(new Set());
+  const verifiedRoomsRef = useRef<Set<string>>(new Set());
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+  const activeRoomIdRef = useRef(activeRoomId);
+  activeRoomIdRef.current = activeRoomId;
+
+  const showToast = useCallback((msg: string) => {
+    setToastNotice(msg);
+    window.setTimeout(() => {
+      setToastNotice((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
+  const handleUpdateGiftPreferences = useCallback((next: GiftPreferences) => {
+    setGiftPreferences(next);
+    saveGiftPreferences(next);
+  }, []);
+
+  const handleToggleGiftSfx = useCallback(() => {
+    setGiftPreferences((prev) => {
+      const next = { ...prev, sfxMuted: !prev.sfxMuted };
+      saveGiftPreferences(next);
+      return next;
+    });
+  }, []);
+
+  const launchCelebration = useCallback((ev: GiftEvent) => {
+    if (seenGiftIdsRef.current.has(ev.id)) return;
+    seenGiftIdsRef.current.add(ev.id);
+    if (seenGiftIdsRef.current.size > 200) {
+      const firstKey = seenGiftIdsRef.current.values().next().value;
+      if (firstKey) seenGiftIdsRef.current.delete(firstKey);
+    }
+    setGiftQueue((prev) => enqueueGiftEvent(prev, ev, Date.now()).state);
+  }, []);
+
+  const launchCelebrationRef = useRef(launchCelebration);
+  launchCelebrationRef.current = launchCelebration;
+
+  useEffect(() => {
+    if (!giftQueue.activeVip) return;
+    const delayMs = Math.max(300, giftQueue.activeVip.expiresAt - Date.now());
+    const timerId = window.setTimeout(() => {
+      setGiftQueue((prev) => completeActiveVip(prev, Date.now()));
+    }, delayMs);
+    return () => window.clearTimeout(timerId);
+  }, [giftQueue.activeVip]);
+
+  useEffect(() => {
+    if (giftQueue.activeBanners.length === 0 && giftQueue.bannerQueue.length === 0) return;
+    const earliestExpiry =
+      giftQueue.activeBanners.length > 0
+        ? Math.min(...giftQueue.activeBanners.map((b) => b.expiresAt))
+        : Date.now() + 200;
+    const delayMs = Math.max(120, earliestExpiry - Date.now());
+    const timerId = window.setTimeout(() => {
+      setGiftQueue((prev) => dismissExpiredBanners(prev, Date.now()));
+    }, delayMs);
+    return () => window.clearTimeout(timerId);
+  }, [giftQueue.activeBanners, giftQueue.bannerQueue]);
+
+  const restoreMissingGiftMedia = useCallback(
+    async (uid: string, missingMediaUrls: string[]) => {
+      if (missingMediaUrls.length === 0) return;
+      let restoredAny = false;
+      await Promise.all(
+        missingMediaUrls.map(async (mediaUrl) => {
+          try {
+            let blob = await loadMediaBlobBackup(mediaUrl);
+            if (!blob && auth.currentUser?.emailVerified && isLocalGiftUploadUrl(mediaUrl)) {
+              blob = await fetchGiftMediaFromFirestore(mediaUrl);
+              if (blob) {
+                await saveMediaBlobBackup(mediaUrl, blob.mimeType, blob.bytes);
+              }
+            }
+            if (blob) {
+              await hydrateGiftMediaApi(uid, mediaUrl, blob.mimeType, blob.bytes);
+              restoredAny = true;
+            }
+          } catch (err) {
+            console.error('Media restore failed for', mediaUrl, err);
+          }
+        })
+      );
+      if (restoredAny && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sawtna:media-restored'));
+      }
+    },
+    []
+  );
+
+  const hydrateAllPersistence = useCallback(
+    async (uid: string, data: BootstrapResponse) => {
+      const localSnapshot = readLocalPersistedSnapshot();
+      const seedRoomIds = new Set(INITIAL_ROOMS.map((r) => r.id));
+
+      const [fsRoomsRes, fsGiftsRes] = await Promise.allSettled([
+        fetchFirestoreRooms(),
+        fetchFirestoreGiftCatalog(),
+      ]);
+      const firestoreRooms = fsRoomsRes.status === 'fulfilled' ? fsRoomsRes.value : [];
+      const firestoreGifts = fsGiftsRes.status === 'fulfilled' ? fsGiftsRes.value : [];
+
+      const deletedRoomIds = Array.from(
+        new Set([...(data.deletedRoomIds ?? []), ...localSnapshot.deletedRoomIds])
+      );
+      const deletedGiftIds = Array.from(
+        new Set([...(data.deletedGiftIds ?? []), ...localSnapshot.deletedGiftIds])
+      );
+
+      const serverRoomMap: Record<string, VoiceRoom> = {};
+      for (const r of data.rooms) {
+        serverRoomMap[r.id] = r;
+      }
+      const mergedRooms = mergeRoomsSnapshots(
+        serverRoomMap,
+        [...localSnapshot.rooms, ...firestoreRooms],
+        deletedRoomIds,
+        seedRoomIds
+      );
+      const nonSeedRooms = Object.values(mergedRooms.rooms).filter(
+        (r) => !seedRoomIds.has(r.id)
+      );
+
+      const serverGiftChanges = extractPersistableGiftChanges(data.giftCatalog);
+      const mergedCatalogFull = mergeGiftCatalogSnapshots(
+        GIFT_REGISTRY,
+        [localSnapshot.gifts, firestoreGifts, serverGiftChanges],
+        deletedGiftIds
+      );
+      const persistableGiftChanges = extractPersistableGiftChanges(mergedCatalogFull);
+
+      if (nonSeedRooms.length > 0 || persistableGiftChanges.length > 0 || deletedRoomIds.length > 0 || deletedGiftIds.length > 0) {
+        const hydrated = await hydratePersistenceApi(uid, {
+          rooms: nonSeedRooms,
+          giftCatalog: persistableGiftChanges,
+          deletedRoomIds,
+          deletedGiftIds,
+        });
+
+        if (hydrated.missingMediaUrls.length > 0) {
+          await restoreMissingGiftMedia(uid, hydrated.missingMediaUrls);
+        }
+
+        setRooms(hydrated.rooms);
+        if (hydrated.giftCatalog.length > 0) {
+          setGiftCatalog(hydrated.giftCatalog);
+        }
+
+        const hydratedNonSeedRooms = hydrated.rooms.filter((r) => !seedRoomIds.has(r.id));
+        saveLocalPersistedRoomsBulk(hydratedNonSeedRooms, deletedRoomIds);
+        saveLocalPersistedCatalog(
+          hydrated.allGiftCatalog ?? hydrated.giftCatalog,
+          deletedGiftIds
+        );
+      } else {
+        saveLocalPersistedRoomsBulk(
+          data.rooms.filter((r) => !seedRoomIds.has(r.id)),
+          deletedRoomIds
+        );
+        saveLocalPersistedCatalog(data.giftCatalog, deletedGiftIds);
+      }
+    },
+    [restoreMissingGiftMedia]
+  );
+
+  const loadBootstrap = useCallback(
+    async (uid: string) => {
+      try {
+        const data = await fetchBootstrap(uid);
+        const savedFavs = readFavoriteRooms(uid);
+        const mergedUser: UserProfile = {
+          ...data.currentUser,
+          favoriteRoomIds: Array.from(
+            new Set([...(data.currentUser.favoriteRoomIds ?? []), ...savedFavs])
+          ),
+        };
+        setCurrentUser(mergedUser);
+        setCommunityUsers(data.communityUsers);
+        setRooms(data.rooms);
+        setMessagesByRoom(data.messagesByRoom);
+        if (data.giftCatalog.length > 0) setGiftCatalog(data.giftCatalog);
+        if (data.categories.length > 0) setCategories(data.categories);
+        setWalletTransactions(data.walletTransactions);
+        setDailyClaimed(data.dailyClaimed);
+        setFriendships(data.friendships);
+        setDirectMessages(data.directMessages);
+        setNotifications(data.notifications);
+        setActiveGamesByRoom(data.activeGamesByRoom);
+
+        await hydrateAllPersistence(uid, data);
+      } catch (err) {
+        console.error('Bootstrap error:', err);
+      }
+    },
+    [hydrateAllPersistence]
+  );
+
+  useEffect(() => {
+    setAdminToken('');
+    void loadBootstrap(activeUid);
+  }, [activeUid, loadBootstrap]);
+
+  // Firebase Auth listener (merges Google account cleanly into backend session)
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (fbUser && fbUser.emailVerified) {
+        try {
+          const synced = await syncSignedInUserProfile(fbUser);
+          const sessionRes = await syncSessionApi({
+            uid: fbUser.uid,
+            displayName: synced.displayName,
+            handle: synced.handle,
+            avatarUrl: synced.avatarUrl,
+            email: fbUser.email || undefined,
+            bio: synced.bio,
+          });
+          setCurrentUser((prev) => ({ ...prev, ...sessionRes.user }));
+          setIsFirebaseSignedIn(true);
+          saveActiveUid(fbUser.uid);
+
+          // Push any locally created gifts/rooms up to Firestore once verified owner signs in
+          const localSnap = readLocalPersistedSnapshot();
+          if ((fbUser.email || '').trim().toLowerCase() === 'zzam8160@gmail.com') {
+            for (const g of localSnap.gifts) {
+              void upsertFirestoreGift(g).catch(() => {});
+            }
+          }
+          for (const r of localSnap.rooms) {
+            if (r.hostId === fbUser.uid) {
+              void upsertFirestoreRoom(r).catch(() => {});
+            }
+          }
+
+          if (fbUser.uid === activeUid) {
+            await loadBootstrap(fbUser.uid);
+          } else {
+            setActiveUid(fbUser.uid);
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      } else {
+        setIsFirebaseSignedIn(false);
+      }
+    });
+    return unsubscribe;
+  }, [activeUid, loadBootstrap]);
+
+  // Real-Time WebSocket Client for Room Sync, Chat, Gifts, Games, Notifications & WebRTC
+  useEffect(() => {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    wsRef.current = ws;
+
+    ws.addEventListener('open', () => {
+      setWsReady(true);
+      const u = currentUserRef.current;
+      ws.send(
+        JSON.stringify({
+          type: 'auth:identify',
+          user: {
+            uid: activeUid,
+            displayName: u.displayName,
+            avatarUrl: u.avatarUrl,
+            level: u.level,
+          },
+        })
+      );
+      if (activeRoomIdRef.current) {
+        ws.send(JSON.stringify({ type: 'room:join', roomId: activeRoomIdRef.current }));
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      setWsReady(false);
+    });
+
+    ws.addEventListener('message', (event) => {
+      try {
+        const data = JSON.parse(String(event.data)) as Record<string, unknown>;
+        const type = String(data.type || '');
+
+        if (type === 'room:state' && data.room) {
+          const updatedRoom = data.room as VoiceRoom;
+          setRooms((prev) => {
+            const exists = prev.some((r) => r.id === updatedRoom.id);
+            if (!exists) return [updatedRoom, ...prev];
+            return prev.map((r) => (r.id === updatedRoom.id ? updatedRoom : r));
+          });
+        } else if (type === 'room:summary' && data.room) {
+          const updatedRoom = data.room as VoiceRoom;
+          setRooms((prev) => prev.map((r) => (r.id === updatedRoom.id ? updatedRoom : r)));
+        } else if (type === 'room:created' && data.room) {
+          const created = data.room as VoiceRoom;
+          setRooms((prev) => (prev.some((r) => r.id === created.id) ? prev : [created, ...prev]));
+        } else if (type === 'room:deleted' && data.roomId) {
+          const deletedId = String(data.roomId);
+          setRooms((prev) => prev.filter((r) => r.id !== deletedId));
+          if (activeRoomIdRef.current === deletedId) {
+            setActiveRoomId(null);
+            setShowStageScreen(false);
+            showToastRef.current('تم إغلاق وحذف هذه الغرفة من قِبل المضيف.');
+          }
+        } else if (type === 'room:kicked' && data.roomId) {
+          const kickedRoomId = String(data.roomId);
+          if (activeRoomIdRef.current === kickedRoomId) {
+            setActiveRoomId(null);
+            setShowStageScreen(false);
+            showToastRef.current(String(data.reason || 'تم إخراجك من الغرفة.'));
+          }
+        } else if (type === 'room:error' && data.error) {
+          showToastRef.current(String(data.error));
+        } else if (type === 'chat:message' && data.message) {
+          const msg = data.message as RoomMessage;
+          setMessagesByRoom((prev) => {
+            const list = prev[msg.roomId] ?? [];
+            if (list.some((m) => m.id === msg.id)) return prev;
+            return { ...prev, [msg.roomId]: [...list, msg] };
+          });
+        } else if (type === 'chat:deleted' && data.roomId && data.messageId) {
+          const rid = String(data.roomId);
+          const mid = String(data.messageId);
+          setMessagesByRoom((prev) => ({
+            ...prev,
+            [rid]: (prev[rid] ?? []).filter((m) => m.id !== mid),
+          }));
+        } else if (type === 'gift:received' && data.giftEvent) {
+          launchCelebrationRef.current(data.giftEvent as GiftEvent);
+        } else if (type === 'game:state' && data.roomId && data.game) {
+          const rid = String(data.roomId);
+          const game = data.game as RoomGameState;
+          setActiveGamesByRoom((prev) => ({ ...prev, [rid]: game }));
+        } else if (type === 'game:closed' && data.roomId) {
+          const rid = String(data.roomId);
+          setActiveGamesByRoom((prev) => {
+            const copy = { ...prev };
+            delete copy[rid];
+            return copy;
+          });
+        } else if (type === 'notification:new' && data.notification) {
+          const notif = data.notification as AppNotification;
+          setNotifications((prev) =>
+            prev.some((n) => n.id === notif.id) ? prev : [notif, ...prev]
+          );
+          showToastRef.current(notif.title);
+        } else if (type === 'dm:new' && data.message) {
+          const dm = data.message as DirectMessage;
+          setDirectMessages((prev) => (prev.some((d) => d.id === dm.id) ? prev : [...prev, dm]));
+          showToastRef.current(`رسالة خاصة جديدة من ${dm.senderName}`);
+        } else if (type === 'friend:invite') {
+          const fromName = String(data.fromName || 'صديق');
+          const roomTitle = String(data.roomTitle || 'غرفة صوتية');
+          showToastRef.current(`دعوة جديدة من ${fromName} للانضمام إلى ${roomTitle}`);
+        } else if (type === 'user:updated' && data.user) {
+          const updatedUser = data.user as UserProfile;
+          if (updatedUser.uid === currentUserRef.current.uid) {
+            setCurrentUser((prev) => ({ ...prev, ...updatedUser }));
+          }
+        } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
+          setGiftCatalog(data.giftCatalog as GiftItem[]);
+        }
+      } catch {
+        // Ignore invalid socket payloads
+      }
+    });
+
+    return () => {
+      setWsReady(false);
+      ws.close();
+      wsRef.current = null;
+    };
+  }, [activeUid]);
+
+  // Re-identify socket metadata if user profile changes without recreating WS
+  useEffect(() => {
+    if (!wsReady || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'auth:identify',
+        user: {
+          uid: currentUser.uid,
+          displayName: currentUser.displayName,
+          avatarUrl: currentUser.avatarUrl,
+          level: currentUser.level,
+        },
+      })
+    );
+  }, [wsReady, currentUser.uid, currentUser.displayName, currentUser.avatarUrl, currentUser.level]);
+
+  const activeRoom = useMemo(
+    () => rooms.find((r) => r.id === activeRoomId) ?? null,
+    [rooms, activeRoomId]
+  );
+
+  const myActiveSeat = useMemo(
+    () => activeRoom?.seats.find((s) => s.occupiedByUid === currentUser.uid) ?? null,
+    [activeRoom, currentUser.uid]
+  );
+
+  const handleSpeakingChange = useCallback(
+    (speaking: boolean) => {
+      if (!activeRoomId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+      const seat = rooms
+        .find((r) => r.id === activeRoomId)
+        ?.seats.find((s) => s.occupiedByUid === currentUser.uid);
+      if (!seat) return;
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'seat:update',
+          roomId: activeRoomId,
+          seatIndex: seat.seatIndex,
+          action: 'speaking',
+          isSpeaking: speaking,
+        })
+      );
+    },
+    [activeRoomId, rooms, currentUser.uid]
+  );
+
+  const {
+    audioStatus,
+    channelJoined,
+    connectedPeersCount,
+    micLevel,
+    isSpeaking: isMicSpeaking,
+    micPermission,
+    joinAudioChannel,
+    leaveAudioChannel,
+  } = useWebRTCAudio({
+    roomId: activeRoomId,
+    selfUid: currentUser.uid,
+    ws: wsRef.current,
+    wsReady,
+    isSeated: Boolean(myActiveSeat),
+    isMuted: Boolean(myActiveSeat?.isMuted ?? true),
+    onSpeakingChange: handleSpeakingChange,
+  });
+
+  const handleToggleAudioChannel = useCallback(() => {
+    if (!activeRoomId) return;
+    if (channelJoined) {
+      leaveAudioChannel();
+      showToast('تم فصل القناة الصوتية (لا تزال داخل الغرفة النصية)');
+    } else {
+      void joinAudioChannel(activeRoomId);
+      showToast('جاري الاتصال بالقناة الصوتية الحية');
+    }
+  }, [activeRoomId, channelJoined, joinAudioChannel, leaveAudioChannel, showToast]);
+
+  const ownedRooms = useMemo(
+    () => rooms.filter((r) => r.hostId === currentUser.uid),
+    [rooms, currentUser.uid]
+  );
+
+  const filteredRooms = useMemo(
+    () =>
+      filterRoomsByCategoryAndSearch(rooms, selectedCategory, searchQuery, {
+        privacy: privacyFilter,
+        language: languageFilter,
+      }),
+    [rooms, selectedCategory, searchQuery, privacyFilter, languageFilter]
+  );
+
+  const friendsList = useMemo(() => {
+    const uids = new Set(
+      friendships
+        .filter((f) => f.status === 'accepted')
+        .map((f) => (f.requesterId === currentUser.uid ? f.recipientId : f.requesterId))
+    );
+    return Array.from(uids).map(
+      (uid) =>
+        communityUsers.find((u) => u.uid === uid) ?? {
+          uid,
+          displayName: 'صديق صَوتنا',
+          handle: 'sawtna.friend',
+          avatarUrl: '',
+          bio: '',
+          coins: 0,
+          totalGiftsSent: 0,
+          totalGiftsReceived: 0,
+          level: 5,
+          isOnline: true,
+        }
+    );
+  }, [friendships, communityUsers, currentUser.uid]);
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.isRead).length,
+    [notifications]
+  );
+
+  const finalizeEnterRoom = useCallback(
+    (roomId: string) => {
+      setActiveRoomId(roomId);
+      setShowStageScreen(true);
+      setActiveTab('rooms');
+      appShellRef.current?.scrollTo({ top: 0 });
+
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'room:join', roomId }));
+      }
+    },
+    []
+  );
+
+  const handleRequestEnterRoom = useCallback(
+    (roomId: string) => {
+      const target = rooms.find((r) => r.id === roomId);
+      if (!target) {
+        showToast('الغرفة غير موجودة أو تم إغلاقها.');
+        return;
+      }
+      if (target.bans?.some((b) => b.uid === currentUser.uid)) {
+        showToast('أنت محظور من دخول هذه الغرفة.');
+        return;
+      }
+      const needsPrompt =
+        target.hasPassword &&
+        target.hostId !== currentUser.uid &&
+        !currentUser.isAdmin &&
+        !verifiedRoomsRef.current.has(roomId);
+
+      if (needsPrompt) {
+        setPasswordInput('');
+        setPasswordError('');
+        setPasswordPromptRoom({ id: target.id, title: target.title });
+        return;
+      }
+      finalizeEnterRoom(roomId);
+    },
+    [currentUser.isAdmin, currentUser.uid, finalizeEnterRoom, rooms, showToast]
+  );
+
+  const handleVerifyRoomPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!passwordPromptRoom) return;
+    setPasswordChecking(true);
+    setPasswordError('');
+    try {
+      await verifyRoomPasswordApi(currentUser.uid, passwordPromptRoom.id, passwordInput);
+      verifiedRoomsRef.current.add(passwordPromptRoom.id);
+      const rid = passwordPromptRoom.id;
+      setPasswordPromptRoom(null);
+      setPasswordInput('');
+      finalizeEnterRoom(rid);
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'كلمة المرور غير صحيحة.');
+    } finally {
+      setPasswordChecking(false);
+    }
+  };
+
+  const handleLeaveRoom = () => {
+    if (!activeRoomId) return;
+    const leavingId = activeRoomId;
+    leaveAudioChannel();
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.id === leavingId
+          ? {
+              ...r,
+              seats: releaseSeatInList(r.seats, currentUser.uid),
+              listeners: r.listeners.filter((l) => l.uid !== currentUser.uid),
+              listenerCount: Math.max(0, r.listenerCount - 1),
+            }
+          : r
+      )
+    );
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'room:leave', roomId: leavingId }));
+    }
+    setActiveRoomId(null);
+    setShowStageScreen(false);
+  };
+
+  const handleClaimSeat = (seatIndex: number) => {
+    if (!activeRoomId) return;
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'seat:update',
+          roomId: activeRoomId,
+          seatIndex,
+          action: 'claim',
+          isMuted: false,
+        })
+      );
+    }
+    if (!channelJoined) {
+      void joinAudioChannel(activeRoomId);
+    }
+  };
+
+  const handleVacateSeat = () => {
+    if (!activeRoomId) return;
+    const seatIdx = myActiveSeat?.seatIndex ?? -1;
+    if (seatIdx >= 0 && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'seat:update',
+          roomId: activeRoomId,
+          seatIndex: seatIdx,
+          action: 'leave',
+        })
+      );
+    }
+  };
+
+  const handleToggleMute = () => {
+    if (!activeRoomId || !myActiveSeat) return;
+    const nextMuted = !myActiveSeat.isMuted;
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.id === activeRoomId ? { ...r, seats: toggleSeatMuteInList(r.seats, currentUser.uid) } : r
+      )
+    );
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'seat:update',
+          roomId: activeRoomId,
+          seatIndex: myActiveSeat.seatIndex,
+          action: 'mute',
+          isMuted: nextMuted,
+        })
+      );
+    }
+  };
+
+  const handleToggleSeatLock = (seatIndex: number) => {
+    if (!activeRoomId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    const target = activeRoom?.seats.find((s) => s.seatIndex === seatIndex);
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'seat:update',
+        roomId: activeRoomId,
+        seatIndex,
+        action: 'lock',
+        isLocked: !(target?.isLocked ?? false),
+      })
+    );
+  };
+
+  const handleLockAllEmptySeats = () => {
+    if (!activeRoomId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'seat:update',
+        roomId: activeRoomId,
+        action: 'lock_all_empty',
+      })
+    );
+    showToast('تم قفل جميع المايكات الفارغة');
+  };
+
+  const handleUnlockAllSeats = () => {
+    if (!activeRoomId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'seat:update',
+        roomId: activeRoomId,
+        action: 'unlock_all',
+      })
+    );
+    showToast('تم فتح جميع المايكات ليستخدمها الجميع');
+  };
+
+  const handleModMuteSpeaker = (targetUid: string, isMuted: boolean) => {
+    if (!activeRoomId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'seat:update',
+        roomId: activeRoomId,
+        action: 'mod_mute',
+        targetUid,
+        isMuted,
+      })
+    );
+  };
+
+  const handleDemoteSpeaker = (targetUid: string) => {
+    if (!activeRoomId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'seat:update',
+        roomId: activeRoomId,
+        action: 'demote',
+        targetUid,
+      })
+    );
+  };
+
+  const handleRequestMic = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRoomId) return { ok: false, error: 'لا توجد غرفة نشطة.' };
+    try {
+      const res = await requestMicApi(currentUser.uid, activeRoomId);
+      setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      showToast('تم إرسال طلب الصعود إلى المايك للإدارة');
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر إرسال الطلب.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleDecideMicRequest = async (reqId: string, decision: 'accepted' | 'rejected') => {
+    if (!activeRoomId) return;
+    try {
+      const res = await decideMicRequestApi(currentUser.uid, activeRoomId, reqId, decision);
+      setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      showToast(decision === 'accepted' ? 'تم قبول طلب المايك وإصعاد العضو' : 'تم رفض الطلب');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر تنفيذ الطلب');
+    }
+  };
+
+  const handleModerateMember = async (payload: {
+    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator';
+    targetUid: string;
+    permissions?: ModeratorPermission[];
+    reason?: string;
+  }) => {
+    if (!activeRoomId) return;
+    try {
+      const res = await moderateMemberApi(currentUser.uid, activeRoomId, payload);
+      setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      showToast('تم تحديث صلاحيات وإدارة العضو');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر تنفيذ الإجراء');
+    }
+  };
+
+  const handleUpdateRoomSettings = async (
+    patch: Record<string, unknown>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRoomId) return { ok: false, error: 'لا توجد غرفة نشطة.' };
+    try {
+      const res = await updateRoomApi(currentUser.uid, activeRoomId, patch);
+      setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      saveLocalPersistedRoom(res.room);
+      if (auth.currentUser?.emailVerified) {
+        void upsertFirestoreRoom(res.room).catch((err) =>
+          console.error('Firestore room update sync failed:', err)
+        );
+      }
+      showToast('تم تحديث إعدادات الغرفة');
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ الإعدادات.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleReopenRoom = async (roomId: string) => {
+    try {
+      const res = await updateRoomApi(currentUser.uid, roomId, { status: 'live' });
+      setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      saveLocalPersistedRoom(res.room);
+      if (auth.currentUser?.emailVerified) {
+        void upsertFirestoreRoom(res.room).catch((err) =>
+          console.error('Firestore room reopen sync failed:', err)
+        );
+      }
+      finalizeEnterRoom(roomId);
+      showToast('تم إعادة فتح غرفتك المحفوظة');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إعادة فتح الغرفة');
+    }
+  };
+
+  const handleDeleteRoom = async () => {
+    if (!activeRoomId) return;
+    const rid = activeRoomId;
+    try {
+      await deleteRoomApi(currentUser.uid, rid);
+      leaveAudioChannel();
+      setRooms((prev) => prev.filter((r) => r.id !== rid));
+      removeLocalPersistedRoom(rid);
+      if (auth.currentUser?.emailVerified) {
+        void deleteFirestoreRoom(rid).catch((err) =>
+          console.error('Firestore room delete failed:', err)
+        );
+      }
+      setActiveRoomId(null);
+      setShowStageScreen(false);
+      showToast('تم حذف الغرفة بنجاح');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر حذف الغرفة');
+    }
+  };
+
+  const handleSendRoomMessage = (text: string, replyTo?: RoomMessageReply, imageUrl?: string) => {
+    if (!activeRoomId) return;
+    const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'chat:send',
+          roomId: activeRoomId,
+          id: msgId,
+          text,
+          imageUrl,
+          replyTo,
+        })
+      );
+    } else {
+      const localMsg: RoomMessage = {
+        id: msgId,
+        roomId: activeRoomId,
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName,
+        senderAvatar: currentUser.avatarUrl,
+        isPrimaryOwner: isUserPrimaryOwner(currentUser),
+        text,
+        type: imageUrl ? 'image' : 'chat',
+        imageUrl,
+        replyTo,
+        createdAt: Date.now(),
+      };
+      setMessagesByRoom((prev) => ({
+        ...prev,
+        [activeRoomId]: [...(prev[activeRoomId] ?? []), localMsg],
+      }));
+    }
+  };
+
+  const handleDeleteMessage = async (msgId: string) => {
+    if (!activeRoomId) return;
+    try {
+      await deleteMessageApi(currentUser.uid, activeRoomId, msgId);
+      setMessagesByRoom((prev) => ({
+        ...prev,
+        [activeRoomId]: (prev[activeRoomId] ?? []).filter((m) => m.id !== msgId),
+      }));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر حذف الرسالة');
+    }
+  };
+
+  const handleSubmitReport = async (payload: {
+    targetType: 'user' | 'room' | 'message';
+    targetId: string;
+    targetLabel?: string;
+    roomId?: string;
+    reason: string;
+  }) => {
+    try {
+      await submitReportApi(currentUser.uid, payload);
+      showToast('تم رفع البلاغ للإدارة بنجاح');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إرسال البلاغ');
+    }
+  };
+
+  const handleSendGift = async (
+    gift: GiftItem,
+    recipientUid: string,
+    _recipientName: string,
+    quantity: number
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRoomId) return { ok: false, error: 'لا توجد غرفة نشطة.' };
+    try {
+      const idempotencyKey = `gift_${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const res = await sendGiftApi(currentUser.uid, {
+        roomId: activeRoomId,
+        giftId: gift.id,
+        recipientUid,
+        quantity,
+        idempotencyKey,
+      });
+      setCurrentUser(res.sender);
+      setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      setWalletTransactions(res.walletTransactions);
+      for (const ev of res.events as GiftEvent[]) {
+        launchCelebration(ev);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الهدية.' };
+    }
+  };
+
+  const handlePreviewGift = (
+    gift: GiftItem,
+    recipientUid = communityUsers[0]?.uid || 'host_tariq',
+    recipientName = communityUsers[0]?.displayName || 'طارق المنصور',
+    quantity = 1,
+    recipientAvatar = communityUsers[0]?.avatarUrl || ''
+  ) => {
+    const resolvedAvatar =
+      recipientAvatar || communityUsers.find((u) => u.uid === recipientUid)?.avatarUrl || '';
+    launchCelebration({
+      id: `preview_${Date.now()}`,
+      roomId: activeRoomId || 'preview',
+      senderId: currentUser.uid,
+      senderName: currentUser.displayName,
+      senderAvatar: currentUser.avatarUrl,
+      recipientId: recipientUid,
+      recipientName,
+      recipientAvatar: resolvedAvatar,
+      gift,
+      quantity,
+      totalCoins: gift.price * quantity,
+      createdAt: Date.now(),
+    });
+  };
+
+  const handleCreateRoom = async (payload: {
+    title: string;
+    category: Exclude<RoomCategory, 'الكل'>;
+    description: string;
+    maxSeats: 8;
+    privacy: RoomPrivacy;
+    password?: string;
+    language: RoomLanguage;
+    backgroundId: string;
+    coverImage?: string;
+    announcement: string;
+    isLiveBroadcast: boolean;
+    micAccessMode: 'open' | 'request_only';
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (ownedRooms.length > 0) {
+      return { ok: false, error: 'لديك غرفتك الدائمة بالفعل ولا يمكن إنشاء غرفة أخرى.' };
+    }
+    try {
+      const res = await createRoomApi(currentUser.uid, payload);
+      setRooms((prev) => (prev.some((r) => r.id === res.room.id) ? prev : [res.room, ...prev]));
+      saveLocalPersistedRoom(res.room);
+      if (auth.currentUser?.emailVerified) {
+        void createFirestoreRoom(res.room).catch((err) =>
+          console.error('Firestore create room sync failed:', err)
+        );
+      }
+      if (res.systemMessage) {
+        setMessagesByRoom((prev) => ({
+          ...prev,
+          [res.room.id]: [res.systemMessage!],
+        }));
+      }
+      verifiedRoomsRef.current.add(res.room.id);
+      setShowCreateRoomModal(false);
+      finalizeEnterRoom(res.room.id);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر إنشاء الغرفة.' };
+    }
+  };
+
+  const handleSelectOrPurchaseTheme = async (
+    theme: RoomThemeItem
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await purchaseThemeApi(currentUser.uid, theme.id, activeRoomId || undefined);
+      setCurrentUser(res.user);
+      if (res.room) {
+        setRooms((prev) => prev.map((r) => (r.id === res.room!.id ? res.room! : r)));
+        saveLocalPersistedRoom(res.room);
+        if (auth.currentUser?.emailVerified) {
+          void upsertFirestoreRoom(res.room).catch((err) =>
+            console.error('Firestore room theme sync failed:', err)
+          );
+        }
+      }
+      if (res.tx) {
+        setWalletTransactions((prev) => [res.tx!, ...prev]);
+      }
+      showToast(`تم تفعيل خلفية "${theme.name}" بنجاح`);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر تفعيل الخلفية.' };
+    }
+  };
+
+  const handlePurchaseVip = async (packageId: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await purchaseVipApi(currentUser.uid, packageId);
+      setCurrentUser(res.user);
+      if (res.tx) {
+        setWalletTransactions((prev) => [res.tx!, ...prev]);
+      }
+      showToast('مبارك! تم تفعيل باقة VIP بنجاح');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الباقة.' };
+    }
+  };
+
+  const handlePurchaseThemeFromStore = async (
+    themeId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await purchaseThemeApi(currentUser.uid, themeId);
+      setCurrentUser(res.user);
+      if (res.tx) {
+        setWalletTransactions((prev) => [res.tx!, ...prev]);
+      }
+      showToast('تم شراء الخلفية وإضافتها إلى مجموعتك');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الخلفية.' };
+    }
+  };
+
+  const handleClaimDailyReward = async () => {
+    if (dailyClaimed) return;
+    try {
+      const res = await claimDailyRewardApi(currentUser.uid);
+      setDailyClaimed(true);
+      setCurrentUser(res.user);
+      setWalletTransactions((prev) => [res.tx, ...prev]);
+      showToast('تم استلام 300 عملة مكافأة يومية');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تم استلام المكافأة مسبقاً');
+    }
+  };
+
+  const handleToggleFavoriteRoom = (roomId: string) => {
+    setCurrentUser((prev) => {
+      const currentFavs = prev.favoriteRoomIds ?? [];
+      const exists = currentFavs.includes(roomId);
+      const nextFavs = exists ? currentFavs.filter((id) => id !== roomId) : [...currentFavs, roomId];
+      writeFavoriteRooms(prev.uid, nextFavs);
+      showToast(exists ? 'تمت إزالة الغرفة من المفضلة' : 'تم حفظ الغرفة في المفضلة');
+      return { ...prev, favoriteRoomIds: nextFavs };
+    });
+  };
+
+  const handleSendFriendRequest = async (recipient: UserProfile) => {
+    try {
+      const res = await sendFriendRequestApi(currentUser.uid, recipient.uid);
+      setFriendships((prev) => [res.friendship, ...prev.filter((f) => f.id !== res.friendship.id)]);
+      showToast(`تم إرسال طلب صداقة إلى ${recipient.displayName}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إرسال الطلب');
+    }
+  };
+
+  const handleRespondFriendRequest = async (
+    friendshipId: string,
+    decision: 'accepted' | 'declined'
+  ) => {
+    try {
+      const res = await respondFriendRequestApi(currentUser.uid, friendshipId, decision);
+      setFriendships((prev) => prev.map((f) => (f.id === friendshipId ? res.friendship : f)));
+      showToast(decision === 'accepted' ? 'تم قبول طلب الصداقة' : 'تم رفض الطلب');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر الرد على الطلب');
+    }
+  };
+
+  const handleSendDirectMessage = async (
+    friendUid: string,
+    text: string,
+    inviteRoom?: VoiceRoom | null
+  ) => {
+    try {
+      const res = await sendDirectMessageApi(currentUser.uid, friendUid, text, inviteRoom?.id);
+      setDirectMessages((prev) => [...prev, res.message]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إرسال الرسالة');
+    }
+  };
+
+  const handleMarkNotificationsRead = async (notifId?: string) => {
+    try {
+      const res = await markNotificationsReadApi(currentUser.uid, notifId);
+      setNotifications(res.notifications);
+    } catch {
+      // Ignore error
+    }
+  };
+
+  const handleLaunchGameInRoom = async (roomId: string, gameType: RoomGameType) => {
+    try {
+      if (activeRoomId !== roomId) {
+        finalizeEnterRoom(roomId);
+      } else {
+        setShowStageScreen(true);
+      }
+      const res = await createGameApi(currentUser.uid, roomId, gameType);
+      setActiveGamesByRoom((prev) => ({ ...prev, [roomId]: res.game }));
+      setShowGameModal(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر بدء اللعبة');
+    }
+  };
+
+  const handleUpdateProfile = async (displayName: string, bio: string) => {
+    try {
+      const res = await updateProfileApi(currentUser.uid, displayName, bio);
+      setCurrentUser(res.user);
+      showToast('تم تحديث بيانات ملفك الشخصي');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر تحديث الملف الشخصي');
+    }
+  };
+
+  const handleSwitchAccount = (uid: string) => {
+    if (uid === activeUid) return;
+    if (activeRoomId) {
+      handleLeaveRoom();
+    }
+    setAdminToken('');
+    saveActiveUid(uid);
+    setActiveUid(uid);
+    setActiveTab('rooms');
+    showToast('تم تبديل الحساب بنجاح');
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('تم تسجيل الدخول بحساب Google بنجاح');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'تعذر تسجيل الدخول.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setIsFirebaseSignedIn(false);
+    setAdminToken('');
+    saveActiveUid('guest_samar_user');
+    setActiveUid('guest_samar_user');
+    showToast('تم تسجيل الخروج والعودة للحساب التجريبي');
+  };
+
+  const bottomTabs: {
+    id: AppTab;
+    label: string;
+    Icon: typeof Headphones;
+  }[] = [
+    { id: 'rooms', label: 'الغرف', Icon: Headphones },
+    { id: 'friends', label: 'الأصدقاء', Icon: Users },
+    { id: 'games', label: 'الألعاب', Icon: Gamepad2 },
+    { id: 'store', label: 'المتجر', Icon: ShoppingBag },
+    { id: 'profile', label: 'الملف الشخصي', Icon: User },
+  ];
+
+  const handleSelectBottomTab = (tabId: AppTab) => {
+    setActiveTab(tabId);
+    setShowStageScreen(false);
+    appShellRef.current?.scrollTo({ top: 0 });
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-[#04030B] bg-[radial-gradient(ellipse_65%_50%_at_50%_0%,rgba(124,58,237,0.14),transparent_70%)] flex justify-center md:items-center md:p-4">
+      {/* Authentic Smartphone Viewport Shell */}
+      <div
+        ref={appShellRef}
+        data-testid="mobile-app-shell"
+        className={`relative flex h-[100dvh] w-full max-w-[430px] flex-col bg-[#080714] bg-[radial-gradient(ellipse_95%_40%_at_80%_0%,rgba(245,158,11,0.16),transparent_65%),radial-gradient(ellipse_80%_35%_at_15%_12%,rgba(139,92,246,0.15),transparent_60%),radial-gradient(ellipse_70%_35%_at_50%_100%,rgba(14,165,233,0.08),transparent_65%)] text-[#F8F7FC] md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem] md:border md:border-amber-200/18 md:shadow-[0_32px_96px_rgba(4,2,18,0.92)] ${
+          showStageScreen && activeRoom ? 'overflow-hidden' : 'overflow-y-auto'
+        }`}
+      >
+        {showStageScreen && activeRoom ? (
+          <VoiceRoomStage
+            room={activeRoom}
+            currentUser={currentUser}
+            messages={messagesByRoom[activeRoom.id] ?? []}
+            friends={friendsList}
+            friendships={friendships}
+            categories={categories}
+            micLevel={micLevel}
+            isMicSpeaking={isMicSpeaking}
+            micPermission={micPermission}
+            audioStatus={audioStatus}
+            audioChannelJoined={channelJoined}
+            connectedAudioPeersCount={connectedPeersCount}
+            activeGame={activeGamesByRoom[activeRoom.id] ?? null}
+            giftCatalog={giftCatalog}
+            giftPreferences={giftPreferences}
+            isGiftShowcaseActive={Boolean(giftQueue.activeVip)}
+            onToggleGiftSfx={handleToggleGiftSfx}
+            onToggleAudioChannel={handleToggleAudioChannel}
+            onBackToLobby={() => setShowStageScreen(false)}
+            onLeaveRoom={handleLeaveRoom}
+            onClaimSeat={handleClaimSeat}
+            onVacateSeat={handleVacateSeat}
+            onToggleMute={handleToggleMute}
+            onToggleSeatLock={handleToggleSeatLock}
+            onLockAllEmptySeats={handleLockAllEmptySeats}
+            onUnlockAllSeats={handleUnlockAllSeats}
+            onModMuteSpeaker={handleModMuteSpeaker}
+            onDemoteSpeaker={handleDemoteSpeaker}
+            onRequestMic={handleRequestMic}
+            onDecideMicRequest={handleDecideMicRequest}
+            onModerateMember={handleModerateMember}
+            onUpdateRoomSettings={handleUpdateRoomSettings}
+            onDeleteRoom={handleDeleteRoom}
+            onOpenThemeModal={() => setShowThemeModal(true)}
+            onOpenGameModal={() => setShowGameModal(true)}
+            onSendMessage={handleSendRoomMessage}
+            onDeleteMessage={handleDeleteMessage}
+            onSubmitReport={handleSubmitReport}
+            onOpenGiftDrawer={(recipientUid) => setGiftDrawerState({ open: true, recipientUid })}
+            onSendFriendRequest={handleSendFriendRequest}
+            onInviteFriend={(friend) => {
+              void handleSendDirectMessage(
+                friend.uid,
+                `أدعوك للانضمام معي إلى غرفة "${activeRoom.title}"`,
+                activeRoom
+              );
+              showToast(`تم إرسال دعوة إلى ${friend.displayName}`);
+            }}
+          />
+        ) : (
+          <>
+            {/* Mobile Top App Bar (56px) */}
+            <header className="sticky top-0 z-30 shrink-0 border-b border-amber-200/10 bg-[#0A0818]/90 backdrop-blur-md">
+              <div className="flex h-14 items-center justify-between gap-1.5 px-3">
+                <button
+                  type="button"
+                  onClick={() => handleSelectBottomTab('rooms')}
+                  className="flex items-center gap-1.5 text-base font-display font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+                >
+                  <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300/25 via-amber-500/20 to-violet-500/25 border border-amber-300/30">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 text-amber-300" fill="none" aria-hidden="true">
+                      <rect x="3" y="8" width="3" height="8" rx="1.5" fill="currentColor" />
+                      <rect x="8.5" y="4" width="3" height="16" rx="1.5" fill="currentColor" />
+                      <rect x="14" y="7" width="3" height="10" rx="1.5" fill="currentColor" />
+                      <rect x="19.5" y="10" width="2.5" height="4" rx="1.25" fill="currentColor" />
+                    </svg>
+                  </span>
+                  <span className="bg-gradient-to-l from-amber-200 via-white to-amber-100 bg-clip-text text-transparent">
+                    صَوتنا
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="open-notifications-btn"
+                    onClick={() => setShowNotificationsModal(true)}
+                    aria-label="الإشعارات"
+                    className="relative flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-white/15 bg-[#15122B] text-amber-200 hover:bg-white/10"
+                  >
+                    <Bell className="h-4 w-4" aria-hidden="true" />
+                    {unreadNotificationsCount > 0 && (
+                      <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white">
+                        {unreadNotificationsCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectBottomTab('store')}
+                    aria-label="رصيد العملات والمتجر"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-amber-400/35 bg-[#181432] px-2.5 py-1 text-xs font-bold text-amber-300 shadow-[inset_0_1px_0_rgba(253,230,138,0.16)] transition-colors hover:border-amber-400/60 whitespace-nowrap"
+                  >
+                    {isUserPrimaryOwner(currentUser) ? (
+                      <OwnerEmblem variant="icon" />
+                    ) : (
+                      <Coins className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                    )}
+                    <span className="font-mono-num" data-testid="topbar-coins-balance">
+                      {formatUserCoins(currentUser, { withLabel: true })}
+                    </span>
+                  </button>
+
+                  {ownedRooms.length === 0 && (
+                    <button
+                      type="button"
+                      data-testid="open-create-room-btn"
+                      onClick={() => setShowCreateRoomModal(true)}
+                      className="luxe-gold-btn inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-extrabold transition-all whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>إنشاء</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </header>
+
+            {/* Scrollable Phone Content */}
+            <main className="flex-1 px-4 py-4 pb-6">
+              {activeTab === 'rooms' ? (
+                <RoomsView
+                  currentUserUid={currentUser.uid}
+                  rooms={filteredRooms}
+                  allRooms={rooms}
+                  categories={categories}
+                  selectedCategory={selectedCategory}
+                  onSelectCategory={setSelectedCategory}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  privacyFilter={privacyFilter}
+                  onPrivacyFilterChange={setPrivacyFilter}
+                  languageFilter={languageFilter}
+                  onLanguageFilterChange={setLanguageFilter}
+                  favoriteRoomIds={currentUser.favoriteRoomIds ?? []}
+                  onToggleFavoriteRoom={handleToggleFavoriteRoom}
+                  onEnterRoom={handleRequestEnterRoom}
+                  onReopenRoom={handleReopenRoom}
+                  onOpenCreateRoom={() => setShowCreateRoomModal(true)}
+                  canCreateRoom={ownedRooms.length === 0}
+                  activeRoomId={activeRoomId}
+                />
+              ) : activeTab === 'friends' ? (
+                <FriendsView
+                  currentUser={currentUser}
+                  communityUsers={communityUsers}
+                  friendships={friendships}
+                  directMessages={directMessages}
+                  rooms={rooms}
+                  activeRoom={activeRoom}
+                  onAcceptRequest={(id) => void handleRespondFriendRequest(id, 'accepted')}
+                  onDeclineRequest={(id) => void handleRespondFriendRequest(id, 'declined')}
+                  onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
+                  onSendDirectMessage={(friendUid, text, inviteRoom) =>
+                    void handleSendDirectMessage(friendUid, text, inviteRoom)
+                  }
+                  onJoinRoom={handleRequestEnterRoom}
+                />
+              ) : activeTab === 'games' ? (
+                <GamesHubView
+                  rooms={rooms}
+                  activeRoomId={activeRoomId}
+                  activeGamesByRoom={activeGamesByRoom}
+                  onLaunchGameInRoom={handleLaunchGameInRoom}
+                  onEnterRoomGame={(rid) => {
+                    if (activeRoomId !== rid) finalizeEnterRoom(rid);
+                    else setShowStageScreen(true);
+                    setShowGameModal(true);
+                  }}
+                />
+              ) : activeTab === 'store' ? (
+                <StoreView
+                  currentUser={currentUser}
+                  onPurchaseVip={handlePurchaseVip}
+                  onPurchaseTheme={handlePurchaseThemeFromStore}
+                />
+              ) : activeTab === 'admin' && currentUser.isAdmin ? (
+                <AdminDashboardView
+                  currentUser={currentUser}
+                  adminToken={adminToken}
+                  onAdminTokenChange={setAdminToken}
+                  onRefreshBootstrap={() => loadBootstrap(activeUid)}
+                  onCatalogSynced={(nextCatalog) => setGiftCatalog(nextCatalog)}
+                />
+              ) : (
+                <ProfileView
+                  currentUser={currentUser}
+                  ownedRooms={ownedRooms}
+                  giftCatalog={giftCatalog}
+                  isFirebaseSignedIn={isFirebaseSignedIn}
+                  authError={authError}
+                  transactions={walletTransactions}
+                  dailyClaimed={dailyClaimed}
+                  giftPreferences={giftPreferences}
+                  onUpdateGiftPreferences={handleUpdateGiftPreferences}
+                  onGoogleSignIn={handleGoogleSignIn}
+                  onSignOut={handleSignOut}
+                  onSwitchAccount={handleSwitchAccount}
+                  onOpenAdminDashboard={
+                    currentUser.isAdmin ? () => handleSelectBottomTab('admin') : undefined
+                  }
+                  onUpdateProfile={(name, bio) => void handleUpdateProfile(name, bio)}
+                  onClaimDailyReward={() => void handleClaimDailyReward()}
+                  onPreviewGift={(gift) => handlePreviewGift(gift)}
+                  onEnterRoom={handleRequestEnterRoom}
+                  onReopenRoom={handleReopenRoom}
+                  onOpenCreateRoom={() => setShowCreateRoomModal(true)}
+                />
+              )}
+            </main>
+
+            {/* Persistent Mini Room Audio Bar (when browsing away from an active room) */}
+            {activeRoom && (
+              <div className="sticky bottom-[66px] z-30 mx-3 mb-2 rounded-2xl border border-amber-400/40 bg-[#181433]/96 px-3.5 py-2.5 shadow-[0_18px_36px_rgba(6,4,20,0.85)] backdrop-blur-md">
+                <div className="flex items-center justify-between gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowStageScreen(true)}
+                    aria-label={`العودة إلى غرفة ${activeRoom.title}`}
+                    className="flex items-center gap-2.5 min-w-0 text-right"
+                  >
+                    <Avatar src={activeRoom.hostAvatar} name={activeRoom.hostName} size="sm" isSpeaking />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-white">{activeRoom.title}</p>
+                      <p className="text-[11px] text-amber-300">
+                        {channelJoined ? 'صوت متصل' : 'مستمع نصي'} ·{' '}
+                        <span className="font-mono-num">{activeRoom.listenerCount}</span> · العودة للمنصة
+                      </p>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {myActiveSeat && (
+                      <button
+                        type="button"
+                        onClick={handleToggleMute}
+                        aria-label={myActiveSeat.isMuted ? 'فتح المايك' : 'كتم المايك'}
+                        className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-white/15 bg-[#221D44] text-white"
+                      >
+                        {myActiveSeat.isMuted ? (
+                          <MicOff className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+                        ) : (
+                          <Mic className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleLeaveRoom}
+                      className="min-h-[36px] rounded-xl bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                    >
+                      مغادرة
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Sticky 5-Tab Phone Bottom Navigation Bar */}
+            <nav
+              aria-label="التنقل السفلي"
+              data-testid="mobile-bottom-nav"
+              className="sticky bottom-0 z-30 mt-auto grid h-[60px] w-full shrink-0 grid-cols-5 border-t border-amber-200/12 bg-[#0D0B1E]/95 backdrop-blur-md"
+            >
+              {bottomTabs.map(({ id, label, Icon }) => {
+                const isActive = activeTab === id || (id === 'profile' && activeTab === 'admin');
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`nav-tab-${id}`}
+                    onClick={() => handleSelectBottomTab(id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
+                      isActive ? 'text-amber-300 font-bold' : 'text-slate-400 hover:text-amber-100'
+                    }`}
+                  >
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0 inset-x-4 h-0.5 rounded-full bg-gradient-to-l from-amber-300 via-amber-400 to-orange-400 shadow-[0_0_10px_rgba(251,191,36,0.75)]"
+                      />
+                    )}
+                    <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
+                    <span className="text-[10px] leading-tight whitespace-nowrap">{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </>
+        )}
+      </div>
+
+      {/* Modals & Phone-Viewport Overlays */}
+      <GiftCelebrationOverlay
+        activeVip={giftQueue.activeVip}
+        activeBanners={giftQueue.activeBanners}
+        vipQueueCount={giftQueue.vipQueue.length}
+        preferences={giftPreferences}
+        drawerOpen={giftDrawerState.open}
+        onSkipVip={() => setGiftQueue((prev) => completeActiveVip(prev, Date.now()))}
+        onSyncVipDuration={(startedAt, actualDurationMs) =>
+          setGiftQueue((prev) => syncActiveVipDuration(prev, startedAt, actualDurationMs, Date.now()))
+        }
+      />
+
+      {activeRoom && (
+        <>
+          <GiftDrawerModal
+            isOpen={giftDrawerState.open}
+            onClose={() => setGiftDrawerState({ open: false })}
+            currentUserUid={currentUser.uid}
+            currentUserCoins={currentUser.coins}
+            currentUserHasUnlimitedCoins={hasUserUnlimitedCoins(currentUser)}
+            speakers={activeRoom.seats}
+            listeners={activeRoom.listeners}
+            giftCatalog={giftCatalog}
+            initialRecipientUid={giftDrawerState.recipientUid}
+            giftPreferences={giftPreferences}
+            onToggleSfxMute={handleToggleGiftSfx}
+            onSendGift={handleSendGift}
+            onPreviewGift={handlePreviewGift}
+          />
+
+          <RoomThemeModal
+            isOpen={showThemeModal}
+            onClose={() => setShowThemeModal(false)}
+            currentBackgroundId={activeRoom.backgroundId}
+            ownedThemes={currentUser.ownedThemes ?? []}
+            userCoins={currentUser.coins}
+            isRoyalVip={currentUser.vipTier === 'royal' || isUserPrimaryOwner(currentUser)}
+            hasUnlimitedCoins={hasUserUnlimitedCoins(currentUser)}
+            onSelectOrPurchaseTheme={handleSelectOrPurchaseTheme}
+          />
+
+          <GameTableModal
+            isOpen={showGameModal}
+            onClose={() => setShowGameModal(false)}
+            roomId={activeRoom.id}
+            roomTitle={activeRoom.title}
+            currentUser={currentUser}
+            mySeat={myActiveSeat}
+            onToggleMute={handleToggleMute}
+            activeGame={activeGamesByRoom[activeRoom.id] ?? null}
+            onCreateGame={async (gameType) => {
+              try {
+                const res = await createGameApi(currentUser.uid, activeRoom.id, gameType);
+                setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر بدء اللعبة.' };
+              }
+            }}
+            onJoinGame={async (gameId) => {
+              try {
+                const res = await joinGameApi(currentUser.uid, gameId);
+                setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر الانضمام.' };
+              }
+            }}
+            onStartGame={async (gameId) => {
+              try {
+                const res = await startGameApi(currentUser.uid, gameId);
+                setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر البدء.' };
+              }
+            }}
+            onPerformAction={async (gameId, action) => {
+              try {
+                const res = await performGameActionApi(currentUser.uid, gameId, action);
+                setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'حركة غير صالحة.' };
+              }
+            }}
+            onCloseGame={async (gameId) => {
+              try {
+                await closeGameApi(currentUser.uid, gameId);
+                setActiveGamesByRoom((prev) => {
+                  const copy = { ...prev };
+                  delete copy[activeRoom.id];
+                  return copy;
+                });
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'تعذر إنهاء اللعبة');
+              }
+            }}
+          />
+        </>
+      )}
+
+      <CreateRoomModal
+        isOpen={showCreateRoomModal}
+        currentUserUid={currentUser.uid}
+        categories={categories}
+        ownedThemes={currentUser.ownedThemes ?? []}
+        onClose={() => setShowCreateRoomModal(false)}
+        onCreateRoom={handleCreateRoom}
+      />
+
+      <NotificationsModal
+        isOpen={showNotificationsModal}
+        onClose={() => setShowNotificationsModal(false)}
+        notifications={notifications}
+        onMarkRead={handleMarkNotificationsRead}
+        onOpenRoom={(rid) => handleRequestEnterRoom(rid)}
+      />
+
+      {passwordPromptRoom && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="كلمة مرور الغرفة الخاصة"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setPasswordPromptRoom(null)}
+        >
+          <div
+            data-testid="room-password-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="studio-panel w-full max-w-[380px] rounded-3xl p-5"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <h2 className="font-display text-sm font-bold text-white">غرفة خاصة محمية</h2>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setPasswordPromptRoom(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-slate-300"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs text-slate-300">
+              أدخل كلمة المرور للدخول إلى غرفة <strong className="text-white">{passwordPromptRoom.title}</strong>
+            </p>
+            <form onSubmit={handleVerifyRoomPassword} className="mt-3 space-y-3">
+              <div>
+                <label htmlFor="private-room-pwd" className="sr-only">
+                  كلمة المرور
+                </label>
+                <input
+                  id="private-room-pwd"
+                  type="password"
+                  data-testid="room-password-input"
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="أدخل كلمة المرور..."
+                  className="min-h-[44px] w-full rounded-xl border border-amber-300/25 bg-[#090714] px-3.5 text-sm text-white focus:border-amber-400 focus:outline-none"
+                  autoFocus
+                />
+              </div>
+              {passwordError && (
+                <p data-testid="room-password-error" className="text-xs text-rose-300">
+                  {passwordError}
+                </p>
+              )}
+              <button
+                type="submit"
+                data-testid="room-password-submit"
+                disabled={passwordChecking}
+                className="luxe-gold-btn min-h-[44px] w-full rounded-xl text-xs font-extrabold"
+              >
+                {passwordChecking ? 'جاري التحقق...' : 'دخول الغرفة'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {toastNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-28 left-1/2 z-50 max-w-[390px] -translate-x-1/2 rounded-xl border border-amber-300/25 bg-[#1B1638]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md"
+        >
+          {toastNotice}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppShell />
+    </ErrorBoundary>
+  );
+}

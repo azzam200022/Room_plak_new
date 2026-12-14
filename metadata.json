@@ -1,0 +1,6 @@
+{
+  "name": "سَمَر — منصة الغرف الصوتية",
+  "description": "منصة غرف صوتية تفاعلية عالمية الطراز للتواصل مع الأصدقاء وتبادل الهدايا المباشرة.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

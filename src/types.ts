@@ -1,0 +1,352 @@
+export type AppTab = 'rooms' | 'friends' | 'games' | 'store' | 'profile' | 'admin';
+
+export type RoomCategory =
+  | 'الكل'
+  | 'موسيقى وطرب'
+  | 'دردشة'
+  | 'ألعاب'
+  | 'شعر وثقافة'
+  | 'تقنية وريادة'
+  | 'شِعر'
+  | 'ألعاب وسوالف'
+  | 'ثقافة وأدب';
+
+export type RoomPrivacy = 'public' | 'private';
+export type RoomLanguage = 'ar' | 'en' | 'mixed';
+
+export type RoomRole = 'owner' | 'moderator' | 'speaker' | 'listener';
+
+export type ModeratorPermission =
+  | 'mute_speakers'
+  | 'kick_users'
+  | 'ban_users'
+  | 'lock_seats'
+  | 'manage_mic_requests'
+  | 'manage_messages'
+  | 'edit_room';
+
+export type AudioConnectionStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'denied';
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string;
+  bio: string;
+  coins: number;
+  totalGiftsSent: number;
+  totalGiftsReceived: number;
+  level: number;
+  vipTier?: 'none' | 'silver' | 'gold' | 'royal';
+  isAdmin?: boolean;
+  isPrimaryOwner?: boolean;
+  hasUnlimitedCoins?: boolean;
+  email?: string;
+  isBanned?: boolean;
+  ownedThemes?: string[];
+  favoriteRoomIds?: string[];
+  isOnline?: boolean;
+  currentRoomId?: string | null;
+  currentRoomTitle?: string | null;
+}
+
+export interface RoomSeat {
+  seatIndex: number;
+  occupiedByUid: string;
+  displayName: string;
+  avatarUrl: string;
+  isMuted: boolean;
+  isLocked: boolean;
+  isSpeaking?: boolean;
+  isHost?: boolean;
+  isModerator?: boolean;
+  isPrimaryOwner?: boolean;
+  charmCoins?: number;
+  audioStatus?: AudioConnectionStatus;
+}
+
+export interface RoomMemberInfo {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  level: number;
+  role: RoomRole;
+  permissions: ModeratorPermission[];
+  isMutedByMod: boolean;
+  isPrimaryOwner?: boolean;
+  audioStatus: AudioConnectionStatus;
+  joinedAt: number;
+}
+
+export interface MicRequestItem {
+  id: string;
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  level: number;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: number;
+}
+
+export interface RoomBanRecord {
+  uid: string;
+  displayName: string;
+  bannedBy: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface VoiceRoom {
+  id: string;
+  roomNumber?: number;
+  title: string;
+  category: Exclude<RoomCategory, 'الكل'>;
+  description: string;
+  coverImage?: string;
+  backgroundId?: string;
+  announcement?: string;
+  privacy?: RoomPrivacy;
+  hasPassword?: boolean;
+  language?: RoomLanguage;
+  isFeatured?: boolean;
+  isLiveBroadcast?: boolean;
+  hostId: string;
+  hostName: string;
+  hostAvatar: string;
+  maxSeats: 8 | 10 | 12 | 14 | 16 | 20 | 24 | number;
+  roomLevel?: number;
+  roomXp?: number;
+  maxListeners?: number;
+  micAccessMode?: 'open' | 'request_only';
+  isPermanent?: boolean;
+  status: 'live' | 'ended';
+  listenerCount: number;
+  giftCoinsTotal: number;
+  seats: RoomSeat[];
+  listeners: UserProfile[];
+  members?: RoomMemberInfo[];
+  micRequests?: MicRequestItem[];
+  bans?: RoomBanRecord[];
+  createdAt: number;
+}
+
+export interface RoomMessageReply {
+  messageId: string;
+  senderId?: string;
+  senderName: string;
+  text: string;
+  type?: RoomMessage['type'];
+}
+
+export interface RoomMessage {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar?: string;
+  isPrimaryOwner?: boolean;
+  text: string;
+  type: 'chat' | 'image' | 'gift' | 'system' | 'join' | 'leave' | 'announcement';
+  imageUrl?: string;
+  giftId?: string;
+  giftName?: string;
+  giftCoins?: number;
+  giftQuantity?: number;
+  recipientId?: string;
+  recipientName?: string;
+  recipientAvatar?: string;
+  replyTo?: RoomMessageReply;
+  createdAt: number;
+}
+
+export type GiftTier =
+  | 'classic'
+  | 'featured'
+  | 'royal'
+  | 'medium'
+  | 'gold'
+  | 'diamond'
+  | 'luxury'
+  | 'signature'
+  | '3d'
+  | 'vip';
+
+export type GiftDisplayMode = 'combo_banner' | 'cinematic_vip';
+
+export type GiftMotionType = 'float_ribbon' | 'orbit_pulse' | 'soar_arc' | 'royal_descend';
+
+export type GiftSoundEffect =
+  | 'soft_chime'
+  | 'oud_pluck'
+  | 'sparkle_fanfare'
+  | 'royal_horn'
+  | 'engine_whoosh';
+
+export interface GiftItem {
+  id: string;
+  name: string;
+  subtitle: string;
+  price: number;
+  tier: GiftTier;
+  accentHex: string;
+  displayMode?: GiftDisplayMode;
+  motionType?: GiftMotionType;
+  durationMs?: number;
+  soundEffect?: GiftSoundEffect;
+  soundPeakDelayMs?: number;
+  priority?: number;
+  imageUrl?: string;
+  videoUrl?: string;
+  enabled?: boolean;
+}
+
+export interface GiftEvent {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar: string;
+  recipientId: string;
+  recipientName: string;
+  recipientAvatar?: string;
+  gift: GiftItem;
+  quantity: number;
+  totalCoins: number;
+  createdAt: number;
+}
+
+export interface GiftPreferences {
+  sfxMuted: boolean;
+  reducedEffects: boolean;
+  sfxVolume: number;
+}
+
+export interface RoomThemeItem {
+  id: string;
+  name: string;
+  category: 'gallery' | 'premium' | 'customize';
+  price: number;
+  gradientCss: string;
+  imageUrl?: string;
+  accentHex: string;
+}
+
+export interface VipPackage {
+  id: string;
+  tier: 'silver' | 'gold' | 'royal';
+  name: string;
+  priceCoins: number;
+  badgeColor: string;
+  perks: string[];
+}
+
+export interface FriendshipRecord {
+  id: string;
+  requesterId: string;
+  recipientId: string;
+  requesterName: string;
+  requesterAvatar?: string;
+  recipientName: string;
+  recipientAvatar?: string;
+  status: 'pending' | 'accepted' | 'declined';
+  participants: [string, string];
+  createdAt: number;
+}
+
+export interface DirectMessage {
+  id: string;
+  friendUid: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  inviteRoomId?: string;
+  inviteRoomTitle?: string;
+  createdAt: number;
+}
+
+export interface WalletTransaction {
+  id: string;
+  uid?: string;
+  kind: 'gift_sent' | 'gift_received' | 'topup' | 'daily_reward' | 'theme_purchase' | 'vip_purchase';
+  title: string;
+  amount: number;
+  counterpartyName?: string;
+  idempotencyKey?: string;
+  createdAt: number;
+}
+
+export type NotificationType =
+  | 'invite'
+  | 'gift'
+  | 'message'
+  | 'mic_accepted'
+  | 'friend_joined'
+  | 'favorite_live'
+  | 'moderator_assigned'
+  | 'system';
+
+export interface AppNotification {
+  id: string;
+  recipientUid: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  roomId?: string;
+  fromUid?: string;
+  fromName?: string;
+  isRead: boolean;
+  createdAt: number;
+}
+
+export interface ModerationReport {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  targetType: 'user' | 'room' | 'message';
+  targetId: string;
+  targetLabel?: string;
+  roomId?: string;
+  reason: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  action: string;
+  target: string;
+  createdAt: number;
+}
+
+export type RoomGameType = 'tarneeb' | 'dice' | 'chess' | 'ludo';
+
+export interface RoomGamePlayer {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  seat: number;
+  team?: number;
+  color?: 'red' | 'green' | 'yellow' | 'blue' | 'white' | 'black';
+}
+
+export interface RoomGameState {
+  id: string;
+  roomId: string;
+  gameType: RoomGameType;
+  status: 'waiting' | 'playing' | 'finished';
+  hostUid: string;
+  players: RoomGamePlayer[];
+  currentTurnUid: string;
+  winnerUid?: string;
+  winnerName?: string;
+  state: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}

@@ -1,0 +1,1560 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  Ban,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Coins,
+  Crown,
+  Edit3,
+  Film,
+  Image as ImageIcon,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  Search,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  Upload,
+  UserMinus,
+  X,
+} from 'lucide-react';
+import type { GiftItem, UserProfile } from '../types';
+import {
+  executeAdminActionApi,
+  fetchAdminDashboardApi,
+  fetchAdminSecurityStatusApi,
+  setupAdminPinApi,
+  uploadAdminMediaApi,
+  verifyAdminPinApi,
+  type AdminDashboardPayload,
+} from '../services/apiClient';
+import { resolveGiftSectionByValue } from '../utils/giftCatalogUtils';
+import { Avatar } from './Avatar';
+import { GiftSvg, GiftTierLabel } from './GiftArtwork';
+import { OwnerEmblem } from './OwnerEmblem';
+import { formatUserCoins, PRIMARY_OWNER_EMAIL } from '../utils/ownerPrivileges';
+import { auth } from '../firebase';
+import {
+  deleteFirestoreGift,
+  deleteFirestoreRoom,
+  deleteGiftMediaFromFirestore,
+  uploadGiftMediaToFirestore,
+  upsertFirestoreGift,
+  upsertFirestoreRoom,
+} from '../services/firestoreService';
+import {
+  deleteMediaBlobBackup,
+  markLocalGiftDeleted,
+  removeLocalPersistedRoom,
+  saveLocalPersistedCatalog,
+  saveLocalPersistedRoom,
+  saveMediaBlobBackup,
+} from '../services/localPersistenceBackup';
+import { isLocalGiftUploadUrl } from '../utils/persistenceSync';
+
+interface AdminDashboardViewProps {
+  currentUser: UserProfile;
+  adminToken: string;
+  onAdminTokenChange: (token: string) => void;
+  onRefreshBootstrap: () => Promise<void>;
+  onCatalogSynced?: (catalog: GiftItem[]) => void;
+}
+
+type AdminTab = 'stats' | 'users' | 'rooms' | 'gifts' | 'reports' | 'games';
+type UserFilter = 'all' | 'vip' | 'banned' | 'admins';
+type RoomFilter = 'all' | 'live' | 'ended' | 'featured';
+type GiftFilter = 'all' | 'classic' | 'featured' | 'royal';
+type ReportFilter = 'open' | 'resolved' | 'dismissed' | 'all';
+
+function formatShortTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString('ar-SA', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+export function AdminDashboardView({
+  currentUser,
+  adminToken,
+  onAdminTokenChange,
+  onRefreshBootstrap,
+  onCatalogSynced,
+}: AdminDashboardViewProps) {
+  const [tab, setTab] = useState<AdminTab>('stats');
+  const [dash, setDash] = useState<AdminDashboardPayload | null>(null);
+  const [securityStatus, setSecurityStatus] = useState<{
+    loading: boolean;
+    hasConfiguredPin: boolean;
+    source: 'env' | 'claimed' | 'unset';
+  }>({ loading: true, hasConfiguredPin: true, source: 'unset' });
+
+  const [pinInput, setPinInput] = useState('');
+  const [pinConfirmInput, setPinConfirmInput] = useState('');
+  const [pinSubmitting, setPinSubmitting] = useState(false);
+
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  // Filters & Search
+  const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<UserFilter>('all');
+  const [expandedUserUid, setExpandedUserUid] = useState<string | null>(null);
+  const [coinDeltaInput, setCoinDeltaInput] = useState('500');
+  const [coinReasonInput, setCoinReasonInput] = useState('');
+
+  const [roomSearch, setRoomSearch] = useState('');
+  const [roomFilter, setRoomFilter] = useState<RoomFilter>('all');
+  const [roomLevelDrafts, setRoomLevelDrafts] = useState<Record<string, string>>({});
+  const [roomOwnerDrafts, setRoomOwnerDrafts] = useState<Record<string, string>>({});
+  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+  const [newCatName, setNewCatName] = useState('');
+
+  const [giftFilter, setGiftFilter] = useState<GiftFilter>('all');
+  const [editingGiftId, setEditingGiftId] = useState<string | null>(null);
+  const [editGiftName, setEditGiftName] = useState('');
+  const [editGiftPrice, setEditGiftPrice] = useState('');
+  const [editGiftSubtitle, setEditGiftSubtitle] = useState('');
+  const [editGiftImageUrl, setEditGiftImageUrl] = useState('');
+  const [editGiftVideoUrl, setEditGiftVideoUrl] = useState('');
+  const [newGiftName, setNewGiftName] = useState('');
+  const [newGiftPrice, setNewGiftPrice] = useState('350');
+  const [newGiftSubtitle, setNewGiftSubtitle] = useState('');
+  const [newGiftImageUrl, setNewGiftImageUrl] = useState('');
+  const [newGiftVideoUrl, setNewGiftVideoUrl] = useState('');
+  const [uploadingMediaTarget, setUploadingMediaTarget] = useState<string | null>(null);
+
+  const [reportFilter, setReportFilter] = useState<ReportFilter>('open');
+  const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
+
+  const checkSecurityAndLoad = async (tokenOverride?: string) => {
+    setError('');
+    try {
+      const status = await fetchAdminSecurityStatusApi(
+        currentUser.uid,
+        tokenOverride ?? adminToken
+      );
+      setSecurityStatus({
+        loading: false,
+        hasConfiguredPin: status.hasConfiguredPin,
+        source: status.source,
+      });
+      const activeTok = tokenOverride ?? adminToken;
+      if (status.unlocked && activeTok) {
+        const res = await fetchAdminDashboardApi(currentUser.uid, activeTok);
+        setDash(res);
+      } else {
+        setDash(null);
+      }
+    } catch (err) {
+      setSecurityStatus((s) => ({ ...s, loading: false }));
+      setError(err instanceof Error ? err.message : 'تعذر التحقق من صلاحية الإدارة.');
+    }
+  };
+
+  useEffect(() => {
+    void checkSecurityAndLoad();
+  }, [currentUser.uid, adminToken]);
+
+  const handleSetupPin = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const clean = pinInput.trim();
+    if (clean.length < 4) {
+      setError('رمز الأمان يجب أن لا يقل عن 4 أحرف أو أرقام.');
+      return;
+    }
+    if (clean !== pinConfirmInput.trim()) {
+      setError('رمز الأمان وتأكيده غير متطابقين.');
+      return;
+    }
+    setPinSubmitting(true);
+    try {
+      const res = await setupAdminPinApi(currentUser.uid, clean);
+      setPinInput('');
+      setPinConfirmInput('');
+      onAdminTokenChange(res.token);
+      await checkSecurityAndLoad(res.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تعيين رمز الأمان.');
+    } finally {
+      setPinSubmitting(false);
+    }
+  };
+
+  const handleVerifyPin = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!pinInput.trim()) return;
+    setPinSubmitting(true);
+    try {
+      const res = await verifyAdminPinApi(currentUser.uid, pinInput.trim());
+      setPinInput('');
+      onAdminTokenChange(res.token);
+      await checkSecurityAndLoad(res.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'رمز أمان الإدارة غير صحيح.');
+    } finally {
+      setPinSubmitting(false);
+    }
+  };
+
+  const runAction = async (payload: Record<string, unknown>, successMsg: string) => {
+    setError('');
+    const action = String(payload.action || '');
+    const targetId = typeof payload.targetId === 'string' ? payload.targetId : '';
+    const prevGift = targetId
+      ? dash?.giftCatalog.find((g) => g.id === targetId)
+      : undefined;
+
+    try {
+      const res = await executeAdminActionApi(currentUser.uid, adminToken, payload);
+      if (res.dashboard) {
+        setDash(res.dashboard);
+
+        if (action === 'delete_gift' && targetId) {
+          markLocalGiftDeleted(targetId);
+          saveLocalPersistedCatalog(res.dashboard.giftCatalog, [targetId]);
+          onCatalogSynced?.(res.dashboard.giftCatalog.filter((g) => g.enabled !== false));
+          for (const mediaUrl of [prevGift?.imageUrl, prevGift?.videoUrl]) {
+            if (isLocalGiftUploadUrl(mediaUrl)) {
+              void deleteMediaBlobBackup(mediaUrl);
+              if (auth.currentUser?.emailVerified) {
+                void deleteGiftMediaFromFirestore(mediaUrl).catch((err) =>
+                  console.error('Firestore media cleanup failed:', err)
+                );
+              }
+            }
+          }
+          if (auth.currentUser?.emailVerified) {
+            void deleteFirestoreGift(targetId).catch((err) =>
+              console.error('Firestore gift delete failed:', err)
+            );
+          }
+        } else if (
+          action === 'add_gift' ||
+          action === 'update_gift' ||
+          action === 'toggle_gift'
+        ) {
+          saveLocalPersistedCatalog(res.dashboard.giftCatalog);
+          onCatalogSynced?.(res.dashboard.giftCatalog.filter((g) => g.enabled !== false));
+          if (auth.currentUser?.emailVerified) {
+            const targetGift =
+              action === 'add_gift'
+                ? res.dashboard.giftCatalog[res.dashboard.giftCatalog.length - 1]
+                : res.dashboard.giftCatalog.find((g) => g.id === targetId);
+            if (targetGift) {
+              void upsertFirestoreGift(targetGift).catch((err) =>
+                console.error('Firestore gift upsert failed:', err)
+              );
+            }
+          }
+        } else if (action === 'delete_room' && targetId) {
+          removeLocalPersistedRoom(targetId);
+          if (auth.currentUser?.emailVerified) {
+            void deleteFirestoreRoom(targetId).catch((err) =>
+              console.error('Firestore room delete failed:', err)
+            );
+          }
+        } else if (
+          targetId &&
+          (action === 'feature_room' ||
+            action === 'close_room' ||
+            action === 'open_room' ||
+            action === 'set_room_level' ||
+            action === 'transfer_room_owner' ||
+            action === 'resolve_report')
+        ) {
+          const updatedRoom = res.dashboard.rooms.find((r) => r.id === targetId);
+          if (updatedRoom) {
+            saveLocalPersistedRoom(updatedRoom);
+            if (auth.currentUser?.emailVerified) {
+              void upsertFirestoreRoom(updatedRoom).catch((err) =>
+                console.error('Firestore room sync failed:', err)
+              );
+            }
+          }
+        }
+      }
+      setNotice(successMsg);
+      await onRefreshBootstrap();
+      window.setTimeout(() => setNotice(''), 3000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر تنفيذ الإجراء.';
+      if (msg.includes('انتهت صلاحية') || msg.includes('رمز أمان')) {
+        onAdminTokenChange('');
+        setDash(null);
+      }
+      setError(msg);
+    }
+  };
+
+  const handleAddCategory = (e: FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    void runAction({ action: 'add_category', categoryName: newCatName.trim() }, 'تمت إضافة التصنيف');
+    setNewCatName('');
+  };
+
+  const handleUploadGiftMedia = async (
+    file: File | undefined,
+    targetKey: string,
+    onUrl: (url: string) => void
+  ) => {
+    if (!file) return;
+    setError('');
+    setUploadingMediaTarget(targetKey);
+    try {
+      const [res, bytes] = await Promise.all([
+        uploadAdminMediaApi(currentUser.uid, adminToken, file),
+        file.arrayBuffer(),
+      ]);
+      const mimeType = file.type || 'application/octet-stream';
+      await saveMediaBlobBackup(res.url, mimeType, bytes);
+      if (auth.currentUser?.emailVerified) {
+        void uploadGiftMediaToFirestore(res.url, mimeType, bytes).catch((err) =>
+          console.error('Firestore media backup failed:', err)
+        );
+      }
+      onUrl(res.url);
+      setNotice('تم رفع وحفظ الملف بنجاح');
+      window.setTimeout(() => setNotice(''), 2500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر رفع الملف.';
+      if (msg.includes('انتهت صلاحية') || msg.includes('رمز أمان')) {
+        onAdminTokenChange('');
+        setDash(null);
+      }
+      setError(msg);
+    } finally {
+      setUploadingMediaTarget(null);
+    }
+  };
+
+  const handleAddGift = (e: FormEvent) => {
+    e.preventDefault();
+    const priceNum = Math.floor(Number(newGiftPrice));
+    if (!newGiftName.trim() || !Number.isFinite(priceNum) || priceNum < 1) {
+      setError('يرجى إدخال اسم وسعر صحيح للهدية.');
+      return;
+    }
+    void runAction(
+      {
+        action: 'add_gift',
+        gift: {
+          name: newGiftName.trim(),
+          subtitle: newGiftSubtitle.trim() || undefined,
+          price: priceNum,
+          tier: resolveGiftSectionByValue(priceNum),
+          imageUrl: newGiftImageUrl.trim() || undefined,
+          videoUrl: newGiftVideoUrl.trim() || undefined,
+        },
+      },
+      'تمت إضافة الهدية بنجاح'
+    );
+    setNewGiftName('');
+    setNewGiftSubtitle('');
+    setNewGiftImageUrl('');
+    setNewGiftVideoUrl('');
+  };
+
+  const filteredUsers = useMemo(() => {
+    if (!dash) return [];
+    const q = userSearch.trim().toLowerCase();
+    return dash.users.filter((u) => {
+      if (userFilter === 'vip' && (!u.vipTier || u.vipTier === 'none')) return false;
+      if (userFilter === 'banned' && !u.isBanned) return false;
+      if (userFilter === 'admins' && !u.isAdmin) return false;
+      if (!q) return true;
+      return (
+        u.displayName.toLowerCase().includes(q) ||
+        u.handle.toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q)
+      );
+    });
+  }, [dash, userSearch, userFilter]);
+
+  const filteredRooms = useMemo(() => {
+    if (!dash) return [];
+    const q = roomSearch.trim().toLowerCase();
+    return dash.rooms.filter((r) => {
+      if (roomFilter === 'live' && r.status !== 'live') return false;
+      if (roomFilter === 'ended' && r.status !== 'ended') return false;
+      if (roomFilter === 'featured' && !r.isFeatured) return false;
+      if (!q) return true;
+      return (
+        r.title.toLowerCase().includes(q) ||
+        r.hostName.toLowerCase().includes(q) ||
+        String(r.roomNumber || '').includes(q)
+      );
+    });
+  }, [dash, roomSearch, roomFilter]);
+
+  const filteredGifts = useMemo(() => {
+    if (!dash) return [];
+    return dash.giftCatalog.filter((g) => {
+      if (giftFilter === 'all') return true;
+      return resolveGiftSectionByValue(g.price) === giftFilter;
+    });
+  }, [dash, giftFilter]);
+
+  const filteredReports = useMemo(() => {
+    if (!dash) return [];
+    return dash.reports.filter((rep) =>
+      reportFilter === 'all' ? true : rep.status === reportFilter
+    );
+  }, [dash, reportFilter]);
+
+  // Security Gate Screen (Setup on first run, or Unlock with Admin PIN)
+  if (!securityStatus.loading && (!adminToken || !dash)) {
+    const isSetup = !securityStatus.hasConfiguredPin;
+    return (
+      <div className="space-y-4" data-testid="admin-dashboard-view">
+        <section
+          data-testid="admin-security-gate"
+          className="studio-panel rounded-3xl p-5 space-y-4 border border-amber-400/25"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-[#090612]">
+              <KeyRound className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h1 className="font-display text-base font-extrabold text-white">
+                {isSetup ? 'تعيين رمز أمان الإدارة' : 'تأكيد رمز أمان الإدارة'}
+              </h1>
+              <p className="text-[11px] text-slate-300">
+                {isSetup
+                  ? 'أنشئ رمزاً سرياً لحماية عمليات الأرصدة والحظر وإدارة الغرف.'
+                  : 'أدخل رمز الأمان الإداري لفتح جلسة التحكم المؤمنة (صالحة 30 دقيقة).'}
+              </p>
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={isSetup ? handleSetupPin : handleVerifyPin} className="space-y-2.5">
+            <div>
+              <label htmlFor="admin-pin-input" className="mb-1 block text-[11px] text-slate-300">
+                {isSetup ? 'رمز الأمان الجديد (4 أحرف/أرقام على الأقل)' : 'رمز الأمان'}
+              </label>
+              <input
+                id="admin-pin-input"
+                type="password"
+                data-testid="admin-pin-input"
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder="••••••"
+                autoComplete="off"
+                className="min-h-[42px] w-full rounded-xl border border-white/15 bg-[#0A0817] px-3.5 text-sm text-white focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+
+            {isSetup && (
+              <div>
+                <label htmlFor="admin-pin-confirm" className="mb-1 block text-[11px] text-slate-300">
+                  تأكيد رمز الأمان
+                </label>
+                <input
+                  id="admin-pin-confirm"
+                  type="password"
+                  data-testid="admin-pin-confirm-input"
+                  value={pinConfirmInput}
+                  onChange={(e) => setPinConfirmInput(e.target.value)}
+                  placeholder="••••••"
+                  autoComplete="off"
+                  className="min-h-[42px] w-full rounded-xl border border-white/15 bg-[#0A0817] px-3.5 text-sm text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={pinSubmitting}
+              data-testid="admin-pin-submit-btn"
+              className="luxe-gold-btn inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl text-xs font-extrabold disabled:opacity-60"
+            >
+              <Shield className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {pinSubmitting
+                  ? 'جاري التحقق...'
+                  : isSetup
+                    ? 'حفظ الرمز وفتح لوحة الإدارة'
+                    : 'فتح لوحة الإدارة'}
+              </span>
+            </button>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3.5" data-testid="admin-dashboard-view">
+      {/* Admin Header */}
+      <section className="studio-panel rounded-3xl p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-[#070512]">
+              <Shield className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-base font-extrabold text-white">
+                لوحة الإدارة العامة
+              </h1>
+              <p className="text-[11px] text-slate-300">تحكم شامل وآمن بالمنصة</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void checkSecurityAndLoad()}
+              aria-label="تحديث البيانات"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#161230] text-amber-300 hover:bg-white/10"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onAdminTokenChange('');
+                setDash(null);
+              }}
+              aria-label="قفل لوحة الإدارة"
+              data-testid="admin-lock-btn"
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/10 bg-[#161230] px-2.5 text-[11px] font-bold text-slate-200 hover:text-amber-300"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>قفل</span>
+            </button>
+          </div>
+        </div>
+
+        <div data-testid="admin-primary-owner-label" className="mt-2.5">
+          <OwnerEmblem
+            variant="seal"
+            email={dash?.primaryOwnerEmail || PRIMARY_OWNER_EMAIL}
+          />
+        </div>
+
+        <div className="mt-3 grid grid-cols-3 gap-1.5">
+          {[
+            { id: 'stats', label: 'الإحصائيات' },
+            { id: 'users', label: 'المستخدمون' },
+            { id: 'rooms', label: 'الغرف' },
+            { id: 'gifts', label: 'الهدايا' },
+            { id: 'reports', label: 'البلاغات' },
+            { id: 'games', label: 'الألعاب والسجل' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              data-testid={`admin-tab-${t.id}`}
+              onClick={() => setTab(t.id as AdminTab)}
+              className={`min-h-[34px] rounded-xl px-2 text-[11px] font-bold truncate transition-colors ${
+                tab === t.id
+                  ? 'luxe-gold-btn'
+                  : 'border border-white/10 bg-[#141028] text-slate-300 hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {notice && (
+        <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-emerald-200">
+          {notice}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-2xl border border-rose-400/35 bg-rose-500/15 px-4 py-2 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {!dash ? (
+        <div className="studio-panel rounded-3xl p-8 text-center text-xs text-slate-400">
+          جاري تحميل بيانات لوحة التحكم...
+        </div>
+      ) : tab === 'stats' ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2.5">
+            {[
+              { label: 'إجمالي المستخدمين', val: dash.stats.totalUsers },
+              { label: 'الغرف النشطة الآن', val: `${dash.stats.liveRooms} / ${dash.stats.totalRooms}` },
+              { label: 'العملات المتداولة', val: dash.stats.totalCoinsInCirculation },
+              { label: 'عائد الإدارة (33%)', val: dash.stats.totalAdminRevenue },
+              { label: 'بلاغات مفتوحة', val: dash.stats.openReports },
+              { label: 'حسابات محظورة', val: dash.stats.bannedUsers },
+            ].map((stat) => (
+              <div key={stat.label} className="studio-card rounded-2xl p-3.5 text-center">
+                <p className="text-[11px] text-slate-400">{stat.label}</p>
+                <p className="mt-1 font-mono-num text-base font-black text-amber-300">
+                  {typeof stat.val === 'number' ? stat.val.toLocaleString('en-US') : stat.val}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <section className="studio-panel rounded-2xl p-3.5 space-y-2">
+            <h2 className="text-xs font-bold text-slate-200">أحدث الإجراءات الأمنية</h2>
+            <div className="divide-y divide-white/[0.07]">
+              {dash.auditLogs.slice(0, 5).map((log) => (
+                <div key={log.id} className="flex items-center justify-between gap-2 py-2 text-[11px]">
+                  <div className="min-w-0">
+                    <span className="font-bold text-amber-300">{log.actorName}: </span>
+                    <span className="text-white">{log.action} · </span>
+                    <span className="text-slate-300">{log.target}</span>
+                  </div>
+                  <span className="font-mono-num text-[10px] text-slate-400 shrink-0">
+                    {formatShortTime(log.createdAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      ) : tab === 'users' ? (
+        <div className="space-y-2.5">
+          {/* Search & Filter */}
+          <div className="studio-panel rounded-2xl p-3 space-y-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="بحث بالاسم أو المعرّف أو @..."
+                className="min-h-[36px] w-full rounded-xl border border-white/10 bg-[#0A0817] pr-8 pl-3 text-xs text-white"
+              />
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {[
+                { id: 'all', label: 'الكل' },
+                { id: 'vip', label: 'VIP' },
+                { id: 'banned', label: 'محظورون' },
+                { id: 'admins', label: 'إدارة' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setUserFilter(f.id as UserFilter)}
+                  className={`h-7 rounded-lg text-[10px] font-bold ${
+                    userFilter === f.id
+                      ? 'bg-amber-400 text-[#0B0816]'
+                      : 'bg-white/[0.05] text-slate-300'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredUsers.map((u) => {
+            const expanded = expandedUserUid === u.uid;
+            return (
+              <div key={u.uid} className="studio-card rounded-2xl p-3 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setExpandedUserUid(expanded ? null : u.uid)}
+                  className="flex w-full items-center justify-between gap-2 text-right"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Avatar
+                      src={u.avatarUrl}
+                      name={u.displayName}
+                      size="sm"
+                      isPrimaryOwner={Boolean(u.isPrimaryOwner)}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-xs font-bold text-white">{u.displayName}</p>
+                        {u.isPrimaryOwner && <OwnerEmblem variant="mark" />}
+                        {!u.isPrimaryOwner && u.isAdmin && (
+                          <span className="text-[10px] font-semibold text-violet-300">· مشرف</span>
+                        )}
+                        {u.isBanned && <span className="text-[10px] text-rose-400">(محظور)</span>}
+                      </div>
+                      <p className="font-mono-num text-[10px] text-slate-300 truncate">
+                        {u.hasUnlimitedCoins || u.isPrimaryOwner
+                          ? formatUserCoins(u, { withLabel: true })
+                          : `${u.coins.toLocaleString('en-US')} عملة`}{' '}
+                        · Lv.{u.level}
+                        {u.email ? ` · ${u.email}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  {expanded ? (
+                    <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                  )}
+                </button>
+
+                {expanded && (
+                  <div className="space-y-2.5 border-t border-white/10 pt-2.5">
+                    {/* Custom Coin Adjustment with Audit Reason */}
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-1.5">
+                        <input
+                          type="number"
+                          value={coinDeltaInput}
+                          onChange={(e) => setCoinDeltaInput(e.target.value)}
+                          placeholder="المبلغ"
+                          className="min-h-[34px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 font-mono-num text-xs text-white"
+                        />
+                        <input
+                          type="text"
+                          value={coinReasonInput}
+                          onChange={(e) => setCoinReasonInput(e.target.value)}
+                          placeholder="سبب التعديل للتدقيق..."
+                          className="min-h-[34px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2.5 text-[11px] text-white"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
+                            if (!amt) return;
+                            void runAction(
+                              {
+                                action: 'adjust_coins',
+                                targetId: u.uid,
+                                amount: amt,
+                                reason: coinReasonInput.trim(),
+                              },
+                              `تمت إضافة ${amt} عملة لـ ${u.displayName}`
+                            );
+                          }}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200"
+                        >
+                          <Coins className="h-3 w-3" /> إضافة رصيد (+)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
+                            if (!amt) return;
+                            void runAction(
+                              {
+                                action: 'adjust_coins',
+                                targetId: u.uid,
+                                amount: -amt,
+                                reason: coinReasonInput.trim(),
+                              },
+                              `تم خصم ${amt} عملة من ${u.displayName}`
+                            );
+                          }}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200"
+                        >
+                          <Coins className="h-3 w-3" /> خصم رصيد (-)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* VIP Level Selector */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400 shrink-0">باقة VIP:</span>
+                      {(['none', 'silver', 'gold', 'royal'] as const).map((tier) => (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() =>
+                            void runAction(
+                              { action: 'set_vip', targetId: u.uid, vipTier: tier },
+                              `تم ضبط VIP لـ ${u.displayName}`
+                            )
+                          }
+                          className={`flex-1 h-7 rounded-lg text-[10px] font-bold ${
+                            (u.vipTier || 'none') === tier
+                              ? 'bg-violet-500 text-white'
+                              : 'bg-white/[0.06] text-slate-300'
+                          }`}
+                        >
+                          {tier === 'none'
+                            ? 'عادي'
+                            : tier === 'silver'
+                              ? 'فضي'
+                              : tier === 'gold'
+                                ? 'ذهبي'
+                                : 'ملكي'}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Moderation & Role Controls */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {u.currentRoomId && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(
+                              { action: 'kick_from_room', targetId: u.uid },
+                              `تم إخراج ${u.displayName} من الغرفة`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[10px] font-bold text-amber-200"
+                        >
+                          <UserMinus className="h-3 w-3" /> إخراج من الغرفة
+                        </button>
+                      )}
+                      {u.uid !== currentUser.uid && !u.isPrimaryOwner && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAction(
+                                { action: 'set_admin', targetId: u.uid, isAdmin: !u.isAdmin },
+                                u.isAdmin ? 'تم سحب صلاحية الإشراف' : 'تم منح صلاحية مشرف'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1.5 text-[10px] font-bold text-violet-200"
+                          >
+                            <Crown className="h-3 w-3" />{' '}
+                            {u.isAdmin ? 'سحب الإشراف' : 'ترقية كمشرف'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAction(
+                                { action: u.isBanned ? 'unban_user' : 'ban_user', targetId: u.uid },
+                                u.isBanned ? 'تم فك الحظر' : 'تم حظر الحساب'
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${
+                              u.isBanned
+                                ? 'bg-emerald-500/20 text-emerald-200'
+                                : 'bg-rose-500/20 text-rose-200'
+                            }`}
+                          >
+                            <Ban className="h-3 w-3" /> {u.isBanned ? 'فك حظر' : 'حظر الحساب'}
+                          </button>
+                          {dash?.isActorPrimaryOwner && u.email && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void runAction(
+                                  { action: 'transfer_primary_owner', targetId: u.uid },
+                                  `تم نقل الملكية الرئيسية إلى ${u.email}`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-[10px] font-bold text-amber-200"
+                            >
+                              <Shield className="h-3 w-3" /> نقل الملكية الرئيسية
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : tab === 'rooms' ? (
+        <div className="space-y-3">
+          <form onSubmit={handleAddCategory} className="studio-panel flex gap-2 rounded-2xl p-3 overflow-hidden">
+            <input
+              type="text"
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder="إضافة تصنيف غرف جديد..."
+              className="min-h-[36px] min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0A0817] px-3 text-xs text-white"
+            />
+            <button type="submit" className="luxe-gold-btn min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-extrabold">
+              <Plus className="h-4 w-4" />
+            </button>
+          </form>
+
+          <div className="studio-panel rounded-2xl p-3 space-y-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={roomSearch}
+                onChange={(e) => setRoomSearch(e.target.value)}
+                placeholder="بحث برقم الغرفة أو الاسم أو المضيف..."
+                className="min-h-[36px] w-full rounded-xl border border-white/10 bg-[#0A0817] pr-8 pl-3 text-xs text-white"
+              />
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {[
+                { id: 'all', label: 'الكل' },
+                { id: 'live', label: 'مباشرة' },
+                { id: 'ended', label: 'مغلقة' },
+                { id: 'featured', label: 'مميزة' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setRoomFilter(f.id as RoomFilter)}
+                  className={`h-7 rounded-lg text-[10px] font-bold ${
+                    roomFilter === f.id
+                      ? 'bg-amber-400 text-[#0B0816]'
+                      : 'bg-white/[0.05] text-slate-300'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredRooms.map((r) => {
+            const occupied = r.seats.filter((s) => Boolean(s.occupiedByUid)).length;
+            const draftLvl = roomLevelDrafts[r.id] ?? String(r.roomLevel ?? 1);
+            return (
+              <div key={r.id} className="studio-card rounded-2xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-white">
+                      {r.title}{' '}
+                      <span className="font-mono-num text-[10px] text-amber-300">
+                        #{r.roomNumber ?? 10001}
+                      </span>
+                    </p>
+                    <p className="text-[10px] text-slate-400">
+                      {r.category} · المالك: {r.hostName} · {r.privacy === 'private' ? 'خاصة' : 'عامة'} ·{' '}
+                      {r.status === 'live' ? 'مباشر' : 'مغلقة'}
+                    </p>
+                    <p className="font-mono-num text-[10px] text-slate-300 mt-0.5">
+                      Lv.{r.roomLevel ?? 1} · مايكات {occupied}/{r.maxSeats} · مستمعون {r.listenerCount}/{r.maxListeners ?? 30} · دعم {r.giftCoinsTotal.toLocaleString('en-US')}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Level Adjuster + Controls */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0A0817] px-2 py-1">
+                    <span className="text-[10px] text-slate-400">المستوى:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={draftLvl}
+                      onChange={(e) =>
+                        setRoomLevelDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                      }
+                      className="w-10 bg-transparent text-center font-mono-num text-[11px] font-bold text-amber-300 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(
+                          { action: 'set_room_level', targetId: r.id, roomLevel: Number(draftLvl) },
+                          `تم ضبط مستوى ${r.title}`
+                        )
+                      }
+                      className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200"
+                    >
+                      حفظ
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runAction({ action: 'feature_room', targetId: r.id }, 'تم تحديث التمييز')
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200"
+                  >
+                    <Sparkles className="h-3 w-3" /> {r.isFeatured ? 'إلغاء التمييز' : 'تمييز'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runAction(
+                        { action: r.status === 'live' ? 'close_room' : 'open_room', targetId: r.id },
+                        r.status === 'live' ? 'تم إغلاق الغرفة' : 'تم فتح الغرفة'
+                      )
+                    }
+                    className="rounded-lg bg-white/10 px-2.5 py-1 text-[10px] font-bold text-slate-200"
+                  >
+                    {r.status === 'live' ? 'إغلاق' : 'فتح'}
+                  </button>
+
+                  {confirmDeleteRoomId === r.id ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteRoomId(null);
+                        void runAction({ action: 'delete_room', targetId: r.id }, 'تم حذف الغرفة نهائياً');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[10px] font-bold text-white"
+                    >
+                      تأكيد الحذف
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteRoomId(r.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1 text-[10px] font-bold text-rose-200"
+                    >
+                      <Trash2 className="h-3 w-3" /> حذف
+                    </button>
+                  )}
+                </div>
+
+                {/* Room Ownership Transfer Row */}
+                <div className="flex items-center gap-1.5 border-t border-white/[0.06] pt-2 overflow-hidden">
+                  <span className="text-[10px] text-slate-400 shrink-0">نقل الملكية:</span>
+                  <select
+                    value={roomOwnerDrafts[r.id] ?? r.hostId}
+                    onChange={(e) =>
+                      setRoomOwnerDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                    }
+                    className="min-h-[30px] min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0A0817] px-2 text-[10.5px] text-white"
+                  >
+                    {dash.users.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} {u.email ? `(${u.email})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOwner = roomOwnerDrafts[r.id] ?? r.hostId;
+                      if (!nextOwner || nextOwner === r.hostId) return;
+                      void runAction(
+                        { action: 'transfer_room_owner', targetId: r.id, newOwnerUid: nextOwner },
+                        `تم نقل ملكية ${r.title}`
+                      );
+                    }}
+                    className="rounded-lg bg-violet-500/25 px-2.5 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/35 shrink-0"
+                  >
+                    نقل
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : tab === 'gifts' ? (
+        <div className="space-y-3">
+          <form
+            onSubmit={handleAddGift}
+            data-testid="admin-add-gift-form"
+            className="studio-panel space-y-2.5 overflow-hidden rounded-2xl p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <p className="text-xs font-bold text-white">إضافة هدية جديدة (صورة + سعر + فيديو)</p>
+              <span className="text-[10px] text-amber-300">
+                التصنيف: {GiftTierLabel(resolveGiftSectionByValue(Number(newGiftPrice) || 1))}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
+              <input
+                type="text"
+                data-testid="admin-new-gift-name"
+                value={newGiftName}
+                onChange={(e) => setNewGiftName(e.target.value)}
+                placeholder="اسم الهدية"
+                className="min-h-[36px] w-full min-w-0 rounded-xl border border-white/10 bg-[#0A0817] px-2.5 text-xs text-white"
+              />
+              <input
+                type="number"
+                data-testid="admin-new-gift-price"
+                min={1}
+                value={newGiftPrice}
+                onChange={(e) => setNewGiftPrice(e.target.value)}
+                placeholder="السعر"
+                className="min-h-[36px] w-full min-w-0 rounded-xl border border-white/10 bg-[#0A0817] px-2.5 font-mono-num text-xs text-white"
+              />
+            </div>
+
+            <input
+              type="text"
+              data-testid="admin-new-gift-subtitle"
+              value={newGiftSubtitle}
+              onChange={(e) => setNewGiftSubtitle(e.target.value)}
+              placeholder="وصف مختصر للهدية (اختياري)"
+              className="min-h-[34px] w-full min-w-0 rounded-xl border border-white/10 bg-[#0A0817] px-2.5 text-[11px] text-white"
+            />
+
+            {/* Image Upload & URL */}
+            <div className="space-y-1.5 rounded-xl border border-white/8 bg-[#0C091A] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-200 min-w-0 truncate">
+                  <ImageIcon className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span className="truncate">صورة الهدية (PNG / JPG / WebP)</span>
+                </span>
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30">
+                  <Upload className="h-3 w-3" />
+                  <span>{uploadingMediaTarget === 'new_image' ? 'جاري الرفع...' : 'رفع صورة'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    data-testid="admin-new-gift-image-file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleUploadGiftMedia(file, 'new_image', setNewGiftImageUrl);
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  data-testid="admin-new-gift-image-url"
+                  value={newGiftImageUrl}
+                  onChange={(e) => setNewGiftImageUrl(e.target.value)}
+                  placeholder="/uploads/gifts/... أو رابط صورة مباشر"
+                  className="min-h-[32px] min-w-0 flex-1 rounded-lg border border-white/10 bg-[#080614] px-2 text-[11px] text-slate-200"
+                />
+                {newGiftImageUrl && (
+                  <GiftSvg
+                    giftId="custom_preview"
+                    imageUrl={newGiftImageUrl}
+                    alt={newGiftName || 'معاينة'}
+                    fillMode="cover"
+                    className="h-12 w-12 shrink-0 rounded-xl overflow-hidden bg-black/40"
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Video Upload & URL */}
+            <div className="space-y-1.5 rounded-xl border border-white/8 bg-[#0C091A] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-200 min-w-0 truncate">
+                  <Film className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                  <span className="truncate">فيديو العرض الاحتفالي (MP4 / WebM)</span>
+                </span>
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/30">
+                  <Upload className="h-3 w-3" />
+                  <span>{uploadingMediaTarget === 'new_video' ? 'جاري الرفع...' : 'رفع فيديو'}</span>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime"
+                    data-testid="admin-new-gift-video-file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleUploadGiftMedia(file, 'new_video', setNewGiftVideoUrl);
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  dir="ltr"
+                  data-testid="admin-new-gift-video-url"
+                  value={newGiftVideoUrl}
+                  onChange={(e) => setNewGiftVideoUrl(e.target.value)}
+                  placeholder="/uploads/gifts/... أو رابط فيديو MP4"
+                  className="min-h-[32px] min-w-0 flex-1 rounded-lg border border-white/10 bg-[#080614] px-2 text-[11px] text-slate-200"
+                />
+                {newGiftVideoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setNewGiftVideoUrl('')}
+                    className="shrink-0 rounded-lg bg-white/10 px-2 py-1 text-[10px] text-slate-300 hover:text-white"
+                  >
+                    مسح
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              data-testid="admin-add-gift-submit"
+              className="luxe-gold-btn min-h-[38px] w-full rounded-xl px-4 text-xs font-extrabold"
+            >
+              إضافة الهدية إلى الكتالوج
+            </button>
+          </form>
+
+          <div className="grid grid-cols-4 gap-1 rounded-2xl border border-white/10 bg-[#0E0B1D] p-1">
+            {[
+              { id: 'all', label: 'الكل' },
+              { id: 'classic', label: 'عادية' },
+              { id: 'featured', label: 'مميزة' },
+              { id: 'royal', label: 'ملكية' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setGiftFilter(f.id as GiftFilter)}
+                className={`h-7 rounded-lg text-[10px] font-bold ${
+                  giftFilter === f.id
+                    ? 'bg-amber-400 text-[#0B0816]'
+                    : 'text-slate-300'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredGifts.map((g: GiftItem) => {
+            const isEditingGift = editingGiftId === g.id;
+            const isCustomGift = g.id.startsWith('gift_custom_');
+            return (
+              <div key={g.id} className="studio-card rounded-2xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <GiftSvg
+                      giftId={g.id}
+                      imageUrl={g.imageUrl}
+                      alt={g.name}
+                      fillMode="cover"
+                      className={g.imageUrl ? 'h-12 w-12 shrink-0 rounded-xl overflow-hidden' : 'h-12 w-12 shrink-0 rounded-xl bg-white/[0.04]'}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-xs font-bold text-white">{g.name}</p>
+                        {g.videoUrl && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-bold text-violet-200 shrink-0">
+                            <Film className="h-2.5 w-2.5" /> فيديو
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono-num text-[10px] text-amber-300">
+                        {g.price.toLocaleString('en-US')} عملة · {GiftTierLabel(g.tier)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`admin-edit-gift-${g.id}`}
+                      onClick={() => {
+                        if (isEditingGift) {
+                          setEditingGiftId(null);
+                        } else {
+                          setEditingGiftId(g.id);
+                          setEditGiftName(g.name);
+                          setEditGiftPrice(String(g.price));
+                          setEditGiftSubtitle(g.subtitle || '');
+                          setEditGiftImageUrl(g.imageUrl || '');
+                          setEditGiftVideoUrl(g.videoUrl || '');
+                        }
+                      }}
+                      className="rounded-lg bg-white/10 px-2 py-1 text-[10px] font-bold text-slate-200"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(
+                          { action: 'toggle_gift', targetId: g.id },
+                          'تم تحديث حالة الهدية'
+                        )
+                      }
+                      className={`rounded-lg px-2.5 py-1 text-[10px] font-bold ${
+                        g.enabled === false
+                          ? 'bg-emerald-500/20 text-emerald-200'
+                          : 'bg-rose-500/20 text-rose-200'
+                      }`}
+                    >
+                      {g.enabled === false ? 'تفعيل' : 'تعطيل'}
+                    </button>
+                    {isCustomGift && (
+                      <button
+                        type="button"
+                        aria-label="حذف الهدية"
+                        onClick={() =>
+                          void runAction(
+                            { action: 'delete_gift', targetId: g.id },
+                            'تم حذف الهدية المخصصة'
+                          )
+                        }
+                        className="rounded-lg bg-rose-500/15 p-1.5 text-rose-300 hover:bg-rose-500/25"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {isEditingGift && (
+                  <div className="space-y-2 border-t border-white/10 pt-2.5 overflow-hidden">
+                    <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-1.5">
+                      <input
+                        type="text"
+                        value={editGiftName}
+                        onChange={(e) => setEditGiftName(e.target.value)}
+                        placeholder="الاسم"
+                        className="min-h-[32px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 text-xs text-white"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        value={editGiftPrice}
+                        onChange={(e) => setEditGiftPrice(e.target.value)}
+                        placeholder="السعر"
+                        className="min-h-[32px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 font-mono-num text-xs text-white"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={editGiftSubtitle}
+                      onChange={(e) => setEditGiftSubtitle(e.target.value)}
+                      placeholder="وصف الهدية"
+                      className="min-h-[32px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 text-[11px] text-white"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={editGiftImageUrl}
+                        onChange={(e) => setEditGiftImageUrl(e.target.value)}
+                        placeholder="رابط الصورة"
+                        className="min-h-[32px] min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0A0817] px-2 text-[11px] text-slate-200"
+                      />
+                      <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1.5 text-[10px] font-bold text-amber-200">
+                        <Upload className="h-3 w-3" />
+                        <span>{uploadingMediaTarget === `edit_img_${g.id}` ? '...' : 'صورة'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleUploadGiftMedia(file, `edit_img_${g.id}`, setEditGiftImageUrl);
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={editGiftVideoUrl}
+                        onChange={(e) => setEditGiftVideoUrl(e.target.value)}
+                        placeholder="رابط الفيديو الاحتفالي"
+                        className="min-h-[32px] min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0A0817] px-2 text-[11px] text-slate-200"
+                      />
+                      <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-violet-500/20 px-2 py-1.5 text-[10px] font-bold text-violet-200">
+                        <Upload className="h-3 w-3" />
+                        <span>{uploadingMediaTarget === `edit_vid_${g.id}` ? '...' : 'فيديو'}</span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleUploadGiftMedia(file, `edit_vid_${g.id}`, setEditGiftVideoUrl);
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingGiftId(null);
+                        void runAction(
+                          {
+                            action: 'update_gift',
+                            targetId: g.id,
+                            gift: {
+                              name: editGiftName,
+                              subtitle: editGiftSubtitle,
+                              price: Number(editGiftPrice),
+                              imageUrl: editGiftImageUrl.trim(),
+                              videoUrl: editGiftVideoUrl.trim(),
+                            },
+                          },
+                          'تم تحديث بيانات ووسائط الهدية'
+                        );
+                      }}
+                      className="luxe-gold-btn min-h-[34px] w-full rounded-lg px-3 text-[11px] font-extrabold"
+                    >
+                      حفظ التعديلات
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : tab === 'reports' ? (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-4 gap-1 rounded-2xl border border-white/10 bg-[#0E0B1D] p-1">
+            {[
+              { id: 'open', label: 'مفتوح' },
+              { id: 'resolved', label: 'مُعالج' },
+              { id: 'dismissed', label: 'مُتجاهل' },
+              { id: 'all', label: 'الكل' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setReportFilter(f.id as ReportFilter)}
+                className={`h-7 rounded-lg text-[10px] font-bold ${
+                  reportFilter === f.id
+                    ? 'bg-amber-400 text-[#0B0816]'
+                    : 'text-slate-300'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredReports.map((rep) => (
+            <div key={rep.id} className="studio-card rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                  <ShieldAlert className="h-3.5 w-3.5 text-amber-300" />
+                  {rep.targetLabel || rep.targetId}
+                </span>
+                <span className="rounded-lg bg-white/10 px-2 py-0.5 text-[10px] text-amber-300">
+                  {rep.status === 'open'
+                    ? 'مفتوح'
+                    : rep.status === 'resolved'
+                      ? 'تمت المعالجة'
+                      : 'مُتجاهل'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300">{rep.reason}</p>
+              <p className="text-[10px] text-slate-400">المُبلّغ: {rep.reporterName}</p>
+              {rep.status === 'open' && (
+                <div className="space-y-2 border-t border-white/10 pt-2">
+                  <input
+                    type="text"
+                    value={reportNotes[rep.id] ?? ''}
+                    onChange={(e) =>
+                      setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))
+                    }
+                    placeholder="ملاحظة القرار الإداري (اختياري)..."
+                    className="min-h-[32px] w-full rounded-lg border border-white/10 bg-[#0A0817] px-2.5 text-[11px] text-white"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(
+                          {
+                            action: 'resolve_report',
+                            targetId: rep.id,
+                            reason: reportNotes[rep.id] ?? '',
+                            enforceAction: 'none',
+                          },
+                          'تمت معالجة البلاغ'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200"
+                    >
+                      <Check className="h-3 w-3" /> معالجة
+                    </button>
+                    {rep.roomId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAction(
+                            {
+                              action: 'resolve_report',
+                              targetId: rep.id,
+                              reason: reportNotes[rep.id] ?? '',
+                              enforceAction: 'close_room',
+                            },
+                            'تمت معالجة البلاغ وإغلاق الغرفة'
+                          )
+                        }
+                        className="rounded-lg bg-rose-500/20 px-2.5 py-1 text-[10px] font-bold text-rose-200"
+                      >
+                        معالجة + إغلاق الغرفة
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(
+                          {
+                            action: 'dismiss_report',
+                            targetId: rep.id,
+                            reason: reportNotes[rep.id] ?? '',
+                          },
+                          'تم تجاهل البلاغ'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[10px] font-bold text-slate-300"
+                    >
+                      <X className="h-3 w-3" /> تجاهل
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {dash.games.length > 0 && (
+            <div className="space-y-2">
+              <h2 className="text-xs font-bold text-amber-300">طاولات الألعاب</h2>
+              {dash.games.map((g) => (
+                <div key={g.id} className="studio-card flex items-center justify-between rounded-2xl p-3">
+                  <div>
+                    <p className="text-xs font-bold text-white">
+                      {g.gameType} · {g.roomId}
+                    </p>
+                    <p className="text-[10px] text-slate-400">{g.status}</p>
+                  </div>
+                  {g.status !== 'finished' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction({ action: 'reset_game', targetId: g.id }, 'تم إنهاء اللعبة')
+                      }
+                      className="rounded-lg bg-rose-500/20 px-2.5 py-1 text-[10px] font-bold text-rose-200"
+                    >
+                      إنهاء
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <h2 className="text-xs font-bold text-slate-300">سجل التدقيق الأمني الكامل</h2>
+            <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/10 bg-[#141028] px-3">
+              {dash.auditLogs.slice(0, 30).map((log) => (
+                <div key={log.id} className="flex items-start justify-between gap-2 py-2.5 text-[11px]">
+                  <div className="min-w-0">
+                    <span className="font-bold text-amber-300">{log.actorName}: </span>
+                    <span className="text-white">{log.action} — </span>
+                    <span className="text-slate-300">{log.target}</span>
+                  </div>
+                  <span className="font-mono-num text-[10px] text-slate-400 shrink-0">
+                    {formatShortTime(log.createdAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
