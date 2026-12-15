@@ -40,6 +40,7 @@ import type {
   GiftItem,
   GiftPreferences,
   ModeratorPermission,
+  OnlineGameInvite,
   RoomCategory,
   RoomGameState,
   RoomGameType,
@@ -67,6 +68,7 @@ import {
   toggleSeatMuteInList,
 } from './utils/roomLogic';
 import {
+  challengeFriendGameApi,
   claimDailyRewardApi,
   createGameApi,
   createRoomApi,
@@ -74,11 +76,14 @@ import {
   deleteMessageApi,
   deleteRoomApi,
   fetchBootstrap,
+  fetchOnlineGamesApi,
   hydrateGiftMediaApi,
   hydratePersistenceApi,
+  inviteFriendToOnlineGameApi,
   joinGameApi,
   loginWithEmailApi,
   markNotificationsReadApi,
+  matchmakeOnlineGameApi,
   moderateMemberApi,
   performGameActionApi,
   purchaseThemeApi,
@@ -86,10 +91,13 @@ import {
   registerWithEmailApi,
   requestMicApi,
   respondFriendRequestApi,
+  respondOnlineGameInviteApi,
   sendDirectMessageApi,
   sendFriendRequestApi,
   sendGiftApi,
   startGameApi,
+  startOnlinePracticeGameApi,
+  startPracticeForTableApi,
   submitReportApi,
   syncSessionApi,
   updateProfileApi,
@@ -132,7 +140,9 @@ import { GiftDrawerModal } from './components/GiftDrawerModal';
 import { CreateRoomModal } from './components/CreateRoomModal';
 import { RoomThemeModal } from './components/RoomThemeModal';
 import { GameTableModal } from './components/GameTableModal';
+import { GamePlayArenaOverlay } from './components/GamePlayArenaOverlay';
 import { FriendsView } from './components/FriendsView';
+import { FriendChatView } from './components/FriendChatView';
 import { GamesHubView } from './components/GamesHubView';
 import { StoreView } from './components/StoreView';
 import { ProfileView } from './components/ProfileView';
@@ -209,6 +219,10 @@ function AppShell() {
   const [directMessages, setDirectMessages] = useState<DirectMessage[]>(INITIAL_DIRECT_MESSAGES);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [activeGamesByRoom, setActiveGamesByRoom] = useState<Record<string, RoomGameState>>({});
+  const [onlineGames, setOnlineGames] = useState<RoomGameState[]>([]);
+  const [openOnlineGames, setOpenOnlineGames] = useState<RoomGameState[]>([]);
+  const [onlineInvites, setOnlineInvites] = useState<OnlineGameInvite[]>([]);
+  const [activeOnlineGameId, setActiveOnlineGameId] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('rooms');
   const [selectedCategory, setSelectedCategory] = useState<RoomCategory>('الكل');
@@ -218,6 +232,7 @@ function AppShell() {
 
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [showStageScreen, setShowStageScreen] = useState(false);
+  const [activeChatFriendUid, setActiveChatFriendUid] = useState<string | null>(null);
 
   const [showCreateRoomModal, setShowCreateRoomModal] = useState(false);
   const [showThemeModal, setShowThemeModal] = useState(false);
@@ -437,6 +452,9 @@ function AppShell() {
         setDirectMessages(data.directMessages);
         setNotifications(data.notifications);
         setActiveGamesByRoom(data.activeGamesByRoom);
+        setOnlineGames(data.onlineGames ?? []);
+        setOpenOnlineGames(data.openOnlineGames ?? []);
+        setOnlineInvites(data.onlineInvites ?? []);
 
         await hydrateAllPersistence(uid, data);
       } catch (err) {
@@ -526,130 +544,227 @@ function AppShell() {
     return unsubscribe;
   }, [activeUid, loadBootstrap]);
 
-  // Real-Time WebSocket Client for Room Sync, Chat, Gifts, Games, Notifications & WebRTC
+  // Real-Time WebSocket Client with Auto-Reconnect & State Resync
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-    wsRef.current = ws;
+    let disposed = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer: number | null = null;
+    let activeSocket: WebSocket | null = null;
+    let hasConnectedOnce = false;
 
-    ws.addEventListener('open', () => {
-      setWsReady(true);
-      const u = currentUserRef.current;
-      ws.send(
-        JSON.stringify({
-          type: 'auth:identify',
-          user: {
-            uid: activeUid,
-            displayName: u.displayName,
-            avatarUrl: u.avatarUrl,
-            level: u.level,
-          },
-        })
-      );
-      if (activeRoomIdRef.current) {
-        ws.send(JSON.stringify({ type: 'room:join', roomId: activeRoomIdRef.current }));
-      }
-    });
+    const connect = () => {
+      if (disposed) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      activeSocket = ws;
+      wsRef.current = ws;
 
-    ws.addEventListener('close', () => {
-      setWsReady(false);
-    });
-
-    ws.addEventListener('message', (event) => {
-      try {
-        const data = JSON.parse(String(event.data)) as Record<string, unknown>;
-        const type = String(data.type || '');
-
-        if (type === 'room:state' && data.room) {
-          const updatedRoom = data.room as VoiceRoom;
-          setRooms((prev) => {
-            const exists = prev.some((r) => r.id === updatedRoom.id);
-            if (!exists) return [updatedRoom, ...prev];
-            return prev.map((r) => (r.id === updatedRoom.id ? updatedRoom : r));
-          });
-        } else if (type === 'room:summary' && data.room) {
-          const updatedRoom = data.room as VoiceRoom;
-          setRooms((prev) => prev.map((r) => (r.id === updatedRoom.id ? updatedRoom : r)));
-        } else if (type === 'room:created' && data.room) {
-          const created = data.room as VoiceRoom;
-          setRooms((prev) => (prev.some((r) => r.id === created.id) ? prev : [created, ...prev]));
-        } else if (type === 'room:deleted' && data.roomId) {
-          const deletedId = String(data.roomId);
-          setRooms((prev) => prev.filter((r) => r.id !== deletedId));
-          if (activeRoomIdRef.current === deletedId) {
-            setActiveRoomId(null);
-            setShowStageScreen(false);
-            showToastRef.current('تم إغلاق وحذف هذه الغرفة من قِبل المضيف.');
-          }
-        } else if (type === 'room:kicked' && data.roomId) {
-          const kickedRoomId = String(data.roomId);
-          if (activeRoomIdRef.current === kickedRoomId) {
-            setActiveRoomId(null);
-            setShowStageScreen(false);
-            showToastRef.current(String(data.reason || 'تم إخراجك من الغرفة.'));
-          }
-        } else if (type === 'room:error' && data.error) {
-          showToastRef.current(String(data.error));
-        } else if (type === 'chat:message' && data.message) {
-          const msg = data.message as RoomMessage;
-          setMessagesByRoom((prev) => {
-            const list = prev[msg.roomId] ?? [];
-            if (list.some((m) => m.id === msg.id)) return prev;
-            return { ...prev, [msg.roomId]: [...list, msg] };
-          });
-        } else if (type === 'chat:deleted' && data.roomId && data.messageId) {
-          const rid = String(data.roomId);
-          const mid = String(data.messageId);
-          setMessagesByRoom((prev) => ({
-            ...prev,
-            [rid]: (prev[rid] ?? []).filter((m) => m.id !== mid),
-          }));
-        } else if (type === 'gift:received' && data.giftEvent) {
-          launchCelebrationRef.current(data.giftEvent as GiftEvent);
-        } else if (type === 'game:state' && data.roomId && data.game) {
-          const rid = String(data.roomId);
-          const game = data.game as RoomGameState;
-          setActiveGamesByRoom((prev) => ({ ...prev, [rid]: game }));
-        } else if (type === 'game:closed' && data.roomId) {
-          const rid = String(data.roomId);
-          setActiveGamesByRoom((prev) => {
-            const copy = { ...prev };
-            delete copy[rid];
-            return copy;
-          });
-        } else if (type === 'notification:new' && data.notification) {
-          const notif = data.notification as AppNotification;
-          setNotifications((prev) =>
-            prev.some((n) => n.id === notif.id) ? prev : [notif, ...prev]
-          );
-          showToastRef.current(notif.title);
-        } else if (type === 'dm:new' && data.message) {
-          const dm = data.message as DirectMessage;
-          setDirectMessages((prev) => (prev.some((d) => d.id === dm.id) ? prev : [...prev, dm]));
-          showToastRef.current(`رسالة خاصة جديدة من ${dm.senderName}`);
-        } else if (type === 'friend:invite') {
-          const fromName = String(data.fromName || 'صديق');
-          const roomTitle = String(data.roomTitle || 'غرفة صوتية');
-          showToastRef.current(`دعوة جديدة من ${fromName} للانضمام إلى ${roomTitle}`);
-        } else if (type === 'user:updated' && data.user) {
-          const updatedUser = data.user as UserProfile;
-          if (updatedUser.uid === currentUserRef.current.uid) {
-            setCurrentUser((prev) => ({ ...prev, ...updatedUser }));
-          }
-        } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
-          setGiftCatalog(data.giftCatalog as GiftItem[]);
+      ws.addEventListener('open', () => {
+        if (disposed) {
+          ws.close();
+          return;
         }
-      } catch {
-        // Ignore invalid socket payloads
+        const reconnected = hasConnectedOnce;
+        hasConnectedOnce = true;
+        reconnectAttempt = 0;
+        setWsReady(true);
+
+        const u = currentUserRef.current;
+        ws.send(
+          JSON.stringify({
+            type: 'auth:identify',
+            user: {
+              uid: activeUid,
+              displayName: u.displayName,
+              avatarUrl: u.avatarUrl,
+              level: u.level,
+            },
+          })
+        );
+        if (activeRoomIdRef.current) {
+          ws.send(JSON.stringify({ type: 'room:join', roomId: activeRoomIdRef.current }));
+        }
+        if (reconnected) {
+          void loadBootstrap(activeUid);
+        }
+      });
+
+      ws.addEventListener('close', () => {
+        setWsReady(false);
+        if (wsRef.current === ws) wsRef.current = null;
+        if (!disposed) {
+          const delay = Math.min(8000, 800 * Math.pow(1.6, reconnectAttempt));
+          reconnectAttempt += 1;
+          reconnectTimer = window.setTimeout(connect, delay);
+        }
+      });
+
+      ws.addEventListener('error', () => {
+        // Close listener handles reconnect backoff
+      });
+
+      ws.addEventListener('message', (event) => {
+        try {
+          const data = JSON.parse(String(event.data)) as Record<string, unknown>;
+          const type = String(data.type || '');
+
+          if (type === 'room:state' && data.room) {
+            const updatedRoom = data.room as VoiceRoom;
+            setRooms((prev) => {
+              const exists = prev.some((r) => r.id === updatedRoom.id);
+              if (!exists) return [updatedRoom, ...prev];
+              return prev.map((r) => (r.id === updatedRoom.id ? updatedRoom : r));
+            });
+          } else if (type === 'room:summary' && data.room) {
+            const updatedRoom = data.room as VoiceRoom;
+            setRooms((prev) => prev.map((r) => (r.id === updatedRoom.id ? updatedRoom : r)));
+          } else if (type === 'room:created' && data.room) {
+            const created = data.room as VoiceRoom;
+            setRooms((prev) => (prev.some((r) => r.id === created.id) ? prev : [created, ...prev]));
+          } else if (type === 'room:deleted' && data.roomId) {
+            const deletedId = String(data.roomId);
+            setRooms((prev) => prev.filter((r) => r.id !== deletedId));
+            if (activeRoomIdRef.current === deletedId) {
+              setActiveRoomId(null);
+              setShowStageScreen(false);
+              showToastRef.current('تم إغلاق وحذف هذه الغرفة من قِبل المضيف.');
+            }
+          } else if (type === 'room:kicked' && data.roomId) {
+            const kickedRoomId = String(data.roomId);
+            if (activeRoomIdRef.current === kickedRoomId) {
+              setActiveRoomId(null);
+              setShowStageScreen(false);
+              showToastRef.current(String(data.reason || 'تم إخراجك من الغرفة.'));
+            }
+          } else if (type === 'room:error' && data.error) {
+            showToastRef.current(String(data.error));
+          } else if (type === 'chat:message' && data.message) {
+            const msg = data.message as RoomMessage;
+            setMessagesByRoom((prev) => {
+              const list = prev[msg.roomId] ?? [];
+              if (list.some((m) => m.id === msg.id)) return prev;
+              return { ...prev, [msg.roomId]: [...list, msg] };
+            });
+          } else if (type === 'chat:deleted' && data.roomId && data.messageId) {
+            const rid = String(data.roomId);
+            const mid = String(data.messageId);
+            setMessagesByRoom((prev) => ({
+              ...prev,
+              [rid]: (prev[rid] ?? []).filter((m) => m.id !== mid),
+            }));
+          } else if (type === 'gift:received' && data.giftEvent) {
+            launchCelebrationRef.current(data.giftEvent as GiftEvent);
+          } else if (type === 'game:state' && data.roomId && data.game) {
+            const rid = String(data.roomId);
+            const game = data.game as RoomGameState;
+            setActiveGamesByRoom((prev) => ({ ...prev, [rid]: game }));
+          } else if (type === 'game:closed' && data.roomId) {
+            const rid = String(data.roomId);
+            setActiveGamesByRoom((prev) => {
+              const copy = { ...prev };
+              delete copy[rid];
+              return copy;
+            });
+          } else if (type === 'online-game:state' && data.game) {
+            const g = data.game as RoomGameState;
+            setOnlineGames((prev) => {
+              const exists = prev.some((x) => x.id === g.id);
+              if (!exists) return [g, ...prev];
+              return prev.map((x) => (x.id === g.id ? g : x));
+            });
+            setOpenOnlineGames((prev) => prev.filter((x) => x.id !== g.id));
+          } else if (type === 'online-game:closed' && data.gameId) {
+            const gid = String(data.gameId);
+            setOnlineGames((prev) => prev.filter((x) => x.id !== gid));
+            setActiveOnlineGameId((prev) => (prev === gid ? null : prev));
+          } else if (type === 'online-game:invite' && data.invite) {
+            const inv = data.invite as OnlineGameInvite;
+            setOnlineInvites((prev) =>
+              prev.some((i) => i.id === inv.id) ? prev : [inv, ...prev]
+            );
+            showToastRef.current(`تحدي أونلاين جديد من ${inv.fromName}!`);
+          } else if (type === 'online-game:invite-responded' && data.invite) {
+            const inv = data.invite as OnlineGameInvite;
+            setOnlineInvites((prev) => prev.filter((i) => i.id !== inv.id));
+            if (inv.status === 'accepted') {
+              showToastRef.current('قبل صديقك التحدي! بدأت المباراة الآن.');
+            } else {
+              showToastRef.current('تم رفض دعوة التحدي.');
+            }
+          } else if (type === 'online-game:lobby-refresh') {
+            void fetchOnlineGamesApi(currentUserRef.current.uid)
+              .then((snap) => {
+                setOnlineGames(snap.myGames);
+                setOpenOnlineGames(snap.openTables);
+                setOnlineInvites(snap.invites);
+              })
+              .catch(() => {});
+          } else if (type === 'notification:new' && data.notification) {
+            const notif = data.notification as AppNotification;
+            setNotifications((prev) =>
+              prev.some((n) => n.id === notif.id) ? prev : [notif, ...prev]
+            );
+            showToastRef.current(notif.title);
+          } else if (type === 'dm:new' && data.message) {
+            const dm = data.message as DirectMessage;
+            setDirectMessages((prev) => (prev.some((d) => d.id === dm.id) ? prev : [...prev, dm]));
+            showToastRef.current(`رسالة خاصة جديدة من ${dm.senderName}`);
+          } else if (type === 'friend:invite') {
+            const fromName = String(data.fromName || 'صديق');
+            const roomTitle = String(data.roomTitle || 'غرفة صوتية');
+            showToastRef.current(`دعوة جديدة من ${fromName} للانضمام إلى ${roomTitle}`);
+          } else if (type === 'user:updated' && data.user) {
+            const updatedUser = data.user as UserProfile;
+            if (updatedUser.uid === currentUserRef.current.uid) {
+              setCurrentUser((prev) => ({ ...prev, ...updatedUser }));
+            }
+          } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
+            setGiftCatalog(data.giftCatalog as GiftItem[]);
+          }
+        } catch {
+          // Ignore invalid socket payloads
+        }
+      });
+    };
+
+    connect();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void loadBootstrap(activeUid);
+        if (!activeSocket || activeSocket.readyState === WebSocket.CLOSED) {
+          if (reconnectTimer !== null) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          reconnectAttempt = 0;
+          connect();
+        }
       }
-    });
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       setWsReady(false);
-      ws.close();
+      activeSocket?.close();
       wsRef.current = null;
     };
-  }, [activeUid]);
+  }, [activeUid, loadBootstrap]);
+
+  // Fallback reconciliation while a game view is open and WebSocket is temporarily offline
+  useEffect(() => {
+    const hasOpenGame = Boolean(
+      activeOnlineGameId || (showGameModal && activeRoomId && activeGamesByRoom[activeRoomId])
+    );
+    if (wsReady || !hasOpenGame) return;
+    const timer = window.setInterval(() => {
+      void loadBootstrap(activeUid);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [wsReady, activeOnlineGameId, showGameModal, activeRoomId, activeGamesByRoom, activeUid, loadBootstrap]);
 
   // Re-identify socket metadata if user profile changes without recreating WS
   useEffect(() => {
@@ -764,6 +879,44 @@ function AppShell() {
     );
   }, [friendships, communityUsers, currentUser.uid]);
 
+  const activeChatFriend = useMemo(() => {
+    if (!activeChatFriendUid) return null;
+    const matched =
+      friendsList.find((f) => f.uid === activeChatFriendUid) ??
+      communityUsers.find((u) => u.uid === activeChatFriendUid);
+    if (matched) return matched;
+    const fr = friendships.find((f) => f.participants.includes(activeChatFriendUid));
+    if (!fr) return null;
+    return {
+      uid: activeChatFriendUid,
+      displayName:
+        fr.requesterId === activeChatFriendUid
+          ? fr.requesterName
+          : fr.recipientName || 'صديق صَوتنا',
+      handle: 'sawtna.friend',
+      avatarUrl:
+        fr.requesterId === activeChatFriendUid
+          ? fr.requesterAvatar || ''
+          : fr.recipientAvatar || '',
+      bio: 'صديق متصل على صَوتنا',
+      coins: 0,
+      totalGiftsSent: 0,
+      totalGiftsReceived: 0,
+      level: 5,
+      isOnline: true,
+    } satisfies UserProfile;
+  }, [activeChatFriendUid, friendsList, communityUsers, friendships]);
+
+  const activeChatMessages = useMemo(() => {
+    if (!activeChatFriend) return [];
+    return directMessages.filter(
+      (m) =>
+        (m.senderUid === currentUser.uid && m.friendUid === activeChatFriend.uid) ||
+        (m.senderUid === activeChatFriend.uid && m.friendUid === currentUser.uid) ||
+        (m.friendUid === activeChatFriend.uid && m.senderUid === activeChatFriend.uid)
+    );
+  }, [directMessages, currentUser.uid, activeChatFriend]);
+
   const unreadNotificationsCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
     [notifications]
@@ -773,6 +926,7 @@ function AppShell() {
     (roomId: string) => {
       setActiveRoomId(roomId);
       setShowStageScreen(true);
+      setActiveChatFriendUid(null);
       setActiveTab('rooms');
       appShellRef.current?.scrollTo({ top: 0 });
 
@@ -1333,10 +1487,17 @@ function AppShell() {
   const handleSendDirectMessage = async (
     friendUid: string,
     text: string,
-    inviteRoom?: VoiceRoom | null
+    inviteRoom?: VoiceRoom | null,
+    imageUrl?: string
   ) => {
     try {
-      const res = await sendDirectMessageApi(currentUser.uid, friendUid, text, inviteRoom?.id);
+      const res = await sendDirectMessageApi(
+        currentUser.uid,
+        friendUid,
+        text,
+        inviteRoom?.id,
+        imageUrl
+      );
       setDirectMessages((prev) => [...prev, res.message]);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر إرسال الرسالة');
@@ -1352,18 +1513,100 @@ function AppShell() {
     }
   };
 
-  const handleLaunchGameInRoom = async (roomId: string, gameType: RoomGameType) => {
+  const refreshOnlineLobby = useCallback(async () => {
     try {
-      if (activeRoomId !== roomId) {
-        finalizeEnterRoom(roomId);
+      const snap = await fetchOnlineGamesApi(currentUser.uid);
+      setOnlineGames(snap.myGames);
+      setOpenOnlineGames(snap.openTables);
+      setOnlineInvites(snap.invites);
+    } catch {
+      // Ignore refresh error
+    }
+  }, [currentUser.uid]);
+
+  const handleMatchmakeOnlineGame = async (gameType: RoomGameType) => {
+    try {
+      const res = await matchmakeOnlineGameApi(currentUser.uid, gameType, 'matchmake');
+      setOnlineGames((prev) => {
+        const exists = prev.some((g) => g.id === res.game.id);
+        return exists ? prev.map((g) => (g.id === res.game.id ? res.game : g)) : [res.game, ...prev];
+      });
+      setActiveOnlineGameId(res.game.id);
+      if (res.matched) {
+        showToast('تمت المطابقة مع منافس! استمتع باللعب 3D');
       } else {
-        setShowStageScreen(true);
+        showToast('تم فتح طاولة مطابقة أونلاين بانتظار منافس');
       }
-      const res = await createGameApi(currentUser.uid, roomId, gameType);
-      setActiveGamesByRoom((prev) => ({ ...prev, [roomId]: res.game }));
-      setShowGameModal(true);
+      void refreshOnlineLobby();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تعذر بدء اللعبة');
+      showToast(err instanceof Error ? err.message : 'تعذر بدء المطابقة الأونلاين');
+    }
+  };
+
+  const handlePracticeOnlineGame = async (gameType: RoomGameType) => {
+    try {
+      const res = await startOnlinePracticeGameApi(currentUser.uid, gameType);
+      setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
+      setActiveOnlineGameId(res.game.id);
+      showToast('بدأت جولة تجريبية 3D ضد البوت الآن!');
+      void refreshOnlineLobby();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر بدء اللعب التجريبي');
+    }
+  };
+
+  const handleChallengeFriendGame = async (gameType: RoomGameType, friendUid: string) => {
+    try {
+      const res = await challengeFriendGameApi(currentUser.uid, gameType, friendUid);
+      setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
+      setActiveOnlineGameId(res.game.id);
+      showToast('تم إرسال دعوة التحدي بنجاح');
+      void refreshOnlineLobby();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إرسال التحدي');
+    }
+  };
+
+  const handleJoinOnlineGame = async (gameId: string) => {
+    try {
+      const res = await joinGameApi(currentUser.uid, gameId);
+      setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
+      setActiveOnlineGameId(res.game.id);
+      void refreshOnlineLobby();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر الانضمام للطاولة');
+    }
+  };
+
+  const handleRespondOnlineInvite = async (
+    inviteId: string,
+    decision: 'accepted' | 'declined'
+  ) => {
+    try {
+      const res = await respondOnlineGameInviteApi(currentUser.uid, inviteId, decision);
+      setOnlineInvites((prev) => prev.filter((i) => i.id !== inviteId));
+      if (decision === 'accepted' && res.game) {
+        const acceptedGame = res.game;
+        setOnlineGames((prev) => [
+          acceptedGame,
+          ...prev.filter((g) => g.id !== acceptedGame.id),
+        ]);
+        setActiveOnlineGameId(acceptedGame.id);
+      }
+      void refreshOnlineLobby();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر الرد على الدعوة');
+    }
+  };
+
+  const handleInviteFriendToOnlineGame = async (gameId: string, friendUid: string) => {
+    try {
+      const res = await inviteFriendToOnlineGameApi(currentUser.uid, gameId, friendUid);
+      setOnlineGames((prev) => prev.map((g) => (g.id === res.game.id ? res.game : g)));
+      showToast('تم إرسال الدعوة لصديقك');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الدعوة' };
     }
   };
 
@@ -1468,8 +1711,11 @@ function AppShell() {
   const handleSelectBottomTab = (tabId: AppTab) => {
     setActiveTab(tabId);
     setShowStageScreen(false);
+    setActiveChatFriendUid(null);
     appShellRef.current?.scrollTo({ top: 0 });
   };
+
+  const isFullPageFriendChat = Boolean(activeTab === 'friends' && activeChatFriend && !showStageScreen);
 
   return (
     <div className="min-h-screen w-full bg-[#04030B] bg-[radial-gradient(ellipse_65%_50%_at_50%_0%,rgba(124,58,237,0.14),transparent_70%)] flex justify-center md:items-center md:p-4">
@@ -1478,7 +1724,7 @@ function AppShell() {
         ref={appShellRef}
         data-testid="mobile-app-shell"
         className={`relative flex h-[100dvh] w-full max-w-[430px] flex-col bg-[#080714] bg-[radial-gradient(ellipse_95%_40%_at_80%_0%,rgba(245,158,11,0.16),transparent_65%),radial-gradient(ellipse_80%_35%_at_15%_12%,rgba(139,92,246,0.15),transparent_60%),radial-gradient(ellipse_70%_35%_at_50%_100%,rgba(14,165,233,0.08),transparent_65%)] text-[#F8F7FC] md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem] md:border md:border-amber-200/18 md:shadow-[0_32px_96px_rgba(4,2,18,0.92)] ${
-          showStageScreen && activeRoom ? 'overflow-hidden' : 'overflow-y-auto'
+          (showStageScreen && activeRoom) || isFullPageFriendChat ? 'overflow-hidden' : 'overflow-y-auto'
         }`}
       >
         {showStageScreen && activeRoom ? (
@@ -1531,6 +1777,23 @@ function AppShell() {
               );
               showToast(`تم إرسال دعوة إلى ${friend.displayName}`);
             }}
+          />
+        ) : isFullPageFriendChat && activeChatFriend ? (
+          <FriendChatView
+            currentUser={currentUser}
+            friend={activeChatFriend}
+            messages={activeChatMessages}
+            friendRoom={
+              activeChatFriend.currentRoomId
+                ? rooms.find((r) => r.id === activeChatFriend.currentRoomId) ?? null
+                : null
+            }
+            activeRoom={activeRoom}
+            onBack={() => setActiveChatFriendUid(null)}
+            onSendMessage={(friendUid, text, inviteRoom, imageUrl) =>
+              handleSendDirectMessage(friendUid, text, inviteRoom, imageUrl)
+            }
+            onJoinRoom={handleRequestEnterRoom}
           />
         ) : (
           <>
@@ -1633,26 +1896,25 @@ function AppShell() {
                   friendships={friendships}
                   directMessages={directMessages}
                   rooms={rooms}
-                  activeRoom={activeRoom}
                   onAcceptRequest={(id) => void handleRespondFriendRequest(id, 'accepted')}
                   onDeclineRequest={(id) => void handleRespondFriendRequest(id, 'declined')}
                   onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
-                  onSendDirectMessage={(friendUid, text, inviteRoom) =>
-                    void handleSendDirectMessage(friendUid, text, inviteRoom)
-                  }
+                  onOpenFriendChat={(friendUid) => setActiveChatFriendUid(friendUid)}
                   onJoinRoom={handleRequestEnterRoom}
                 />
               ) : activeTab === 'games' ? (
                 <GamesHubView
-                  rooms={rooms}
-                  activeRoomId={activeRoomId}
-                  activeGamesByRoom={activeGamesByRoom}
-                  onLaunchGameInRoom={handleLaunchGameInRoom}
-                  onEnterRoomGame={(rid) => {
-                    if (activeRoomId !== rid) finalizeEnterRoom(rid);
-                    else setShowStageScreen(true);
-                    setShowGameModal(true);
-                  }}
+                  currentUser={currentUser}
+                  friends={friendsList}
+                  myOnlineGames={onlineGames.filter((g) => g.status !== 'finished')}
+                  openOnlineGames={openOnlineGames}
+                  onlineInvites={onlineInvites}
+                  onMatchmake={handleMatchmakeOnlineGame}
+                  onStartPractice={handlePracticeOnlineGame}
+                  onChallengeFriend={handleChallengeFriendGame}
+                  onJoinOnlineGame={handleJoinOnlineGame}
+                  onOpenOnlineGame={(gid) => setActiveOnlineGameId(gid)}
+                  onRespondInvite={handleRespondOnlineInvite}
                 />
               ) : activeTab === 'store' ? (
                 <StoreView
@@ -1830,6 +2092,7 @@ function AppShell() {
             mySeat={myActiveSeat}
             onToggleMute={handleToggleMute}
             activeGame={activeGamesByRoom[activeRoom.id] ?? null}
+            wsReady={wsReady}
             onCreateGame={async (gameType) => {
               try {
                 const res = await createGameApi(currentUser.uid, activeRoom.id, gameType);
@@ -1857,6 +2120,15 @@ function AppShell() {
                 return { ok: false, error: err instanceof Error ? err.message : 'تعذر البدء.' };
               }
             }}
+            onStartPractice={async (gameId) => {
+              try {
+                const res = await startPracticeForTableApi(currentUser.uid, gameId);
+                setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر بدء اللعب التجريبي.' };
+              }
+            }}
             onPerformAction={async (gameId, action) => {
               try {
                 const res = await performGameActionApi(currentUser.uid, gameId, action);
@@ -1881,6 +2153,70 @@ function AppShell() {
           />
         </>
       )}
+
+      {(() => {
+        const activeOnlineGame = activeOnlineGameId
+          ? onlineGames.find((g) => g.id === activeOnlineGameId) ?? null
+          : null;
+        if (!activeOnlineGame) return null;
+        return (
+          <GamePlayArenaOverlay
+            game={activeOnlineGame}
+            currentUser={currentUser}
+            contextTitle="ساحة الألعاب الأونلاين"
+            friends={friendsList}
+            wsReady={wsReady}
+            onCloseView={() => setActiveOnlineGameId(null)}
+            onJoinGame={async (gameId) => {
+              try {
+                const res = await joinGameApi(currentUser.uid, gameId);
+                setOnlineGames((prev) => prev.map((g) => (g.id === res.game.id ? res.game : g)));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر الانضمام.' };
+              }
+            }}
+            onStartGame={async (gameId) => {
+              try {
+                const res = await startGameApi(currentUser.uid, gameId);
+                setOnlineGames((prev) => prev.map((g) => (g.id === res.game.id ? res.game : g)));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر البدء.' };
+              }
+            }}
+            onStartPractice={async (gameId) => {
+              try {
+                const res = await startPracticeForTableApi(currentUser.uid, gameId);
+                setOnlineGames((prev) => prev.map((g) => (g.id === res.game.id ? res.game : g)));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر بدء اللعب التجريبي.' };
+              }
+            }}
+            onPerformAction={async (gameId, action) => {
+              try {
+                const res = await performGameActionApi(currentUser.uid, gameId, action);
+                setOnlineGames((prev) => prev.map((g) => (g.id === res.game.id ? res.game : g)));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'حركة غير صالحة.' };
+              }
+            }}
+            onCloseGame={async (gameId) => {
+              try {
+                await closeGameApi(currentUser.uid, gameId);
+                setOnlineGames((prev) => prev.filter((g) => g.id !== gameId));
+                setActiveOnlineGameId(null);
+                void refreshOnlineLobby();
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'تعذر إنهاء اللعبة');
+              }
+            }}
+            onInviteFriendToMatch={handleInviteFriendToOnlineGame}
+          />
+        );
+      })()}
 
       <CreateRoomModal
         isOpen={showCreateRoomModal}

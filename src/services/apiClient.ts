@@ -5,6 +5,7 @@ import type {
   GiftItem,
   ModerationReport,
   ModeratorPermission,
+  OnlineGameInvite,
   RoomCategory,
   RoomGameState,
   RoomGameType,
@@ -46,6 +47,9 @@ export interface BootstrapResponse {
   directMessages: DirectMessage[];
   notifications: AppNotification[];
   activeGamesByRoom: Record<string, RoomGameState>;
+  onlineGames?: RoomGameState[];
+  openOnlineGames?: RoomGameState[];
+  onlineInvites?: OnlineGameInvite[];
   deletedRoomIds?: string[];
   deletedGiftIds?: string[];
 }
@@ -246,10 +250,16 @@ export function respondFriendRequestApi(uid: string, friendshipId: string, decis
   });
 }
 
-export function sendDirectMessageApi(uid: string, friendUid: string, text: string, inviteRoomId?: string) {
+export function sendDirectMessageApi(
+  uid: string,
+  friendUid: string,
+  text: string,
+  inviteRoomId?: string,
+  imageUrl?: string
+) {
   return apiFetch<{ ok: true; message: DirectMessage }>('/api/direct-messages', uid, {
     method: 'POST',
-    body: JSON.stringify({ friendUid, text, inviteRoomId }),
+    body: JSON.stringify({ friendUid, text, inviteRoomId, imageUrl }),
   });
 }
 
@@ -293,6 +303,99 @@ export function closeGameApi(uid: string, gameId: string) {
   return apiFetch<{ ok: true }>(`/api/games/${encodeURIComponent(gameId)}`, uid, {
     method: 'DELETE',
   });
+}
+
+export function fetchOnlineGamesApi(uid: string) {
+  return apiFetch<{
+    ok: true;
+    myGames: RoomGameState[];
+    openTables: RoomGameState[];
+    invites: OnlineGameInvite[];
+  }>('/api/online-games', uid);
+}
+
+export function matchmakeOnlineGameApi(
+  uid: string,
+  gameType: RoomGameType,
+  mode: 'matchmake' | 'create_public' = 'matchmake'
+) {
+  return apiFetch<{ ok: true; matched: boolean; game: RoomGameState }>(
+    '/api/online-games/matchmake',
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ gameType, mode }),
+    }
+  );
+}
+
+export function startOnlinePracticeGameApi(
+  uid: string,
+  gameType: RoomGameType
+) {
+  return apiFetch<{ ok: true; game: RoomGameState }>(
+    '/api/online-games/practice',
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ gameType }),
+    }
+  );
+}
+
+export function startPracticeForTableApi(uid: string, gameId: string) {
+  return apiFetch<{ ok: true; game: RoomGameState }>(
+    `/api/games/${encodeURIComponent(gameId)}/practice`,
+    uid,
+    {
+      method: 'POST',
+    }
+  );
+}
+
+export function challengeFriendGameApi(
+  uid: string,
+  gameType: RoomGameType,
+  friendUid: string
+) {
+  return apiFetch<{ ok: true; invite: OnlineGameInvite; game: RoomGameState }>(
+    '/api/online-games/challenge',
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ gameType, friendUid }),
+    }
+  );
+}
+
+export function inviteFriendToOnlineGameApi(
+  uid: string,
+  gameId: string,
+  friendUid: string
+) {
+  return apiFetch<{ ok: true; invite: OnlineGameInvite; game: RoomGameState }>(
+    `/api/online-games/${encodeURIComponent(gameId)}/invite`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ friendUid }),
+    }
+  );
+}
+
+export function respondOnlineGameInviteApi(
+  uid: string,
+  inviteId: string,
+  decision: 'accepted' | 'declined'
+) {
+  return apiFetch<{ ok: true; invite: OnlineGameInvite; game?: RoomGameState }>(
+    `/api/online-games/invites/${encodeURIComponent(inviteId)}/respond`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }
+  );
 }
 
 export interface AdminDashboardUser extends UserProfile {

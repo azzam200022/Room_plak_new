@@ -1,0 +1,399 @@
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  Headphones,
+  ImageOff,
+  ImagePlus,
+  Loader2,
+  Send,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import type { DirectMessage, UserProfile, VoiceRoom } from '../types';
+import { uploadUserImageApi } from '../services/apiClient';
+import { Avatar } from './Avatar';
+import { OwnerEmblem } from './OwnerEmblem';
+
+interface FriendChatViewProps {
+  currentUser: UserProfile;
+  friend: UserProfile;
+  messages: DirectMessage[];
+  friendRoom: VoiceRoom | null;
+  activeRoom: VoiceRoom | null;
+  onBack: () => void;
+  onSendMessage: (
+    friendUid: string,
+    text: string,
+    inviteRoom?: VoiceRoom | null,
+    imageUrl?: string
+  ) => Promise<void> | void;
+  onJoinRoom: (roomId: string) => void;
+}
+
+function formatMessageTime(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat('ar-SA', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ts));
+  } catch {
+    return '';
+  }
+}
+
+export function FriendChatView({
+  currentUser,
+  friend,
+  messages,
+  friendRoom,
+  activeRoom,
+  onBack,
+  onSendMessage,
+  onJoinRoom,
+}: FriendChatViewProps) {
+  const [text, setText] = useState('');
+  const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, friend.uid]);
+
+  const handleSelectImage = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError('');
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setUploadError('يُسمح بصور PNG أو JPG أو WebP أو GIF فقط.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError('حجم الصورة يجب ألا يتجاوز 5 ميجابايت.');
+      return;
+    }
+
+    setUploadingImage(true);
+    try {
+      const res = await uploadUserImageApi(currentUser.uid, file, 'chat');
+      setPendingImageUrl(res.url);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'تعذر رفع الصورة.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (uploadingImage || sending) return;
+    const cleanText = text.trim();
+    if (!cleanText && !pendingImageUrl) return;
+
+    setSending(true);
+    setUploadError('');
+    try {
+      await onSendMessage(friend.uid, cleanText, null, pendingImageUrl || undefined);
+      setText('');
+      setPendingImageUrl(null);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const canSend = Boolean((text.trim() || pendingImageUrl) && !uploadingImage && !sending);
+
+  return (
+    <div
+      className="flex h-full flex-col bg-[#080714]"
+      data-testid="friend-chat-page"
+    >
+      {/* Top Chat Navigation Header */}
+      <header className="sticky top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0918]/95 px-2.5 py-2 backdrop-blur-md">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="العودة إلى قائمة الأصدقاء"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-200 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400"
+          >
+            <ArrowRight className="h-5 w-5" aria-hidden="true" />
+          </button>
+
+          <Avatar
+            src={friend.avatarUrl}
+            name={friend.displayName}
+            size="sm"
+            isOnline={friend.isOnline}
+            isPrimaryOwner={Boolean(friend.isPrimaryOwner)}
+          />
+
+          <div className="min-w-0 pr-1">
+            <div className="flex items-center gap-1.5">
+              <h1 className="truncate font-display text-sm font-bold text-white">
+                {friend.displayName}
+              </h1>
+              {friend.isPrimaryOwner && <OwnerEmblem variant="mark" />}
+            </div>
+            <p className="truncate text-[11px] text-slate-400">
+              {friendRoom
+                ? `في غرفة: ${friendRoom.title}`
+                : friend.isOnline
+                  ? 'متصل الآن'
+                  : 'غير متصل'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeRoom ? (
+            <button
+              type="button"
+              onClick={() =>
+                void onSendMessage(
+                  friend.uid,
+                  `أدعوك للانضمام معي إلى غرفة "${activeRoom.title}"`,
+                  activeRoom
+                )
+              }
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-400/20 whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>دعوة للغرفة</span>
+            </button>
+          ) : friendRoom ? (
+            <button
+              type="button"
+              onClick={() => onJoinRoom(friendRoom.id)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-400/20 whitespace-nowrap shrink-0"
+            >
+              <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>انضمام للغرفة</span>
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {/* Scrollable Conversation Body */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        {messages.length === 0 ? (
+          <div className="mx-auto mt-10 max-w-xs rounded-2xl border border-white/[0.07] bg-[#100D22]/80 px-5 py-6 text-center">
+            <div className="mx-auto flex justify-center">
+              <Avatar
+                src={friend.avatarUrl}
+                name={friend.displayName}
+                size="lg"
+                isOnline={friend.isOnline}
+                isPrimaryOwner={Boolean(friend.isPrimaryOwner)}
+              />
+            </div>
+            <h2 className="mt-3 font-display text-sm font-bold text-white">
+              {friend.displayName}
+            </h2>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              @{friend.handle} · المستوى <span className="font-mono-num">{friend.level}</span>
+            </p>
+            {friend.bio && (
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-300">{friend.bio}</p>
+            )}
+            <p className="mt-4 border-t border-white/[0.06] pt-3 text-[11px] text-slate-400">
+              ابدأ محادثة خاصة برسالة نصية أو صورة.
+            </p>
+          </div>
+        ) : (
+          messages.map((msg) => {
+            const isMe = msg.senderUid === currentUser.uid;
+            const hasImage = Boolean(msg.imageUrl);
+            const showCaption = Boolean(msg.text && (!hasImage || msg.text !== 'صورة'));
+            const imageBroken = Boolean(failedImages[msg.id]);
+
+            return (
+              <div
+                key={msg.id}
+                className={`flex flex-col ${isMe ? 'items-start' : 'items-end'}`}
+              >
+                <div
+                  className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                    isMe
+                      ? 'rounded-tr-sm border border-amber-300/25 bg-[#211A3A] text-[#FAF7F0]'
+                      : 'rounded-tl-sm border border-white/[0.08] bg-[#120F24] text-slate-100'
+                  }`}
+                >
+                  {hasImage && msg.imageUrl && (
+                    <div className={showCaption || msg.inviteRoomId ? 'mb-2' : ''}>
+                      {imageBroken ? (
+                        <div className="flex h-36 w-52 flex-col items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0A0817] text-slate-400">
+                          <ImageOff className="h-5 w-5" aria-hidden="true" />
+                          <span className="text-[11px]">تعذر عرض الصورة</span>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxUrl(msg.imageUrl!)}
+                          aria-label="عرض الصورة بالحجم الكامل"
+                          className="block overflow-hidden rounded-xl border border-white/10 focus-visible:outline-2 focus-visible:outline-amber-400"
+                        >
+                          <img
+                            src={msg.imageUrl}
+                            alt="صورة مرسلة في المحادثة"
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedImages((prev) => ({ ...prev, [msg.id]: true }))
+                            }
+                            className="max-h-64 w-auto max-w-full object-cover transition-transform duration-150 hover:scale-[1.02]"
+                          />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {showCaption && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+
+                  {msg.inviteRoomId && msg.inviteRoomTitle && (
+                    <button
+                      type="button"
+                      onClick={() => onJoinRoom(msg.inviteRoomId!)}
+                      className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/12 px-3 py-2 text-right text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/20"
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{msg.inviteRoomTitle}</span>
+                      </span>
+                      <span className="shrink-0 text-[11px] font-bold text-amber-300">دخول</span>
+                    </button>
+                  )}
+
+                  <div
+                    className={`mt-1 flex items-center text-[10px] tabular-nums ${
+                      isMe ? 'justify-start text-amber-200/60' : 'justify-end text-slate-500'
+                    }`}
+                  >
+                    <span>{formatMessageTime(msg.createdAt)}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div ref={threadEndRef} />
+      </div>
+
+      {/* Bottom Sticky Composer */}
+      <footer className="shrink-0 border-t border-white/[0.08] bg-[#0B0918]/95 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur-md">
+        {uploadError && (
+          <p className="mb-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+            {uploadError}
+          </p>
+        )}
+
+        {pendingImageUrl && (
+          <div className="mb-2.5 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#141028] p-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src={pendingImageUrl}
+                alt="معاينة الصورة المرفقة"
+                referrerPolicy="no-referrer"
+                className="h-14 w-14 rounded-xl object-cover border border-white/10 shrink-0"
+              />
+              <span className="truncate text-xs text-slate-300">صورة جاهزة للإرسال</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingImageUrl(null)}
+              aria-label="إزالة الصورة المرفقة"
+              className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onChange={(e) => void handleSelectImage(e)}
+            className="hidden"
+            aria-hidden="true"
+          />
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploadingImage || sending}
+            aria-label="إرفاق صورة"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#141028] text-slate-300 transition-colors hover:border-amber-300/35 hover:text-amber-200 disabled:opacity-50"
+          >
+            {uploadingImage ? (
+              <Loader2 className="h-4 w-4 animate-spin text-amber-300" aria-hidden="true" />
+            ) : (
+              <ImagePlus className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+
+          <input
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={`رسالة إلى ${friend.displayName}...`}
+            maxLength={400}
+            className="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-[#120F24] px-3.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/50 focus:outline-none"
+          />
+
+          <button
+            type="submit"
+            disabled={!canSend}
+            aria-label="إرسال"
+            className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl transition-all ${
+              canSend
+                ? 'luxe-gold-btn'
+                : 'border border-white/10 bg-[#141028] text-slate-500 cursor-not-allowed'
+            }`}
+          >
+            {sending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </form>
+      </footer>
+
+      {/* Image Preview Lightbox */}
+      {lightboxUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="عرض الصورة"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-4 backdrop-blur-sm"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            aria-label="إغلاق معاينة الصورة"
+            className="absolute top-4 left-4 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-white/15 bg-black/60 text-white hover:bg-white/15"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="صورة بالحجم الكامل"
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

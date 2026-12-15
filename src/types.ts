@@ -264,6 +264,7 @@ export interface DirectMessage {
   senderUid: string;
   senderName: string;
   text: string;
+  imageUrl?: string;
   inviteRoomId?: string;
   inviteRoomTitle?: string;
   createdAt: number;
@@ -325,7 +326,9 @@ export interface AuditLogEntry {
   createdAt: number;
 }
 
-export type RoomGameType = 'tarneeb' | 'dice' | 'chess' | 'ludo';
+export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+
+export type GameScope = 'room' | 'online';
 
 export interface RoomGamePlayer {
   uid: string;
@@ -338,7 +341,10 @@ export interface RoomGamePlayer {
 
 export interface RoomGameState {
   id: string;
-  roomId: string;
+  scope: GameScope;
+  roomId?: string;
+  visibility?: 'public' | 'friends' | 'private';
+  invitedUids?: string[];
   gameType: RoomGameType;
   status: 'waiting' | 'playing' | 'finished';
   hostUid: string;
@@ -349,4 +355,16 @@ export interface RoomGameState {
   state: Record<string, unknown>;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface OnlineGameInvite {
+  id: string;
+  gameId: string;
+  gameType: RoomGameType;
+  fromUid: string;
+  fromName: string;
+  fromAvatar?: string;
+  toUid: string;
+  status: 'pending' | 'accepted' | 'declined' | 'expired';
+  createdAt: number;
 }

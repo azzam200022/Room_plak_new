@@ -12,6 +12,7 @@ import type {
   MicRequestItem,
   ModerationReport,
   ModeratorPermission,
+  OnlineGameInvite,
   RoomCategory,
   RoomGamePlayer,
   RoomGameState,
@@ -53,11 +54,14 @@ import {
 } from '../src/utils/giftCatalogUtils.ts';
 import {
   applyGameAction,
+  createGameSession,
   createRoomGame,
+  getGameArabicTitle,
   joinRoomGame,
   sanitizeGameForViewer,
   startRoomGame,
 } from './gameEngines.ts';
+import { isPracticeBotUid, PRACTICE_BOT_PLAYER } from './gameBot.ts';
 import {
   collectGiftUploadUrls,
   collectRoomUploadUrls,
@@ -131,6 +135,7 @@ export interface PersistedStore {
   auditLogs: AuditLogEntry[];
   gamesById: Record<string, RoomGameState>;
   activeGameIdByRoom: Record<string, string>;
+  onlineInvites?: OnlineGameInvite[];
   idempotencyKeys: string[];
   unlockedRoomsByUser: Record<string, string[]>;
   adminPasscodeHash?: string;
@@ -266,6 +271,7 @@ function createSeedStore(): PersistedStore {
     ],
     gamesById: {},
     activeGameIdByRoom: {},
+    onlineInvites: [],
     idempotencyKeys: [],
     unlockedRoomsByUser: {},
     userCredentials: {},
@@ -366,6 +372,26 @@ class SawtnaStore {
     parsed.deletedGiftIds = parsed.deletedGiftIds ?? [];
     parsed.idempotencyKeys = parsed.idempotencyKeys ?? [];
     parsed.userCredentials = parsed.userCredentials ?? {};
+    parsed.onlineInvites = parsed.onlineInvites ?? [];
+
+    const validGameTypes = new Set<string>(['domino', 'snakes_ladders', 'chess', 'uno']);
+    const cleanedGames: Record<string, RoomGameState> = {};
+    for (const [gid, g] of Object.entries(parsed.gamesById ?? {})) {
+      if (g && validGameTypes.has(g.gameType)) {
+        cleanedGames[gid] = {
+          ...g,
+          scope: g.scope ?? (g.roomId ? 'room' : 'online'),
+        };
+      }
+    }
+    parsed.gamesById = cleanedGames;
+    const nextActiveByRoom: Record<string, string> = {};
+    for (const [rid, gid] of Object.entries(parsed.activeGameIdByRoom ?? {})) {
+      if (cleanedGames[gid]) {
+        nextActiveByRoom[rid] = gid;
+      }
+    }
+    parsed.activeGameIdByRoom = nextActiveByRoom;
     return parsed;
   }
 
@@ -921,6 +947,8 @@ class SawtnaStore {
       }
     }
 
+    const onlineSnap = this.getOnlineGamesSnapshot(uid);
+
     return {
       currentUser: user,
       communityUsers: Object.values(this.data.users).map((u) => this.decorateUser(u)),
@@ -937,6 +965,9 @@ class SawtnaStore {
       ),
       notifications: this.data.notificationsByUser[uid] ?? [],
       activeGamesByRoom,
+      onlineGames: onlineSnap.myGames,
+      openOnlineGames: onlineSnap.openTables,
+      onlineInvites: onlineSnap.invites,
       deletedRoomIds: this.data.deletedRoomIds ?? [],
       deletedGiftIds: this.data.deletedGiftIds ?? [],
     };
@@ -2264,11 +2295,24 @@ class SawtnaStore {
     return { ok: true, friendship: fr };
   }
 
-  sendDirectMessage(senderUid: string, friendUid: string, text: string, inviteRoomId?: string): { ok: boolean; message?: DirectMessage; notification?: AppNotification; error?: string } {
+  sendDirectMessage(
+    senderUid: string,
+    friendUid: string,
+    text: string,
+    inviteRoomId?: string,
+    imageUrl?: string
+  ): { ok: boolean; message?: DirectMessage; notification?: AppNotification; error?: string } {
     const sender = this.data.users[senderUid];
     if (!sender) return { ok: false, error: 'الحساب غير موجود.' };
-    const cleanText = text.trim().slice(0, 400);
-    if (!cleanText) return { ok: false, error: 'اكتب نص الرسالة.' };
+    const cleanText = String(text || '').trim().slice(0, 400);
+    const mediaCheck = validateMediaUrlInput(imageUrl);
+    if (!mediaCheck.valid) {
+      return { ok: false, error: 'رابط الصورة المرفقة غير صالح.' };
+    }
+    const safeImageUrl = mediaCheck.value || undefined;
+    if (!cleanText && !safeImageUrl) {
+      return { ok: false, error: 'اكتب نص الرسالة أو أرفق صورة.' };
+    }
     const room = inviteRoomId ? this.data.rooms[inviteRoomId] : undefined;
 
     const msg: DirectMessage = {
@@ -2276,7 +2320,8 @@ class SawtnaStore {
       friendUid,
       senderUid,
       senderName: sender.displayName,
-      text: cleanText,
+      text: cleanText || 'صورة',
+      imageUrl: safeImageUrl,
       inviteRoomId: room?.id,
       inviteRoomTitle: room?.title,
       createdAt: Date.now(),
@@ -2286,7 +2331,7 @@ class SawtnaStore {
     const notif = this.pushNotification(friendUid, {
       type: room ? 'invite' : 'message',
       title: room ? `دعوة لغرفة "${room.title}"` : `رسالة خاصة من ${sender.displayName}`,
-      body: cleanText,
+      body: cleanText || 'أرسل لك صورة جديدة',
       roomId: room?.id,
       fromUid: sender.uid,
       fromName: sender.displayName,
@@ -2317,9 +2362,16 @@ class SawtnaStore {
     return { ok: true, report: rep };
   }
 
-  /* ==================== GAMES ==================== */
+  /* ==================== GAMES (ROOM & ONLINE ISOLATED) ==================== */
+
+  private isValidGameType(gt: unknown): gt is RoomGameType {
+    return gt === 'domino' || gt === 'snakes_ladders' || gt === 'chess' || gt === 'uno';
+  }
 
   createGame(roomId: string, hostUid: string, gameType: RoomGameType): { ok: boolean; game?: RoomGameState; error?: string } {
+    if (!this.isValidGameType(gameType)) {
+      return { ok: false, error: 'نوع اللعبة غير صالح.' };
+    }
     const room = this.data.rooms[roomId];
     const user = this.data.users[hostUid];
     if (!room || !user) return { ok: false, error: 'الغرفة أو المستخدم غير موجود.' };
@@ -2344,9 +2396,7 @@ class SawtnaStore {
     this.appendRoomMessage(roomId, {
       senderId: 'system',
       senderName: 'صَوتنا',
-      text: `فتح ${user.displayName} طاولة لعبة ${
-        gameType === 'tarneeb' ? 'الطرنيب' : gameType === 'chess' ? 'الشطرنج' : gameType === 'ludo' ? 'اللودو' : 'الزهر'
-      } داخل الغرفة!`,
+      text: `فتح ${user.displayName} طاولة ${getGameArabicTitle(gameType)} ثلاثية الأبعاد داخل الغرفة!`,
       type: 'system',
     });
 
@@ -2354,10 +2404,358 @@ class SawtnaStore {
     return { ok: true, game };
   }
 
+  matchmakeOnlineGame(
+    uid: string,
+    gameType: RoomGameType,
+    mode: 'matchmake' | 'create_public' = 'matchmake'
+  ): { ok: boolean; game?: RoomGameState; matched?: boolean; error?: string } {
+    if (!this.isValidGameType(gameType)) {
+      return { ok: false, error: 'نوع اللعبة غير صالح.' };
+    }
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+
+    // Return existing active online match (excluding solo bot practice tables) if player is already seated
+    const existingMine = Object.values(this.data.gamesById).find(
+      (g) =>
+        g.scope === 'online' &&
+        g.gameType === gameType &&
+        g.status !== 'finished' &&
+        (g.visibility ?? 'public') !== 'private' &&
+        !g.players.some((p) => isPracticeBotUid(p.uid)) &&
+        g.players.some((p) => p.uid === uid)
+    );
+    if (existingMine) {
+      return { ok: true, game: existingMine, matched: existingMine.players.length >= 2 };
+    }
+
+    if (mode === 'matchmake') {
+      const openMatch = Object.values(this.data.gamesById)
+        .filter(
+          (g) =>
+            g.scope === 'online' &&
+            g.gameType === gameType &&
+            g.status === 'waiting' &&
+            (g.visibility ?? 'public') === 'public' &&
+            !g.players.some((p) => p.uid === uid) &&
+            g.players.length < (g.gameType === 'chess' ? 2 : 4)
+        )
+        .sort((a, b) => a.createdAt - b.createdAt)[0];
+
+      if (openMatch) {
+        const joined = joinRoomGame(openMatch, {
+          uid: user.uid,
+          displayName: user.displayName,
+          avatarUrl: user.avatarUrl,
+          seat: openMatch.players.length,
+        });
+        if (joined.ok && joined.game) {
+          let nextGame = joined.game;
+          // Auto-start 2-player Chess immediately upon match!
+          if (nextGame.gameType === 'chess' && nextGame.players.length >= 2) {
+            const started = startRoomGame(nextGame, nextGame.hostUid);
+            if (started.ok && started.game) nextGame = started.game;
+          }
+          this.data.gamesById[openMatch.id] = nextGame;
+          this.scheduleSave();
+          return { ok: true, game: nextGame, matched: true };
+        }
+      }
+    }
+
+    const id = `online_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const hostPlayer: RoomGamePlayer = {
+      uid: user.uid,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      seat: 0,
+    };
+    const created = createGameSession(id, gameType, hostPlayer, {
+      scope: 'online',
+      visibility: 'public',
+    });
+    this.data.gamesById[id] = created;
+    this.scheduleSave();
+    return { ok: true, game: created, matched: false };
+  }
+
+  startOnlinePracticeGame(
+    uid: string,
+    gameType: RoomGameType
+  ): { ok: boolean; game?: RoomGameState; error?: string } {
+    if (!this.isValidGameType(gameType)) {
+      return { ok: false, error: 'نوع اللعبة غير صالح.' };
+    }
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+
+    // Close any previous unfinished practice game of this type for this user so they get a clean board
+    for (const g of Object.values(this.data.gamesById)) {
+      if (
+        g.scope === 'online' &&
+        g.gameType === gameType &&
+        g.status !== 'finished' &&
+        g.hostUid === uid &&
+        g.players.some((p) => isPracticeBotUid(p.uid))
+      ) {
+        g.status = 'finished';
+        g.updatedAt = Date.now();
+      }
+    }
+
+    const id = `practice_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const hostPlayer: RoomGamePlayer = {
+      uid: user.uid,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      seat: 0,
+    };
+    const created = createGameSession(id, gameType, hostPlayer, {
+      scope: 'online',
+      visibility: 'private',
+    });
+    const joined = joinRoomGame(created, {
+      ...PRACTICE_BOT_PLAYER,
+      seat: 1,
+    });
+    if (!joined.ok || !joined.game) {
+      return { ok: false, error: joined.error ?? 'تعذر تجهيز اللعب التجريبي.' };
+    }
+    const started = startRoomGame(joined.game, uid);
+    if (!started.ok || !started.game) {
+      return { ok: false, error: started.error ?? 'تعذر بدء اللعب التجريبي.' };
+    }
+    this.data.gamesById[id] = started.game;
+    this.scheduleSave();
+    return { ok: true, game: started.game };
+  }
+
+  fillAndStartPracticeGame(
+    gameId: string,
+    actorUid: string
+  ): { ok: boolean; game?: RoomGameState; error?: string } {
+    const game = this.data.gamesById[gameId];
+    if (!game) return { ok: false, error: 'اللعبة غير موجودة.' };
+    if (game.hostUid !== actorUid) {
+      return { ok: false, error: 'منشئ الطاولة فقط يمكنه تفعيل اللعب التجريبي.' };
+    }
+    if (game.status !== 'waiting') {
+      return { ok: false, error: 'بدأت المباراة بالفعل.' };
+    }
+
+    let nextGame: RoomGameState = {
+      ...game,
+      ...(game.scope === 'online' ? { visibility: 'private' as const } : {}),
+    };
+
+    if (nextGame.players.length < 2 && !nextGame.players.some((p) => isPracticeBotUid(p.uid))) {
+      const joined = joinRoomGame(nextGame, {
+        ...PRACTICE_BOT_PLAYER,
+        seat: nextGame.players.length,
+      });
+      if (!joined.ok || !joined.game) {
+        return { ok: false, error: joined.error ?? 'تعذر إضافة البوت التجريبي.' };
+      }
+      nextGame = joined.game;
+    }
+
+    const started = startRoomGame(nextGame, actorUid);
+    if (!started.ok || !started.game) {
+      return { ok: false, error: started.error ?? 'تعذر بدء اللعب التجريبي.' };
+    }
+    this.data.gamesById[gameId] = started.game;
+    if (started.game.scope === 'room' && started.game.roomId) {
+      this.appendRoomMessage(started.game.roomId, {
+        senderId: 'system',
+        senderName: 'طاولة الألعاب',
+        text: `بدأ ${this.data.users[actorUid]?.displayName ?? 'اللاعب'} جولة تجريبية ضد البوت في ${getGameArabicTitle(started.game.gameType)}.`,
+        type: 'system',
+      });
+    }
+    this.scheduleSave();
+    return { ok: true, game: started.game };
+  }
+
+  createOnlineFriendChallenge(
+    hostUid: string,
+    gameType: RoomGameType,
+    targetFriendUid: string
+  ): { ok: boolean; game?: RoomGameState; invite?: OnlineGameInvite; error?: string } {
+    if (!this.isValidGameType(gameType)) {
+      return { ok: false, error: 'نوع اللعبة غير صالح.' };
+    }
+    const host = this.data.users[hostUid];
+    const target = this.data.users[targetFriendUid];
+    if (!host || !target) return { ok: false, error: 'الصديق غير موجود.' };
+    if (hostUid === targetFriendUid) {
+      return { ok: false, error: 'لا يمكنك تحدي نفسك.' };
+    }
+
+    const id = `online_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const hostPlayer: RoomGamePlayer = {
+      uid: host.uid,
+      displayName: host.displayName,
+      avatarUrl: host.avatarUrl,
+      seat: 0,
+    };
+    const game = createGameSession(id, gameType, hostPlayer, {
+      scope: 'online',
+      visibility: 'friends',
+      invitedUids: [targetFriendUid],
+    });
+    this.data.gamesById[id] = game;
+
+    const invite: OnlineGameInvite = {
+      id: `ginv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      gameId: id,
+      gameType,
+      fromUid: host.uid,
+      fromName: host.displayName,
+      fromAvatar: host.avatarUrl,
+      toUid: target.uid,
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+    this.data.onlineInvites = [invite, ...(this.data.onlineInvites ?? [])].slice(0, 60);
+    this.scheduleSave();
+    return { ok: true, game, invite };
+  }
+
+  respondOnlineGameInvite(
+    inviteId: string,
+    uid: string,
+    decision: 'accepted' | 'declined'
+  ): { ok: boolean; invite?: OnlineGameInvite; game?: RoomGameState; error?: string } {
+    const invites = this.data.onlineInvites ?? [];
+    const invite = invites.find((i) => i.id === inviteId);
+    if (!invite) return { ok: false, error: 'الدعوة غير موجودة أو منتهية.' };
+    if (invite.toUid !== uid) {
+      return { ok: false, error: 'هذه الدعوة ليست موجهة إليك.' };
+    }
+    if (invite.status !== 'pending') {
+      return { ok: false, error: 'تم الرد على هذه الدعوة مسبقاً.' };
+    }
+
+    invite.status = decision;
+    if (decision === 'declined') {
+      this.scheduleSave();
+      return { ok: true, invite };
+    }
+
+    const game = this.data.gamesById[invite.gameId];
+    if (!game || game.status === 'finished') {
+      invite.status = 'expired';
+      this.scheduleSave();
+      return { ok: false, error: 'انتهت الطاولة قبل قبول الدعوة.' };
+    }
+
+    const joinRes = this.joinGame(game.id, uid);
+    if (!joinRes.ok || !joinRes.game) {
+      return { ok: false, error: joinRes.error };
+    }
+
+    let finalGame = joinRes.game;
+    if (finalGame.status === 'waiting' && finalGame.players.length >= 2) {
+      const started = startRoomGame(finalGame, finalGame.hostUid);
+      if (started.ok && started.game) {
+        finalGame = started.game;
+        this.data.gamesById[finalGame.id] = finalGame;
+      }
+    }
+
+    this.scheduleSave();
+    return { ok: true, invite, game: finalGame };
+  }
+
+  inviteFriendToOnlineGame(
+    gameId: string,
+    actorUid: string,
+    targetFriendUid: string
+  ): { ok: boolean; invite?: OnlineGameInvite; game?: RoomGameState; error?: string } {
+    const game = this.data.gamesById[gameId];
+    const actor = this.data.users[actorUid];
+    const target = this.data.users[targetFriendUid];
+    if (!game || game.scope !== 'online') {
+      return { ok: false, error: 'الطاولة غير متاحة للدعوات الأونلاين.' };
+    }
+    if (game.status !== 'waiting') {
+      return { ok: false, error: 'بدأت المباراة بالفعل.' };
+    }
+    if (!actor || !target) return { ok: false, error: 'المستخدم غير موجود.' };
+    if (!game.players.some((p) => p.uid === actorUid)) {
+      return { ok: false, error: 'يجب أن تكون ضمن الطاولة لإرسال دعوة.' };
+    }
+
+    const invited = new Set(game.invitedUids ?? []);
+    invited.add(targetFriendUid);
+    game.invitedUids = Array.from(invited);
+
+    const invite: OnlineGameInvite = {
+      id: `ginv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      gameId: game.id,
+      gameType: game.gameType,
+      fromUid: actor.uid,
+      fromName: actor.displayName,
+      fromAvatar: actor.avatarUrl,
+      toUid: target.uid,
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+    this.data.onlineInvites = [invite, ...(this.data.onlineInvites ?? [])].slice(0, 60);
+    this.scheduleSave();
+    return { ok: true, invite, game };
+  }
+
+  getOnlineGamesSnapshot(viewerUid: string): {
+    myGames: RoomGameState[];
+    openTables: RoomGameState[];
+    invites: OnlineGameInvite[];
+  } {
+    const allOnline = Object.values(this.data.gamesById)
+      .filter((g) => g.scope === 'online' && g.status !== 'finished')
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+
+    const myGames = allOnline
+      .filter((g) => g.players.some((p) => p.uid === viewerUid))
+      .map((g) => sanitizeGameForViewer(g, viewerUid));
+
+    const openTables = allOnline
+      .filter(
+        (g) =>
+          g.status === 'waiting' &&
+          (g.visibility ?? 'public') === 'public' &&
+          !g.players.some((p) => p.uid === viewerUid) &&
+          g.players.length < (g.gameType === 'chess' ? 2 : 4)
+      )
+      .map((g) => sanitizeGameForViewer(g, viewerUid));
+
+    const invites = (this.data.onlineInvites ?? []).filter(
+      (i) =>
+        i.status === 'pending' &&
+        (i.toUid === viewerUid || i.fromUid === viewerUid) &&
+        Boolean(this.data.gamesById[i.gameId]) &&
+        this.data.gamesById[i.gameId].status === 'waiting'
+    );
+
+    return { myGames, openTables, invites };
+  }
+
+  getRawGame(gameId: string): RoomGameState | undefined {
+    return this.data.gamesById[gameId];
+  }
+
   joinGame(gameId: string, uid: string): { ok: boolean; game?: RoomGameState; error?: string } {
     const game = this.data.gamesById[gameId];
     const user = this.data.users[uid];
     if (!game || !user) return { ok: false, error: 'اللعبة غير موجودة.' };
+    if (
+      game.scope === 'online' &&
+      game.visibility === 'friends' &&
+      game.hostUid !== uid &&
+      !(game.invitedUids ?? []).includes(uid)
+    ) {
+      return { ok: false, error: 'هذه الطاولة خاصة بالأصدقاء المدعوين فقط.' };
+    }
     const res = joinRoomGame(game, {
       uid: user.uid,
       displayName: user.displayName,
@@ -2386,7 +2784,7 @@ class SawtnaStore {
     const res = applyGameAction(game, actorUid, action);
     if (!res.ok || !res.game) return { ok: false, error: res.error };
     this.data.gamesById[gameId] = res.game;
-    if (res.eventText && res.game.status === 'finished') {
+    if (res.eventText && res.game.status === 'finished' && game.scope === 'room' && game.roomId) {
       this.appendRoomMessage(game.roomId, {
         senderId: 'system',
         senderName: 'طاولة الألعاب',
@@ -2399,16 +2797,38 @@ class SawtnaStore {
     return { ok: true, game: res.game };
   }
 
-  closeGame(gameId: string, actorUid: string): { ok: boolean; roomId?: string; error?: string } {
+  closeGame(
+    gameId: string,
+    actorUid: string
+  ): { ok: boolean; scope?: 'room' | 'online'; roomId?: string; participantUids?: string[]; error?: string } {
     const game = this.data.gamesById[gameId];
     if (!game) return { ok: false, error: 'اللعبة غير موجودة.' };
-    const room = this.data.rooms[game.roomId];
+
+    if (game.scope === 'online') {
+      const isParticipant = game.players.some((p) => p.uid === actorUid);
+      if (!isParticipant && !this.isAppAdmin(actorUid)) {
+        return { ok: false, error: 'يمكن للاعبين المشاركين فقط إغلاق أو مغادرة الطاولة.' };
+      }
+      const participantUids = game.players.map((p) => p.uid);
+      game.status = 'finished';
+      game.updatedAt = Date.now();
+      for (const inv of this.data.onlineInvites ?? []) {
+        if (inv.gameId === gameId && inv.status === 'pending') inv.status = 'expired';
+      }
+      this.scheduleSave();
+      return { ok: true, scope: 'online', participantUids };
+    }
+
+    const room = game.roomId ? this.data.rooms[game.roomId] : undefined;
     if (game.hostUid !== actorUid && room?.hostId !== actorUid && !this.isAppAdmin(actorUid)) {
       return { ok: false, error: 'صلاحية إغلاق الطاولة لمضيف اللعبة أو الغرفة فقط.' };
     }
-    delete this.data.activeGameIdByRoom[game.roomId];
+    if (game.roomId) {
+      delete this.data.activeGameIdByRoom[game.roomId];
+    }
+    game.status = 'finished';
     this.scheduleSave();
-    return { ok: true, roomId: game.roomId };
+    return { ok: true, scope: 'room', roomId: game.roomId };
   }
 
   getGameForViewer(gameId: string, viewerUid: string): RoomGameState | undefined {
@@ -2899,8 +3319,10 @@ class SawtnaStore {
         const g = this.data.gamesById[payload.targetId];
         if (!g) return { ok: false, error: 'المباراة غير موجودة.' };
         g.status = 'finished';
-        delete this.data.activeGameIdByRoom[g.roomId];
-        this.pushAudit(actorUid, 'إنهاء لعبة إدارياً', `${g.gameType} (${g.roomId})`);
+        if (g.roomId) {
+          delete this.data.activeGameIdByRoom[g.roomId];
+        }
+        this.pushAudit(actorUid, 'إنهاء لعبة إدارياً', `${g.gameType} (${g.roomId ?? 'online'})`);
         break;
       }
     }

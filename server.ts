@@ -10,7 +10,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AudioConnectionStatus } from './src/types.ts';
 import { sawtnaStore } from './server/store.ts';
-import { sanitizeGameForViewer } from './server/gameEngines.ts';
+import {
+  SNAKES_TURN_TIMEOUT_MS,
+  sanitizeGameForViewer,
+} from './server/gameEngines.ts';
+import { isPracticeBotUid, pickBotAction } from './server/gameBot.ts';
 import {
   closeMongo,
   getMongoStatus,
@@ -83,6 +87,99 @@ function broadcastGameRoomState(roomId: string, gameId: string): void {
       }
     }
   }
+}
+
+const botTimersByGameId = new Map<string, NodeJS.Timeout>();
+
+function clearBotTimer(gameId: string): void {
+  const existing = botTimersByGameId.get(gameId);
+  if (existing) {
+    clearTimeout(existing);
+    botTimersByGameId.delete(gameId);
+  }
+}
+
+function scheduleBotTurnIfNeeded(gameId: string): void {
+  clearBotTimer(gameId);
+  const raw = sawtnaStore.getRawGame(gameId);
+  if (!raw || raw.status !== 'playing') {
+    return;
+  }
+
+  if (raw.gameType === 'snakes_ladders') {
+    const st = raw.state as { turnDeadlineAt?: number };
+    const now = Date.now();
+    const deadline = st.turnDeadlineAt ?? (now + SNAKES_TURN_TIMEOUT_MS);
+    const waitMs = Math.max(250, deadline - now);
+    const scheduledUpdatedAt = raw.updatedAt;
+    const scheduledTurnUid = raw.currentTurnUid;
+
+    const timer = setTimeout(() => {
+      botTimersByGameId.delete(gameId);
+      const latest = sawtnaStore.getRawGame(gameId);
+      if (
+        !latest ||
+        latest.status !== 'playing' ||
+        latest.currentTurnUid !== scheduledTurnUid ||
+        latest.updatedAt !== scheduledUpdatedAt
+      ) {
+        return;
+      }
+      const action = isPracticeBotUid(latest.currentTurnUid)
+        ? pickBotAction(latest, latest.currentTurnUid)
+        : { type: 'roll', isAuto: true };
+      if (!action) return;
+      const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, action);
+      if (res.ok && res.game) {
+        broadcastGameUpdate(gameId);
+        if (res.game.status === 'finished' && res.game.scope === 'room' && res.game.roomId) {
+          emitRoomState(res.game.roomId);
+        }
+      }
+    }, waitMs);
+    botTimersByGameId.set(gameId, timer);
+    return;
+  }
+
+  if (!isPracticeBotUid(raw.currentTurnUid)) {
+    return;
+  }
+  const timer = setTimeout(() => {
+    botTimersByGameId.delete(gameId);
+    const latest = sawtnaStore.getRawGame(gameId);
+    if (!latest || latest.status !== 'playing' || !isPracticeBotUid(latest.currentTurnUid)) {
+      return;
+    }
+    const botAction = pickBotAction(latest, latest.currentTurnUid);
+    if (!botAction) return;
+    const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, botAction);
+    if (res.ok && res.game) {
+      broadcastGameUpdate(gameId);
+      if (res.game.status === 'finished' && res.game.scope === 'room' && res.game.roomId) {
+        emitRoomState(res.game.roomId);
+      }
+    }
+  }, 750);
+  botTimersByGameId.set(gameId, timer);
+}
+
+function broadcastGameUpdate(gameId: string): void {
+  const raw = sawtnaStore.getRawGame(gameId);
+  if (!raw) return;
+  if (raw.scope === 'room' && raw.roomId) {
+    broadcastGameRoomState(raw.roomId, gameId);
+    scheduleBotTurnIfNeeded(gameId);
+    return;
+  }
+  for (const player of raw.players) {
+    if (isPracticeBotUid(player.uid)) continue;
+    const sanitized = sawtnaStore.getGameForViewer(gameId, player.uid);
+    if (sanitized) {
+      sendToUid(player.uid, { type: 'online-game:state', game: sanitized });
+    }
+  }
+  broadcastAll({ type: 'online-game:lobby-refresh' });
+  scheduleBotTurnIfNeeded(gameId);
 }
 
 function emitRoomState(roomId: string): void {
@@ -656,12 +753,13 @@ async function startServer(): Promise<void> {
 
   app.post('/api/direct-messages', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { friendUid, text, inviteRoomId } = req.body as {
+    const { friendUid, text, inviteRoomId, imageUrl } = (req.body || {}) as {
       friendUid: string;
       text: string;
       inviteRoomId?: string;
+      imageUrl?: string;
     };
-    const result = sawtnaStore.sendDirectMessage(uid, friendUid, text, inviteRoomId);
+    const result = sawtnaStore.sendDirectMessage(uid, friendUid, text, inviteRoomId, imageUrl);
     if (!result.ok) {
       res.status(400).json(result);
       return;
@@ -685,7 +783,111 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
-  /* ==================== GAMES REST ROUTES ==================== */
+  /* ==================== GAMES REST ROUTES (ROOM & ONLINE) ==================== */
+
+  app.get('/api/online-games', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const snap = sawtnaStore.getOnlineGamesSnapshot(uid);
+    res.json({ ok: true, ...snap });
+  });
+
+  app.post('/api/online-games/matchmake', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { gameType, mode } = (req.body || {}) as {
+      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+      mode?: 'matchmake' | 'create_public';
+    };
+    const result = sawtnaStore.matchmakeOnlineGame(
+      uid,
+      gameType,
+      mode === 'create_public' ? 'create_public' : 'matchmake'
+    );
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameUpdate(result.game.id);
+    res.json({
+      ok: true,
+      matched: Boolean(result.matched),
+      game: sanitizeGameForViewer(result.game, uid),
+    });
+  });
+
+  app.post('/api/online-games/practice', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { gameType } = (req.body || {}) as {
+      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+    };
+    const result = sawtnaStore.startOnlinePracticeGame(uid, gameType);
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameUpdate(result.game.id);
+    res.json({
+      ok: true,
+      game: sanitizeGameForViewer(result.game, uid),
+    });
+  });
+
+  app.post('/api/online-games/challenge', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { gameType, friendUid } = (req.body || {}) as {
+      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+      friendUid: string;
+    };
+    const result = sawtnaStore.createOnlineFriendChallenge(uid, gameType, friendUid);
+    if (!result.ok || !result.game || !result.invite) {
+      res.status(400).json(result);
+      return;
+    }
+    sendToUid(friendUid, { type: 'online-game:invite', invite: result.invite });
+    broadcastGameUpdate(result.game.id);
+    res.json({
+      ok: true,
+      invite: result.invite,
+      game: sanitizeGameForViewer(result.game, uid),
+    });
+  });
+
+  app.post('/api/online-games/:gameId/invite', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const friendUid = String(req.body?.friendUid || '');
+    const result = sawtnaStore.inviteFriendToOnlineGame(req.params.gameId, uid, friendUid);
+    if (!result.ok || !result.invite || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    sendToUid(friendUid, { type: 'online-game:invite', invite: result.invite });
+    res.json({
+      ok: true,
+      invite: result.invite,
+      game: sanitizeGameForViewer(result.game, uid),
+    });
+  });
+
+  app.post('/api/online-games/invites/:inviteId/respond', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const decision = req.body?.decision === 'accepted' ? 'accepted' : 'declined';
+    const result = sawtnaStore.respondOnlineGameInvite(req.params.inviteId, uid, decision);
+    if (!result.ok || !result.invite) {
+      res.status(400).json(result);
+      return;
+    }
+    sendToUid(result.invite.fromUid, {
+      type: 'online-game:invite-responded',
+      invite: result.invite,
+    });
+    if (result.game) {
+      broadcastGameUpdate(result.game.id);
+    }
+    res.json({
+      ok: true,
+      invite: result.invite,
+      game: result.game ? sanitizeGameForViewer(result.game, uid) : undefined,
+    });
+  });
 
   app.post('/api/rooms/:id/games', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
@@ -694,7 +896,7 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
-    broadcastGameRoomState(req.params.id, result.game.id);
+    broadcastGameUpdate(result.game.id);
     const msgs = sawtnaStore.getBootstrap(uid).messagesByRoom[req.params.id] ?? [];
     const lastMsg = msgs[msgs.length - 1];
     if (lastMsg) broadcastToRoom(req.params.id, { type: 'chat:message', roomId: req.params.id, message: lastMsg });
@@ -708,7 +910,7 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
-    broadcastGameRoomState(result.game.roomId, result.game.id);
+    broadcastGameUpdate(result.game.id);
     res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
   });
 
@@ -719,7 +921,23 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
-    broadcastGameRoomState(result.game.roomId, result.game.id);
+    broadcastGameUpdate(result.game.id);
+    res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
+  });
+
+  app.post('/api/games/:gameId/practice', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.fillAndStartPracticeGame(req.params.gameId, uid);
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameUpdate(result.game.id);
+    if (result.game.scope === 'room' && result.game.roomId) {
+      const msgs = sawtnaStore.getBootstrap(uid).messagesByRoom[result.game.roomId] ?? [];
+      const lastMsg = msgs[msgs.length - 1];
+      if (lastMsg) broadcastToRoom(result.game.roomId, { type: 'chat:message', roomId: result.game.roomId, message: lastMsg });
+    }
     res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
   });
 
@@ -730,8 +948,8 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
-    broadcastGameRoomState(result.game.roomId, result.game.id);
-    if (result.game.status === 'finished') {
+    broadcastGameUpdate(result.game.id);
+    if (result.game.status === 'finished' && result.game.scope === 'room' && result.game.roomId) {
       emitRoomState(result.game.roomId);
     }
     res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
@@ -739,12 +957,20 @@ async function startServer(): Promise<void> {
 
   app.delete('/api/games/:gameId', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
+    clearBotTimer(req.params.gameId);
     const result = sawtnaStore.closeGame(req.params.gameId, uid);
-    if (!result.ok || !result.roomId) {
+    if (!result.ok) {
       res.status(403).json(result);
       return;
     }
-    broadcastToRoom(result.roomId, { type: 'game:closed', roomId: result.roomId, gameId: req.params.gameId });
+    if (result.scope === 'room' && result.roomId) {
+      broadcastToRoom(result.roomId, { type: 'game:closed', roomId: result.roomId, gameId: req.params.gameId });
+    } else if (result.scope === 'online') {
+      for (const participantUid of result.participantUids ?? []) {
+        sendToUid(participantUid, { type: 'online-game:closed', gameId: req.params.gameId });
+      }
+      broadcastAll({ type: 'online-game:lobby-refresh' });
+    }
     res.json({ ok: true });
   });
 

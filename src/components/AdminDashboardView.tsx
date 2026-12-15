@@ -1516,7 +1516,7 @@ export function AdminDashboardView({
                 <div key={g.id} className="studio-card flex items-center justify-between rounded-2xl p-3">
                   <div>
                     <p className="text-xs font-bold text-white">
-                      {g.gameType} · {g.roomId}
+                      {g.gameType} · {g.roomId || 'أونلاين'}
                     </p>
                     <p className="text-[10px] text-slate-400">{g.status}</p>
                   </div>

@@ -1,5 +1,13 @@
-import { useState, type FormEvent } from 'react';
-import { Check, Headphones, MessageCircle, Search, Send, UserPlus, X } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  Headphones,
+  MessageSquare,
+  Search,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import type { DirectMessage, FriendshipRecord, UserProfile, VoiceRoom } from '../types';
 import { Avatar } from './Avatar';
 import { OwnerEmblem } from './OwnerEmblem';
@@ -10,15 +18,25 @@ interface FriendsViewProps {
   friendships: FriendshipRecord[];
   directMessages: DirectMessage[];
   rooms: VoiceRoom[];
-  activeRoom: VoiceRoom | null;
   onAcceptRequest: (friendshipId: string) => void;
   onDeclineRequest: (friendshipId: string) => void;
   onSendFriendRequest: (user: UserProfile) => void;
-  onSendDirectMessage: (friendUid: string, text: string, inviteRoom?: VoiceRoom | null) => void;
+  onOpenFriendChat: (friendUid: string) => void;
   onJoinRoom: (roomId: string) => void;
 }
 
 type FriendsSubTab = 'friends' | 'requests' | 'discover';
+
+function formatShortTime(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat('ar-SA', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ts));
+  } catch {
+    return '';
+  }
+}
 
 export function FriendsView({
   currentUser,
@@ -26,17 +44,14 @@ export function FriendsView({
   friendships,
   directMessages,
   rooms,
-  activeRoom,
   onAcceptRequest,
   onDeclineRequest,
   onSendFriendRequest,
-  onSendDirectMessage,
+  onOpenFriendChat,
   onJoinRoom,
 }: FriendsViewProps) {
   const [subTab, setSubTab] = useState<FriendsSubTab>('friends');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedFriendUid, setSelectedFriendUid] = useState<string | null>(null);
-  const [dmText, setDmText] = useState('');
 
   const acceptedFriendships = friendships.filter((f) => f.status === 'accepted');
   const incomingRequests = friendships.filter(
@@ -72,71 +87,91 @@ export function FriendsView({
     };
   });
 
-  const activeChatFriend =
-    friendsList.find((f) => f.uid === selectedFriendUid) ?? friendsList[0] ?? null;
+  const getLastMessageWith = (friendUid: string): DirectMessage | null => {
+    let latest: DirectMessage | null = null;
+    for (const m of directMessages) {
+      const belongsToThread =
+        (m.senderUid === currentUser.uid && m.friendUid === friendUid) ||
+        (m.senderUid === friendUid && m.friendUid === currentUser.uid) ||
+        (m.friendUid === friendUid && m.senderUid === friendUid);
+      if (belongsToThread && (!latest || m.createdAt >= latest.createdAt)) {
+        latest = m;
+      }
+    }
+    return latest;
+  };
 
-  const activeThreadMessages = activeChatFriend
-    ? directMessages.filter(
-        (m) =>
-          (m.senderUid === currentUser.uid && m.friendUid === activeChatFriend.uid) ||
-          (m.senderUid === activeChatFriend.uid && m.friendUid === currentUser.uid) ||
-          (m.friendUid === activeChatFriend.uid && m.senderUid === activeChatFriend.uid)
-      )
-    : [];
+  const sortedFriends = [...friendsList].sort((a, b) => {
+    const aLast = getLastMessageWith(a.uid)?.createdAt ?? 0;
+    const bLast = getLastMessageWith(b.uid)?.createdAt ?? 0;
+    if (aLast !== bLast) return bLast - aLast;
+    if (Boolean(a.isOnline) !== Boolean(b.isOnline)) return a.isOnline ? -1 : 1;
+    return a.displayName.localeCompare(b.displayName, 'ar');
+  });
+
+  const friendSearchLower = searchQuery.trim().toLowerCase();
+  const filteredFriends = sortedFriends.filter((f) => {
+    if (!friendSearchLower || subTab !== 'friends') return true;
+    return (
+      f.displayName.toLowerCase().includes(friendSearchLower) ||
+      f.handle.toLowerCase().includes(friendSearchLower)
+    );
+  });
 
   const discoverCandidates = communityUsers.filter((u) => {
     if (u.uid === currentUser.uid) return false;
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return true;
+    if (!friendSearchLower) return true;
     return (
-      u.displayName.toLowerCase().includes(query) ||
-      u.handle.toLowerCase().includes(query) ||
-      u.bio.toLowerCase().includes(query)
+      u.displayName.toLowerCase().includes(friendSearchLower) ||
+      u.handle.toLowerCase().includes(friendSearchLower) ||
+      u.bio.toLowerCase().includes(friendSearchLower)
     );
   });
 
   const getRelationStatus = (uid: string): 'friend' | 'pending' | 'none' => {
     const rec = friendships.find(
-      (f) => f.status !== 'declined' && f.participants.includes(currentUser.uid) && f.participants.includes(uid)
+      (f) =>
+        f.status !== 'declined' &&
+        f.participants.includes(currentUser.uid) &&
+        f.participants.includes(uid)
     );
     if (!rec) return 'none';
     if (rec.status === 'accepted') return 'friend';
     return 'pending';
   };
 
-  const handleDmSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeChatFriend) return;
-    const trimmed = dmText.trim();
-    if (!trimmed) return;
-    onSendDirectMessage(activeChatFriend.uid, trimmed);
-    setDmText('');
-  };
+  const onlineCount = friendsList.filter((f) => f.isOnline).length;
 
   return (
     <div className="space-y-4" data-testid="friends-view">
-      {/* Compact Phone Header + Sub-tabs */}
+      {/* Calm, Dignified Header & Segmented Navigation */}
       <section className="studio-panel rounded-3xl p-4">
-        <h1 className="font-display text-lg font-extrabold text-white">الأصدقاء والدردشة الخاصة</h1>
-        <p className="mt-0.5 text-[11px] text-slate-300">
-          تواصل مع أصدقائك، اقبل الطلبات، وادعُهم للغرف الصوتية
-        </p>
+        <div className="flex items-baseline justify-between gap-3">
+          <h1 className="font-display text-lg font-extrabold text-white">الأصدقاء</h1>
+          <p className="text-[11px] text-slate-400 tabular-nums">
+            {friendsList.length} صديق · {onlineCount} متصل الآن
+          </p>
+        </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-2xl bg-[#0D0A1D] p-1">
+        <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-2xl border border-white/[0.06] bg-[#0B0918] p-1">
           <button
             type="button"
             onClick={() => setSubTab('friends')}
-            className={`min-h-[36px] rounded-xl text-[11px] font-bold transition-colors ${
-              subTab === 'friends' ? 'luxe-gold-btn' : 'text-slate-300 hover:text-white'
+            className={`min-h-[38px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'friends'
+                ? 'bg-[#1C173B] text-amber-200 border border-amber-300/25 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            أصدقائي (<span className="font-mono-num">{friendsList.length}</span>)
+            المحادثات (<span className="font-mono-num">{friendsList.length}</span>)
           </button>
           <button
             type="button"
             onClick={() => setSubTab('requests')}
-            className={`min-h-[36px] rounded-xl text-[11px] font-bold transition-colors ${
-              subTab === 'requests' ? 'luxe-gold-btn' : 'text-slate-300 hover:text-white'
+            className={`min-h-[38px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'requests'
+                ? 'bg-[#1C173B] text-amber-200 border border-amber-300/25 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             الطلبات (<span className="font-mono-num">{incomingRequests.length}</span>)
@@ -144,8 +179,10 @@ export function FriendsView({
           <button
             type="button"
             onClick={() => setSubTab('discover')}
-            className={`min-h-[36px] rounded-xl text-[11px] font-bold transition-colors ${
-              subTab === 'discover' ? 'luxe-gold-btn' : 'text-slate-300 hover:text-white'
+            className={`min-h-[38px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'discover'
+                ? 'bg-[#1C173B] text-amber-200 border border-amber-300/25 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             اكتشف
@@ -153,212 +190,181 @@ export function FriendsView({
         </div>
       </section>
 
+      {/* Search Bar (shared cleanly for Friends & Discover) */}
+      {(subTab === 'friends' && friendsList.length > 0) || subTab === 'discover' ? (
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              subTab === 'friends'
+                ? 'ابحث في محادثات الأصدقاء...'
+                : 'ابحث عن أعضاء جدد بالاسم أو المعرّف...'
+            }
+            className="min-h-[44px] w-full rounded-2xl border border-white/[0.08] bg-[#100D22] pr-10 pl-4 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/45 focus:outline-none"
+          />
+        </div>
+      ) : null}
+
+      {/* 1. Friends List — Interactive Rows Opening Full Chat Page */}
       {subTab === 'friends' && (
-        <div className="space-y-4">
+        <div>
           {friendsList.length === 0 ? (
-            <div className="studio-panel rounded-3xl p-8 text-center">
-              <p className="font-display text-sm font-bold text-white">قائمة أصدقائك فارغة حالياً</p>
-              <p className="mt-1 text-xs text-slate-400">
-                انتقل إلى «اكتشف» لإضافة أصدقاء جدد في صَوتنا.
+            <div className="studio-panel rounded-3xl px-6 py-10 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#15122B] text-amber-300">
+                <MessageSquare className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <p className="mt-3.5 font-display text-sm font-bold text-white">
+                لا توجد محادثات بعد
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                أضف أصدقاء جدداً من تبويب «اكتشف» لبدء المحادثات الخاصة ومشاركة الصور.
               </p>
               <button
                 type="button"
                 onClick={() => setSubTab('discover')}
-                className="luxe-gold-btn mt-4 min-h-[40px] rounded-xl px-5 text-xs font-extrabold"
+                className="luxe-gold-btn mt-4 min-h-[42px] rounded-xl px-5 text-xs font-extrabold"
               >
                 اكتشف الأعضاء
               </button>
             </div>
+          ) : filteredFriends.length === 0 ? (
+            <div className="studio-panel rounded-3xl p-6 text-center text-xs text-slate-400">
+              لا توجد نتائج مطابقة للبحث.
+            </div>
           ) : (
-            <>
-              <div className="space-y-2.5">
-                {friendsList.map((friend) => {
-                  const friendRoom = friend.currentRoomId
-                    ? rooms.find((r) => r.id === friend.currentRoomId)
-                    : null;
-                  const isSelected = activeChatFriend?.uid === friend.uid;
+            <div className="studio-panel overflow-hidden rounded-3xl divide-y divide-white/[0.06]">
+              {filteredFriends.map((friend) => {
+                const friendRoom = friend.currentRoomId
+                  ? rooms.find((r) => r.id === friend.currentRoomId)
+                  : null;
+                const lastMsg = getLastMessageWith(friend.uid);
+                const previewText = lastMsg
+                  ? lastMsg.imageUrl && lastMsg.text === 'صورة'
+                    ? lastMsg.senderUid === currentUser.uid
+                      ? 'أرسلت صورة'
+                      : 'أرسل صورة'
+                    : lastMsg.senderUid === currentUser.uid
+                      ? `أنت: ${lastMsg.text}`
+                      : lastMsg.text
+                  : friendRoom
+                    ? `في غرفة: ${friendRoom.title}`
+                    : friend.bio || (friend.isOnline ? 'متصل الآن' : 'غير متصل');
 
-                  return (
-                    <div
-                      key={friend.uid}
-                      className={`studio-card flex items-center justify-between gap-2.5 rounded-2xl p-3 transition-colors ${
-                        isSelected ? 'border-amber-400/60' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar
-                          src={friend.avatarUrl}
-                          name={friend.displayName}
-                          size="sm"
-                          isOnline={friend.isOnline}
-                          isPrimaryOwner={Boolean(friend.isPrimaryOwner)}
-                        />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <h3 className="truncate text-xs font-bold text-white">{friend.displayName}</h3>
+                return (
+                  <div
+                    key={friend.uid}
+                    role="button"
+                    tabIndex={0}
+                    data-testid={`friend-row-${friend.uid}`}
+                    onClick={() => onOpenFriendChat(friend.uid)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenFriendChat(friend.uid);
+                      }
+                    }}
+                    className="flex min-h-[72px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-right transition-colors hover:bg-white/[0.03] active:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-amber-400"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <Avatar
+                        src={friend.avatarUrl}
+                        name={friend.displayName}
+                        size="md"
+                        isOnline={friend.isOnline}
+                        isPrimaryOwner={Boolean(friend.isPrimaryOwner)}
+                      />
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <h3 className="truncate text-[13px] font-bold text-white">
+                              {friend.displayName}
+                            </h3>
                             {friend.isPrimaryOwner && <OwnerEmblem variant="mark" />}
-                            <span className="font-mono-num text-[10px] text-amber-300">Lv.{friend.level}</span>
+                            <span className="font-mono-num text-[10px] text-amber-300/80 shrink-0">
+                              Lv.{friend.level}
+                            </span>
                           </div>
-                          <p className="truncate text-[10px] text-slate-400 mt-0.5">
-                            {friendRoom
-                              ? `في غرفة: ${friendRoom.title}`
-                              : friend.isOnline
-                                ? 'متصل الآن'
-                                : 'غير متصل'}
-                          </p>
+                          {lastMsg && (
+                            <span className="font-mono-num text-[10px] text-slate-500 shrink-0 tabular-nums">
+                              {formatShortTime(lastMsg.createdAt)}
+                            </span>
+                          )}
                         </div>
-                      </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {friendRoom && (
-                          <button
-                            type="button"
-                            onClick={() => onJoinRoom(friendRoom.id)}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-amber-500/15 border border-amber-400/35 px-2.5 text-[10px] font-bold text-amber-300"
-                          >
-                            <Headphones className="h-3 w-3" aria-hidden="true" />
-                            <span>غرفة</span>
-                          </button>
-                        )}
+                        <p className="mt-1 truncate text-[11.5px] text-slate-400">
+                          {previewText}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {friendRoom && (
                         <button
                           type="button"
-                          onClick={() => setSelectedFriendUid(friend.uid)}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/10 bg-[#1A1538] px-2.5 text-[10px] font-bold text-slate-100"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onJoinRoom(friendRoom.id);
+                          }}
+                          aria-label={`انضمام إلى غرفة ${friendRoom.title}`}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-amber-300/25 bg-amber-400/10 px-2.5 text-[10.5px] font-semibold text-amber-200 transition-colors hover:bg-amber-400/20"
                         >
-                          <MessageCircle className="h-3 w-3 text-violet-300" aria-hidden="true" />
-                          <span>مراسلة</span>
+                          <Headphones className="h-3 w-3" aria-hidden="true" />
+                          <span>غرفة</span>
                         </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {activeChatFriend && (
-                <aside className="studio-panel flex h-[320px] flex-col rounded-3xl overflow-hidden">
-                  <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Avatar
-                        src={activeChatFriend.avatarUrl}
-                        name={activeChatFriend.displayName}
-                        size="xs"
-                        isOnline={activeChatFriend.isOnline}
+                      )}
+                      <ChevronLeft
+                        className="h-4 w-4 text-slate-500"
+                        aria-hidden="true"
                       />
-                      <span className="truncate text-xs font-bold text-white">
-                        {activeChatFriend.displayName}
-                      </span>
                     </div>
-                    {activeRoom && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSendDirectMessage(
-                            activeChatFriend.uid,
-                            `أدعوك للانضمام معي إلى غرفة "${activeRoom.title}"`,
-                            activeRoom
-                          )
-                        }
-                        className="rounded-lg bg-amber-500/18 border border-amber-400/35 px-2.5 py-1 text-[10px] font-bold text-amber-200"
-                      >
-                        دعوة لغرفتك
-                      </button>
-                    )}
                   </div>
-
-                  <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-                    {activeThreadMessages.length === 0 ? (
-                      <p className="py-8 text-center text-xs text-slate-400">
-                        ابدأ المحادثة الخاصة مع {activeChatFriend.displayName}
-                      </p>
-                    ) : (
-                      activeThreadMessages.map((msg) => {
-                        const isMe = msg.senderUid === currentUser.uid;
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`flex flex-col ${isMe ? 'items-start' : 'items-end'}`}
-                          >
-                            <div
-                              className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs ${
-                                isMe
-                                  ? 'luxe-gold-btn font-semibold'
-                                  : 'bg-[#1A1538] text-slate-100 border border-white/10'
-                              }`}
-                            >
-                              <p>{msg.text}</p>
-                              {msg.inviteRoomId && msg.inviteRoomTitle && (
-                                <button
-                                  type="button"
-                                  onClick={() => onJoinRoom(msg.inviteRoomId!)}
-                                  className={`mt-1.5 flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold ${
-                                    isMe
-                                      ? 'bg-[#080614]/20 text-[#080614]'
-                                      : 'bg-amber-400 text-[#080614]'
-                                  }`}
-                                >
-                                  <Headphones className="h-3 w-3" aria-hidden="true" />
-                                  <span>دخول: {msg.inviteRoomTitle}</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  <form onSubmit={handleDmSubmit} className="border-t border-white/10 p-2.5">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={dmText}
-                        onChange={(e) => setDmText(e.target.value)}
-                        placeholder={`أرسل رسالة إلى ${activeChatFriend.displayName}...`}
-                        className="min-h-[38px] flex-1 rounded-xl border border-white/10 bg-[#0A0817] px-3 text-xs text-white placeholder:text-slate-500"
-                      />
-                      <button
-                        type="submit"
-                        aria-label="إرسال رسالة مباشرة"
-                        className="luxe-gold-btn inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl"
-                      >
-                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </form>
-                </aside>
-              )}
-            </>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
+      {/* 2. Friend Requests */}
       {subTab === 'requests' && (
         <div className="space-y-4">
-          <section className="studio-panel rounded-3xl p-4">
-            <h2 className="font-display text-sm font-bold text-white mb-3">
-              طلبات الصداقة الواردة ({incomingRequests.length})
-            </h2>
+          <section className="studio-panel overflow-hidden rounded-3xl">
+            <div className="border-b border-white/[0.06] px-4 py-3">
+              <h2 className="font-display text-sm font-bold text-white">
+                طلبات الصداقة الواردة · <span className="font-mono-num">{incomingRequests.length}</span>
+              </h2>
+            </div>
+
             {incomingRequests.length === 0 ? (
-              <p className="py-4 text-xs text-slate-400">لا توجد طلبات صداقة واردة حالياً.</p>
+              <p className="px-4 py-8 text-center text-xs text-slate-400">
+                لا توجد طلبات صداقة واردة حالياً.
+              </p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="divide-y divide-white/[0.06]">
                 {incomingRequests.map((req) => (
                   <div
                     key={req.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#161230] p-3"
+                    className="flex items-center justify-between gap-3 px-4 py-3.5"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
                       <Avatar src={req.requesterAvatar} name={req.requesterName} size="sm" />
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-white">{req.requesterName}</p>
-                        <p className="text-[10px] text-slate-400">يرغب في إضافتك</p>
+                        <p className="mt-0.5 text-[11px] text-slate-400">يرغب في إضافتك كصديق</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => onAcceptRequest(req.id)}
-                        className="luxe-gold-btn inline-flex min-h-[34px] items-center gap-1 rounded-xl px-3 text-[11px] font-extrabold"
+                        className="luxe-gold-btn inline-flex min-h-[38px] items-center gap-1 rounded-xl px-3.5 text-[11px] font-extrabold"
                       >
                         <Check className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>قبول</span>
@@ -366,10 +372,10 @@ export function FriendsView({
                       <button
                         type="button"
                         onClick={() => onDeclineRequest(req.id)}
-                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 text-[11px] text-slate-300"
+                        aria-label={`رفض طلب ${req.requesterName}`}
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]"
                       >
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>رفض</span>
                       </button>
                     </div>
                   </div>
@@ -379,21 +385,23 @@ export function FriendsView({
           </section>
 
           {outgoingRequests.length > 0 && (
-            <section className="studio-panel rounded-3xl p-4">
-              <h2 className="font-display text-sm font-bold text-white mb-3">
-                طلبات مرسلة ({outgoingRequests.length})
-              </h2>
-              <div className="space-y-2">
+            <section className="studio-panel overflow-hidden rounded-3xl">
+              <div className="border-b border-white/[0.06] px-4 py-3">
+                <h2 className="font-display text-sm font-bold text-white">
+                  طلبات مرسلة · <span className="font-mono-num">{outgoingRequests.length}</span>
+                </h2>
+              </div>
+              <div className="divide-y divide-white/[0.06]">
                 {outgoingRequests.map((req) => (
                   <div
                     key={req.id}
-                    className="flex items-center justify-between rounded-xl border border-white/5 bg-[#161230] px-3 py-2.5"
+                    className="flex items-center justify-between px-4 py-3"
                   >
                     <div className="flex items-center gap-2.5">
                       <Avatar src={req.recipientAvatar} name={req.recipientName} size="xs" />
                       <span className="text-xs font-medium text-white">{req.recipientName}</span>
                     </div>
-                    <span className="text-[10px] text-slate-400">بانتظار القبول</span>
+                    <span className="text-[11px] text-slate-400">بانتظار القبول</span>
                   </div>
                 ))}
               </div>
@@ -402,29 +410,20 @@ export function FriendsView({
         </div>
       )}
 
+      {/* 3. Discover Members */}
       {subTab === 'discover' && (
-        <div className="space-y-3">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث عن أعضاء صَوتنا..."
-              className="min-h-[42px] w-full rounded-2xl border border-white/10 bg-[#141028] pr-10 pl-4 text-xs text-white placeholder:text-slate-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5">
-            {discoverCandidates.map((person) => {
+        <div className="studio-panel overflow-hidden rounded-3xl divide-y divide-white/[0.06]">
+          {discoverCandidates.length === 0 ? (
+            <p className="px-4 py-8 text-center text-xs text-slate-400">
+              لم يتم العثور على أعضاء مطابقين للبحث.
+            </p>
+          ) : (
+            discoverCandidates.map((person) => {
               const status = getRelationStatus(person.uid);
               return (
                 <div
                   key={person.uid}
-                  className="studio-card flex items-center justify-between gap-3 rounded-2xl p-3.5"
+                  className="flex items-center justify-between gap-3 px-4 py-3.5"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <Avatar
@@ -439,25 +438,34 @@ export function FriendsView({
                         <h3 className="truncate text-xs font-bold text-white">{person.displayName}</h3>
                         {person.isPrimaryOwner && <OwnerEmblem variant="mark" />}
                       </div>
-                      <p className="text-[10px] text-amber-300">@{person.handle} · Lv.{person.level}</p>
-                      <p className="mt-1 text-[11px] text-slate-300 truncate">{person.bio}</p>
+                      <p className="mt-0.5 text-[10.5px] text-slate-400">
+                        @{person.handle} · المستوى <span className="font-mono-num text-amber-300/90">{person.level}</span>
+                      </p>
+                      {person.bio && (
+                        <p className="mt-1 truncate text-[11px] text-slate-300">{person.bio}</p>
+                      )}
                     </div>
                   </div>
 
                   <div className="shrink-0">
                     {status === 'friend' ? (
-                      <span className="inline-flex min-h-[34px] items-center rounded-xl bg-emerald-500/15 px-3 text-[11px] font-bold text-emerald-300">
-                        صديق
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenFriendChat(person.uid)}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>مراسلة</span>
+                      </button>
                     ) : status === 'pending' ? (
-                      <span className="inline-flex min-h-[34px] items-center rounded-xl bg-white/5 px-3 text-[11px] text-slate-400">
-                        معلق
+                      <span className="inline-flex min-h-[38px] items-center px-2 text-[11px] text-slate-400">
+                        طلب معلق
                       </span>
                     ) : (
                       <button
                         type="button"
                         onClick={() => onSendFriendRequest(person)}
-                        className="luxe-gold-btn inline-flex min-h-[34px] items-center gap-1 rounded-xl px-3 text-[11px] font-extrabold"
+                        className="luxe-gold-btn inline-flex min-h-[38px] items-center gap-1 rounded-xl px-3.5 text-[11px] font-extrabold"
                       >
                         <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>إضافة</span>
@@ -466,8 +474,8 @@ export function FriendsView({
                   </div>
                 </div>
               );
-            })}
-          </div>
+            })
+          )}
         </div>
       )}
     </div>

@@ -1,5 +1,10 @@
 import { randomInt } from 'node:crypto';
-import type { RoomGamePlayer, RoomGameState, RoomGameType } from '../src/types';
+import type {
+  GameScope,
+  RoomGamePlayer,
+  RoomGameState,
+  RoomGameType,
+} from '../src/types.ts';
 
 export interface GameActionResult {
   ok: boolean;
@@ -8,321 +13,683 @@ export interface GameActionResult {
   eventText?: string;
 }
 
-/* ============================================================================
- * 1. DICE RACE (الزهر الملكي)
- * ========================================================================== */
+const PLAYER_COLORS: Array<'red' | 'green' | 'yellow' | 'blue'> = [
+  'red',
+  'green',
+  'yellow',
+  'blue',
+];
 
-export interface DiceState {
-  targetScore: number;
-  scores: Record<string, number>;
-  lastRoll: [number, number] | null;
-  lastRollerUid: string | null;
-  lastBonusLabel: string;
-  streakSixes: number;
-  round: number;
+function shuffleWithCrypto<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randomInt(0, i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
 }
 
-export function createDiceGame(
+export function getGameArabicTitle(gameType: RoomGameType): string {
+  switch (gameType) {
+    case 'domino':
+      return 'الدومينو';
+    case 'snakes_ladders':
+      return 'الحية والدرج';
+    case 'chess':
+      return 'الشطرنج';
+    case 'uno':
+      return 'أونو';
+  }
+}
+
+/* ============================================================================
+ * 1. DOMINOES (الدومينو الكلاسيكية — دبل ستة 28 قطعة)
+ * ========================================================================== */
+
+export interface DominoTile {
+  id: string;
+  a: number;
+  b: number;
+}
+
+export interface DominoPlacedTile {
+  id: string;
+  a: number;
+  b: number;
+  leftVal: number;
+  rightVal: number;
+  ownerUid: string;
+}
+
+export interface DominoState {
+  hands: Record<string, DominoTile[]>;
+  handCounts?: Record<string, number>;
+  boneyard: DominoTile[];
+  boneyardCount?: number;
+  chain: DominoPlacedTile[];
+  leftEnd: number | null;
+  rightEnd: number | null;
+  consecutivePasses: number;
+  roundNumber: number;
+  lastEvent: string;
+  pipTotals?: Record<string, number>;
+}
+
+function buildDominoDeck(): DominoTile[] {
+  const tiles: DominoTile[] = [];
+  for (let a = 0; a <= 6; a++) {
+    for (let b = a; b <= 6; b++) {
+      tiles.push({ id: `dom_${a}_${b}`, a, b });
+    }
+  }
+  return shuffleWithCrypto(tiles);
+}
+
+function dealDominoRound(players: RoomGamePlayer[]): {
+  hands: Record<string, DominoTile[]>;
+  boneyard: DominoTile[];
+  starterUid: string;
+} {
+  const deck = buildDominoDeck();
+  const hands: Record<string, DominoTile[]> = {};
+  const perPlayer = 7;
+  let cursor = 0;
+  for (const p of players) {
+    hands[p.uid] = deck.slice(cursor, cursor + perPlayer);
+    cursor += perPlayer;
+  }
+  const boneyard = deck.slice(cursor);
+
+  // Pick player with highest double (or highest pip tile) as starter
+  let starterUid = players[0]?.uid ?? '';
+  let bestDouble = -1;
+  let bestSum = -1;
+  for (const p of players) {
+    for (const t of hands[p.uid] ?? []) {
+      if (t.a === t.b && t.a > bestDouble) {
+        bestDouble = t.a;
+        starterUid = p.uid;
+      } else if (bestDouble === -1 && t.a + t.b > bestSum) {
+        bestSum = t.a + t.b;
+        starterUid = p.uid;
+      }
+    }
+  }
+
+  return { hands, boneyard, starterUid };
+}
+
+export function getDominoPlayableSides(
+  tile: DominoTile,
+  leftEnd: number | null,
+  rightEnd: number | null
+): Array<'left' | 'right'> {
+  if (leftEnd === null || rightEnd === null) return ['right'];
+  const sides: Array<'left' | 'right'> = [];
+  if (tile.a === leftEnd || tile.b === leftEnd) sides.push('left');
+  if (tile.a === rightEnd || tile.b === rightEnd) sides.push('right');
+  return sides;
+}
+
+export function createDominoGame(
   id: string,
-  roomId: string,
-  host: RoomGamePlayer
+  scope: GameScope,
+  host: RoomGamePlayer,
+  roomId?: string
 ): RoomGameState {
   const now = Date.now();
   return {
     id,
+    scope,
     roomId,
-    gameType: 'dice',
+    gameType: 'domino',
     status: 'waiting',
     hostUid: host.uid,
     players: [{ ...host, seat: 0, color: 'red' }],
     currentTurnUid: host.uid,
     state: {
-      targetScore: 50,
-      scores: { [host.uid]: 0 },
-      lastRoll: null,
-      lastRollerUid: null,
-      lastBonusLabel: '',
-      streakSixes: 0,
-      round: 1,
-    } satisfies DiceState as unknown as Record<string, unknown>,
+      hands: { [host.uid]: [] },
+      handCounts: { [host.uid]: 0 },
+      boneyard: [],
+      boneyardCount: 28,
+      chain: [],
+      leftEnd: null,
+      rightEnd: null,
+      consecutivePasses: 0,
+      roundNumber: 1,
+      lastEvent: 'بانتظار انضمام اللاعبين وبدء الدومينو',
+    } satisfies DominoState as unknown as Record<string, unknown>,
     createdAt: now,
     updatedAt: now,
   };
 }
 
-export function applyDiceAction(
+export function applyDominoAction(
   game: RoomGameState,
   actorUid: string,
-  action: { type: string }
+  action: { type: string; tileId?: string; side?: 'left' | 'right' }
 ): GameActionResult {
   if (game.status !== 'playing') {
-    return { ok: false, error: 'اللعبة ليست قيد اللعب حالياً.' };
+    return { ok: false, error: 'مباراة الدومينو ليست قيد التشغيل.' };
   }
   if (game.currentTurnUid !== actorUid) {
     return { ok: false, error: 'ليس دورك الآن.' };
   }
+
+  const st = game.state as unknown as DominoState;
+  const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
+  if (actorIdx < 0) return { ok: false, error: 'أنت لست لاعباً في هذه الطاولة.' };
+  const actor = game.players[actorIdx];
+  const nextUid = game.players[(actorIdx + 1) % game.players.length].uid;
+  const myHand = [...(st.hands[actorUid] ?? [])];
+
+  if (action.type === 'play_tile') {
+    const tileIdx = myHand.findIndex((t) => t.id === action.tileId);
+    if (tileIdx < 0) {
+      return { ok: false, error: 'هذه القطعة غير موجودة في يدك.' };
+    }
+    const tile = myHand[tileIdx];
+    const validSides = getDominoPlayableSides(tile, st.leftEnd, st.rightEnd);
+    if (validSides.length === 0) {
+      return { ok: false, error: 'هذه القطعة لا تطابق أياً من طرفي السلسلة.' };
+    }
+
+    const chosenSide: 'left' | 'right' =
+      st.chain.length === 0
+        ? 'right'
+        : action.side && validSides.includes(action.side)
+          ? action.side
+          : validSides[0];
+
+    let placed: DominoPlacedTile;
+    let nextLeftEnd = st.leftEnd;
+    let nextRightEnd = st.rightEnd;
+    const nextChain = [...st.chain];
+
+    if (st.chain.length === 0 || st.leftEnd === null || st.rightEnd === null) {
+      placed = {
+        id: tile.id,
+        a: tile.a,
+        b: tile.b,
+        leftVal: tile.a,
+        rightVal: tile.b,
+        ownerUid: actorUid,
+      };
+      nextLeftEnd = tile.a;
+      nextRightEnd = tile.b;
+      nextChain.push(placed);
+    } else if (chosenSide === 'left') {
+      const target = st.leftEnd;
+      const leftVal = tile.b === target ? tile.a : tile.b;
+      const rightVal = target;
+      placed = {
+        id: tile.id,
+        a: tile.a,
+        b: tile.b,
+        leftVal,
+        rightVal,
+        ownerUid: actorUid,
+      };
+      nextLeftEnd = leftVal;
+      nextChain.unshift(placed);
+    } else {
+      const target = st.rightEnd;
+      const leftVal = target;
+      const rightVal = tile.a === target ? tile.b : tile.a;
+      placed = {
+        id: tile.id,
+        a: tile.a,
+        b: tile.b,
+        leftVal,
+        rightVal,
+        ownerUid: actorUid,
+      };
+      nextRightEnd = rightVal;
+      nextChain.push(placed);
+    }
+
+    myHand.splice(tileIdx, 1);
+    const nextHands: Record<string, DominoTile[]> = { ...st.hands, [actorUid]: myHand };
+    const won = myHand.length === 0;
+    const pipTotals: Record<string, number> = {};
+    for (const p of game.players) {
+      pipTotals[p.uid] = (nextHands[p.uid] ?? []).reduce((sum, t) => sum + t.a + t.b, 0);
+    }
+
+    const eventText = won
+      ? `أنهى ${actor.displayName} جميع قطعه وفاز بالدومينو!`
+      : `${actor.displayName} لعب [${tile.a}|${tile.b}]`;
+
+    const updated: RoomGameState = {
+      ...game,
+      status: won ? 'finished' : 'playing',
+      currentTurnUid: won ? actorUid : nextUid,
+      winnerUid: won ? actorUid : undefined,
+      winnerName: won ? actor.displayName : undefined,
+      state: {
+        ...st,
+        hands: nextHands,
+        chain: nextChain,
+        leftEnd: nextLeftEnd,
+        rightEnd: nextRightEnd,
+        consecutivePasses: 0,
+        lastEvent: eventText,
+        pipTotals: won ? pipTotals : undefined,
+      } satisfies DominoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  if (action.type === 'draw') {
+    const hasPlayable = myHand.some(
+      (t) => getDominoPlayableSides(t, st.leftEnd, st.rightEnd).length > 0
+    );
+    if (hasPlayable) {
+      return { ok: false, error: 'لديك قطعة صالحة للعب؛ لا يمكنك السحب من الساحة.' };
+    }
+    if (st.boneyard.length === 0) {
+      return { ok: false, error: 'الساحة فارغة — اضغط تمرير الدور.' };
+    }
+
+    const nextBoneyard = [...st.boneyard];
+    const drawn = nextBoneyard.shift()!;
+    const nextHands = { ...st.hands, [actorUid]: [...myHand, drawn] };
+    const eventText = `${actor.displayName} سحب قطعة من الساحة`;
+
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        hands: nextHands,
+        boneyard: nextBoneyard,
+        boneyardCount: nextBoneyard.length,
+        consecutivePasses: 0,
+        lastEvent: eventText,
+      } satisfies DominoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  if (action.type === 'pass') {
+    const hasPlayable = myHand.some(
+      (t) => getDominoPlayableSides(t, st.leftEnd, st.rightEnd).length > 0
+    );
+    if (hasPlayable) {
+      return { ok: false, error: 'لديك قطعة صالحة للعب حالياً.' };
+    }
+    if (st.boneyard.length > 0) {
+      return { ok: false, error: 'لا تزال هناك قطع في الساحة، يجب السحب أولاً.' };
+    }
+
+    const passes = st.consecutivePasses + 1;
+    const isBlocked = passes >= game.players.length;
+    if (isBlocked) {
+      const pipTotals: Record<string, number> = {};
+      let bestPlayer = game.players[0];
+      let minPips = Number.POSITIVE_INFINITY;
+      for (const p of game.players) {
+        const total = (st.hands[p.uid] ?? []).reduce((sum, t) => sum + t.a + t.b, 0);
+        pipTotals[p.uid] = total;
+        if (total < minPips) {
+          minPips = total;
+          bestPlayer = p;
+        }
+      }
+      const eventText = `أُغلقت السلسلة! فاز ${bestPlayer.displayName} بأقل مجموع نقاط (${minPips})`;
+      const updated: RoomGameState = {
+        ...game,
+        status: 'finished',
+        currentTurnUid: bestPlayer.uid,
+        winnerUid: bestPlayer.uid,
+        winnerName: bestPlayer.displayName,
+        state: {
+          ...st,
+          consecutivePasses: passes,
+          pipTotals,
+          lastEvent: eventText,
+        } satisfies DominoState as unknown as Record<string, unknown>,
+        updatedAt: Date.now(),
+      };
+      return { ok: true, game: updated, eventText };
+    }
+
+    const eventText = `${actor.displayName} مرّر الدور`;
+    const updated: RoomGameState = {
+      ...game,
+      currentTurnUid: nextUid,
+      state: {
+        ...st,
+        consecutivePasses: passes,
+        lastEvent: eventText,
+      } satisfies DominoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  return { ok: false, error: 'إجراء غير مدعوم في لعبة الدومينو.' };
+}
+
+/* ============================================================================
+ * 2. SNAKES & LADDERS (الحية والدرج — السلم والثعبان 1..100)
+ * ========================================================================== */
+
+export const SNAKES_LADDERS_LADDERS: Record<number, number> = {
+  4: 25,
+  13: 46,
+  33: 49,
+  42: 63,
+  50: 69,
+  62: 81,
+  74: 92,
+};
+
+export const SNAKES_LADDERS_SNAKES: Record<number, number> = {
+  27: 5,
+  40: 3,
+  43: 18,
+  54: 31,
+  66: 45,
+  76: 58,
+  89: 53,
+  99: 41,
+};
+
+export const SNAKES_TURN_TIMEOUT_MS = 15_000;
+export const SNAKES_AUTO_ROLL_DELAY_MS = 900;
+
+export function estimateSnakesMoveAnimationMs(
+  lastMove: SnakesLaddersMoveRecord | null | undefined
+): number {
+  if (!lastMove) return 0;
+  const fromSq = lastMove.from ?? 0;
+  const landedSq = lastMove.landed ?? 0;
+  const finalSq = lastMove.finalPos ?? 0;
+  const stepsMs =
+    fromSq === 0 && finalSq === 1
+      ? 480
+      : landedSq > fromSq
+        ? (landedSq - fromSq) * 360
+        : lastMove.transitionType === 'overshoot'
+          ? 420
+          : 0;
+  const slideMs = fromSq >= 1 && landedSq !== finalSq ? 1140 : 0;
+  return Math.min(6000, 1620 + 150 + stepsMs + slideMs + 200);
+}
+
+export interface SnakesLaddersMoveRecord {
+  uid: string;
+  roll: number;
+  from: number;
+  landed: number;
+  finalPos: number;
+  transitionType: 'normal' | 'ladder' | 'snake' | 'overshoot';
+  timestamp: number;
+}
+
+export interface SnakesLaddersState {
+  positions: Record<string, number>;
+  ladders: Record<number, number>;
+  snakes: Record<number, number>;
+  lastRoll: number | null;
+  lastRollerUid: string | null;
+  lastMove: SnakesLaddersMoveRecord | null;
+  consecutiveSixes: number;
+  lastEvent: string;
+  autoPlayByUid?: Record<string, boolean>;
+  turnStartsAt?: number;
+  turnDurationMs?: number;
+  turnDeadlineAt?: number;
+}
+
+export function createSnakesLaddersGame(
+  id: string,
+  scope: GameScope,
+  host: RoomGamePlayer,
+  roomId?: string
+): RoomGameState {
+  const now = Date.now();
+  return {
+    id,
+    scope,
+    roomId,
+    gameType: 'snakes_ladders',
+    status: 'waiting',
+    hostUid: host.uid,
+    players: [{ ...host, seat: 0, color: 'red' }],
+    currentTurnUid: host.uid,
+    state: {
+      positions: { [host.uid]: 0 },
+      ladders: SNAKES_LADDERS_LADDERS,
+      snakes: SNAKES_LADDERS_SNAKES,
+      lastRoll: null,
+      lastRollerUid: null,
+      lastMove: null,
+      consecutiveSixes: 0,
+      autoPlayByUid: {},
+      lastEvent: 'بانتظار انضمام اللاعبين لسباق الحية والدرج',
+    } satisfies SnakesLaddersState as unknown as Record<string, unknown>,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function computeNextSnakesTiming(
+  now: number,
+  animMs: number,
+  nextTurnUid: string,
+  autoPlayByUid: Record<string, boolean>
+): { turnStartsAt: number; turnDurationMs: number; turnDeadlineAt: number } {
+  const isBotOrAuto =
+    nextTurnUid.startsWith('bot_practice_') || Boolean(autoPlayByUid[nextTurnUid]);
+  const turnStartsAt = now + animMs;
+  const turnDurationMs = isBotOrAuto ? SNAKES_AUTO_ROLL_DELAY_MS : SNAKES_TURN_TIMEOUT_MS;
+  return {
+    turnStartsAt,
+    turnDurationMs,
+    turnDeadlineAt: turnStartsAt + turnDurationMs,
+  };
+}
+
+export function applySnakesLaddersAction(
+  game: RoomGameState,
+  actorUid: string,
+  action: { type: string; isAuto?: boolean; enabled?: boolean }
+): GameActionResult {
+  if (game.status !== 'playing') {
+    return { ok: false, error: 'مباراة الحية والدرج ليست قيد التشغيل.' };
+  }
+
+  const st = game.state as unknown as SnakesLaddersState;
+  const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
+  if (actorIdx < 0) return { ok: false, error: 'أنت لست لاعباً في هذه الطاولة.' };
+  const actor = game.players[actorIdx];
+
+  if (action.type === 'toggle_auto') {
+    const now = Date.now();
+    const prevAuto = st.autoPlayByUid ?? {};
+    const nextEnabled =
+      typeof action.enabled === 'boolean' ? action.enabled : !Boolean(prevAuto[actorUid]);
+    const nextAutoPlay = { ...prevAuto, [actorUid]: nextEnabled };
+    let nextTurnStartsAt = st.turnStartsAt ?? now;
+    let nextTurnDurationMs = st.turnDurationMs ?? SNAKES_TURN_TIMEOUT_MS;
+    let nextTurnDeadlineAt = st.turnDeadlineAt ?? (nextTurnStartsAt + nextTurnDurationMs);
+
+    if (game.currentTurnUid === actorUid && !actorUid.startsWith('bot_practice_')) {
+      nextTurnStartsAt = Math.max(now, st.turnStartsAt ?? now);
+      nextTurnDurationMs = nextEnabled ? SNAKES_AUTO_ROLL_DELAY_MS : SNAKES_TURN_TIMEOUT_MS;
+      nextTurnDeadlineAt = nextTurnStartsAt + nextTurnDurationMs;
+    }
+
+    const eventText = nextEnabled
+      ? `فعّل ${actor.displayName} اللعب التلقائي`
+      : `عاد ${actor.displayName} للعب اليدوي`;
+
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        autoPlayByUid: nextAutoPlay,
+        turnStartsAt: nextTurnStartsAt,
+        turnDurationMs: nextTurnDurationMs,
+        turnDeadlineAt: nextTurnDeadlineAt,
+        lastEvent: eventText,
+      } satisfies SnakesLaddersState as unknown as Record<string, unknown>,
+      updatedAt: now,
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  if (game.currentTurnUid !== actorUid) {
+    return { ok: false, error: 'ليس دورك الآن.' };
+  }
   if (action.type !== 'roll') {
-    return { ok: false, error: 'إجراء غير مدعوم في لعبة الزهر.' };
+    return { ok: false, error: 'إجراء غير مدعوم في لعبة الحية والدرج.' };
   }
 
-  const st = game.state as unknown as DiceState;
-  const d1 = randomInt(1, 7);
-  const d2 = randomInt(1, 7);
-  const sum = d1 + d2;
-  let bonus = 0;
-  let bonusLabel = '';
-  let extraTurn = false;
-
-  if (d1 === d2) {
-    bonus += 5;
-    bonusLabel = 'دبل! +5 ورمية إضافية';
-    extraTurn = true;
-  } else if (sum === 7) {
-    bonus += 4;
-    bonusLabel = 'مجموع 7 الذهبي (+4)';
-  }
-  if (sum === 12) {
-    bonus += 3;
-    bonusLabel = 'ضربة 12 الملكية!';
+  const nextUid = game.players[(actorIdx + 1) % game.players.length].uid;
+  const now = Date.now();
+  const moveTs = Math.max(now, (st.lastMove?.timestamp ?? 0) + 1);
+  const nextAutoPlay: Record<string, boolean> = { ...(st.autoPlayByUid ?? {}) };
+  const isAutoRoll = Boolean(action.isAuto);
+  if (!actorUid.startsWith('bot_practice_')) {
+    nextAutoPlay[actorUid] = isAutoRoll;
   }
 
-  const gained = sum + bonus;
-  const prevScore = st.scores[actorUid] ?? 0;
-  const newScore = prevScore + gained;
-  const nextScores = { ...st.scores, [actorUid]: newScore };
+  const roll = randomInt(1, 7);
+  const currentPos = st.positions[actorUid] ?? 0;
+  const nextSixStreak = roll === 6 ? st.consecutiveSixes + 1 : 0;
 
-  const actorPlayer = game.players.find((p) => p.uid === actorUid);
-  const won = newScore >= st.targetScore;
-  const idx = game.players.findIndex((p) => p.uid === actorUid);
-  const nextIdx = (idx + 1) % game.players.length;
-  const nextTurnUid = won ? actorUid : extraTurn ? actorUid : game.players[nextIdx].uid;
+  let landed = currentPos;
+  let finalPos = currentPos;
+  let transitionType: SnakesLaddersMoveRecord['transitionType'] = 'normal';
+  let eventText = '';
+
+  if (nextSixStreak >= 3) {
+    landed = currentPos;
+    finalPos = currentPos;
+    transitionType = 'overshoot';
+    const moveRecord: SnakesLaddersMoveRecord = {
+      uid: actorUid,
+      roll,
+      from: currentPos,
+      landed,
+      finalPos,
+      transitionType,
+      timestamp: moveTs,
+    };
+    const animMs = estimateSnakesMoveAnimationMs(moveRecord);
+    const timing = computeNextSnakesTiming(now, animMs, nextUid, nextAutoPlay);
+    eventText = `${isAutoRoll ? '(تلقائي) ' : ''}${actor.displayName} رمى 6 ثلاث مرات متتالية — ينتقل الدور`;
+    const updated: RoomGameState = {
+      ...game,
+      currentTurnUid: nextUid,
+      state: {
+        ...st,
+        lastRoll: roll,
+        lastRollerUid: actorUid,
+        consecutiveSixes: 0,
+        autoPlayByUid: nextAutoPlay,
+        turnStartsAt: timing.turnStartsAt,
+        turnDurationMs: timing.turnDurationMs,
+        turnDeadlineAt: timing.turnDeadlineAt,
+        lastMove: moveRecord,
+        lastEvent: eventText,
+      } satisfies SnakesLaddersState as unknown as Record<string, unknown>,
+      updatedAt: now,
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  let enteredStartOnSix = false;
+  if (currentPos === 0) {
+    if (roll === 6) {
+      landed = 1;
+      finalPos = 1;
+      enteredStartOnSix = true;
+      eventText = `${actor.displayName} رمى 6 ووضع قطعته على البداية (1)! له رمية إضافية`;
+    } else {
+      landed = 0;
+      finalPos = 0;
+      eventText = `${actor.displayName} رمى ${roll} — يجب ظهور الرقم 6 للبدء`;
+    }
+  } else {
+    const rawTarget = currentPos + roll;
+    landed = rawTarget;
+    finalPos = rawTarget;
+
+    if (rawTarget > 100) {
+      landed = currentPos;
+      finalPos = currentPos;
+      transitionType = 'overshoot';
+      eventText = `${actor.displayName} رمى ${roll} ويحتاج ${100 - currentPos} بالضبط للوصول إلى 100`;
+    } else if (st.ladders[rawTarget]) {
+      finalPos = st.ladders[rawTarget];
+      transitionType = 'ladder';
+      eventText = `${actor.displayName} رمى ${roll} وصعد الدرج من ${rawTarget} إلى ${finalPos}!`;
+    } else if (st.snakes[rawTarget]) {
+      finalPos = st.snakes[rawTarget];
+      transitionType = 'snake';
+      eventText = `${actor.displayName} رمى ${roll} وهبط عبر الحية من ${rawTarget} إلى ${finalPos}!`;
+    } else {
+      eventText = `${actor.displayName} رمى ${roll} وتقدم إلى الخانة ${finalPos}`;
+    }
+  }
+
+  const nextPositions = { ...st.positions, [actorUid]: finalPos };
+  const won = finalPos === 100;
+  const bonusTurn = !won && roll === 6 && transitionType !== 'overshoot';
+  if (won) {
+    eventText = `وصل ${actor.displayName} إلى الخانة 100 وفاز بسباق الحية والدرج!`;
+  } else if (bonusTurn && !enteredStartOnSix) {
+    eventText += ' (رمية إضافية للـ 6!)';
+  }
+  if (isAutoRoll && !won) {
+    eventText = `لعب تلقائي · ${eventText}`;
+  }
+
+  const nextTurnUid = won ? actorUid : bonusTurn ? actorUid : nextUid;
+  const moveRecord: SnakesLaddersMoveRecord = {
+    uid: actorUid,
+    roll,
+    from: currentPos,
+    landed,
+    finalPos,
+    transitionType,
+    timestamp: moveTs,
+  };
+  const animMs = estimateSnakesMoveAnimationMs(moveRecord);
+  const timing = won
+    ? { turnStartsAt: now, turnDurationMs: 0, turnDeadlineAt: now }
+    : computeNextSnakesTiming(now, animMs, nextTurnUid, nextAutoPlay);
 
   const updated: RoomGameState = {
     ...game,
     status: won ? 'finished' : 'playing',
     currentTurnUid: nextTurnUid,
     winnerUid: won ? actorUid : undefined,
-    winnerName: won ? actorPlayer?.displayName : undefined,
+    winnerName: won ? actor.displayName : undefined,
     state: {
       ...st,
-      scores: nextScores,
-      lastRoll: [d1, d2],
+      positions: nextPositions,
+      lastRoll: roll,
       lastRollerUid: actorUid,
-      lastBonusLabel: bonusLabel,
-      streakSixes: extraTurn ? st.streakSixes + 1 : 0,
-      round: nextIdx === 0 && !extraTurn ? st.round + 1 : st.round,
-    } satisfies DiceState as unknown as Record<string, unknown>,
-    updatedAt: Date.now(),
-  };
-
-  return {
-    ok: true,
-    game: updated,
-    eventText: `${actorPlayer?.displayName ?? 'لاعب'} رمى (${d1} + ${d2}) وحقق +${gained} نقطة${bonusLabel ? ` (${bonusLabel})` : ''}`,
-  };
-}
-
-/* ============================================================================
- * 2. LUDO (اللودو الملكية)
- * ========================================================================== */
-
-const LUDO_SAFE_GLOBAL = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
-const LUDO_COLORS: Array<'red' | 'green' | 'yellow' | 'blue'> = ['red', 'green', 'yellow', 'blue'];
-const LUDO_START_OFFSETS = [0, 13, 26, 39];
-
-export interface LudoState {
-  // Each player has 4 tokens. -1 = base, 0..50 = ring progress, 51..56 = home lane, 57 = finished
-  tokens: Record<string, number[]>;
-  phase: 'await_roll' | 'await_move';
-  diceValue: number | null;
-  consecutiveSixes: number;
-  lastEvent: string;
-}
-
-export function createLudoGame(
-  id: string,
-  roomId: string,
-  host: RoomGamePlayer
-): RoomGameState {
-  const now = Date.now();
-  return {
-    id,
-    roomId,
-    gameType: 'ludo',
-    status: 'waiting',
-    hostUid: host.uid,
-    players: [{ ...host, seat: 0, color: 'red' }],
-    currentTurnUid: host.uid,
-    state: {
-      tokens: { [host.uid]: [-1, -1, -1, -1] },
-      phase: 'await_roll',
-      diceValue: null,
-      consecutiveSixes: 0,
-      lastEvent: 'بانتظار انضمام اللاعبين وبدء الجولة',
-    } satisfies LudoState as unknown as Record<string, unknown>,
-    createdAt: now,
+      consecutiveSixes: bonusTurn ? nextSixStreak : 0,
+      autoPlayByUid: nextAutoPlay,
+      turnStartsAt: timing.turnStartsAt,
+      turnDurationMs: timing.turnDurationMs,
+      turnDeadlineAt: timing.turnDeadlineAt,
+      lastMove: moveRecord,
+      lastEvent: eventText,
+    } satisfies SnakesLaddersState as unknown as Record<string, unknown>,
     updatedAt: now,
   };
-}
 
-export function getLudoLegalTokenIndices(playerTokens: number[], roll: number): number[] {
-  const indices: number[] = [];
-  for (let i = 0; i < playerTokens.length; i++) {
-    const pos = playerTokens[i];
-    if (pos === 57) continue;
-    if (pos === -1) {
-      if (roll === 6) indices.push(i);
-    } else if (pos + roll <= 57) {
-      indices.push(i);
-    }
-  }
-  return indices;
-}
-
-function toGlobalRingIndex(seatIdx: number, relPos: number): number | null {
-  if (relPos < 0 || relPos > 50) return null;
-  const offset = LUDO_START_OFFSETS[seatIdx % 4];
-  return (offset + relPos) % 52;
-}
-
-export function applyLudoAction(
-  game: RoomGameState,
-  actorUid: string,
-  action: { type: string; tokenIndex?: number }
-): GameActionResult {
-  if (game.status !== 'playing') {
-    return { ok: false, error: 'لعبة اللودو ليست قيد التشغيل.' };
-  }
-  if (game.currentTurnUid !== actorUid) {
-    return { ok: false, error: 'ليس دورك الآن.' };
-  }
-  const st = game.state as unknown as LudoState;
-  const playerIdx = game.players.findIndex((p) => p.uid === actorUid);
-  const player = game.players[playerIdx];
-  const playerTokens = [...(st.tokens[actorUid] ?? [-1, -1, -1, -1])];
-  const nextIdx = (playerIdx + 1) % game.players.length;
-  const nextUid = game.players[nextIdx].uid;
-
-  if (action.type === 'roll') {
-    if (st.phase !== 'await_roll') {
-      return { ok: false, error: 'اختر القطعة التي تريد تحريكها أولاً.' };
-    }
-    const roll = randomInt(1, 7);
-    const sixCount = roll === 6 ? st.consecutiveSixes + 1 : 0;
-    if (sixCount >= 3) {
-      const updated: RoomGameState = {
-        ...game,
-        currentTurnUid: nextUid,
-        state: {
-          ...st,
-          phase: 'await_roll',
-          diceValue: roll,
-          consecutiveSixes: 0,
-          lastEvent: `${player.displayName} حصل على ثلاثة 6 متتالية — ينتقل الدور`,
-        } satisfies LudoState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
-      };
-      return { ok: true, game: updated, eventText: (updated.state as unknown as LudoState).lastEvent };
-    }
-
-    const legal = getLudoLegalTokenIndices(playerTokens, roll);
-    if (legal.length === 0) {
-      const updated: RoomGameState = {
-        ...game,
-        currentTurnUid: nextUid,
-        state: {
-          ...st,
-          phase: 'await_roll',
-          diceValue: roll,
-          consecutiveSixes: 0,
-          lastEvent: `${player.displayName} رمى ${roll} ولا توجد حركة متاحة`,
-        } satisfies LudoState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
-      };
-      return { ok: true, game: updated, eventText: (updated.state as unknown as LudoState).lastEvent };
-    }
-
-    const updated: RoomGameState = {
-      ...game,
-      state: {
-        ...st,
-        phase: 'await_move',
-        diceValue: roll,
-        consecutiveSixes: sixCount,
-        lastEvent: `${player.displayName} رمى ${roll} — اختر قطعة للتحريك`,
-      } satisfies LudoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
-    };
-    return { ok: true, game: updated };
-  }
-
-  if (action.type === 'move_token') {
-    if (st.phase !== 'await_move' || st.diceValue === null) {
-      return { ok: false, error: 'قم برمي النرد أولاً.' };
-    }
-    const tokenIdx = Number(action.tokenIndex);
-    const roll = st.diceValue;
-    const legal = getLudoLegalTokenIndices(playerTokens, roll);
-    if (!legal.includes(tokenIdx)) {
-      return { ok: false, error: 'هذه القطعة لا يمكن تحريكها بهذا الرقم.' };
-    }
-
-    const oldPos = playerTokens[tokenIdx];
-    const newPos = oldPos === -1 ? 0 : oldPos + roll;
-    playerTokens[tokenIdx] = newPos;
-
-    const nextTokens: Record<string, number[]> = { ...st.tokens, [actorUid]: playerTokens };
-    let capturedSomeone = false;
-
-    const myGlobal = toGlobalRingIndex(player.seat, newPos);
-    if (myGlobal !== null && !LUDO_SAFE_GLOBAL.has(myGlobal)) {
-      for (const other of game.players) {
-        if (other.uid === actorUid) continue;
-        const otherTokens = [...(nextTokens[other.uid] ?? [])];
-        let changed = false;
-        for (let t = 0; t < otherTokens.length; t++) {
-          const otherGlobal = toGlobalRingIndex(other.seat, otherTokens[t]);
-          if (otherGlobal !== null && otherGlobal === myGlobal) {
-            otherTokens[t] = -1;
-            changed = true;
-            capturedSomeone = true;
-          }
-        }
-        if (changed) nextTokens[other.uid] = otherTokens;
-      }
-    }
-
-    const reachedHome = newPos === 57;
-    const won = playerTokens.every((p) => p === 57);
-    const bonusTurn = !won && (roll === 6 || capturedSomeone || reachedHome);
-    const nextTurnUid = won ? actorUid : bonusTurn ? actorUid : nextUid;
-    const eventText = won
-      ? `فاز ${player.displayName} في لعبة اللودو!`
-      : capturedSomeone
-        ? `${player.displayName} أكل قطعة خصم وحصل على رمية إضافية!`
-        : reachedHome
-          ? `${player.displayName} أدخل قطعة إلى البيت!`
-          : `${player.displayName} حرك قطعة (${roll} خطوات)`;
-
-    const updated: RoomGameState = {
-      ...game,
-      status: won ? 'finished' : 'playing',
-      currentTurnUid: nextTurnUid,
-      winnerUid: won ? actorUid : undefined,
-      winnerName: won ? player.displayName : undefined,
-      state: {
-        tokens: nextTokens,
-        phase: 'await_roll',
-        diceValue: roll,
-        consecutiveSixes: bonusTurn && roll === 6 ? st.consecutiveSixes : 0,
-        lastEvent: eventText,
-      } satisfies LudoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
-    };
-    return { ok: true, game: updated, eventText };
-  }
-
-  return { ok: false, error: 'إجراء غير صالح.' };
+  return { ok: true, game: updated, eventText };
 }
 
 /* ============================================================================
@@ -348,6 +715,8 @@ export interface ChessState {
   inCheck: 'w' | 'b' | null;
   lastMove: { from: [number, number]; to: [number, number] } | null;
   moveHistory: string[];
+  capturedByWhite?: ChessPieceCode[];
+  capturedByBlack?: ChessPieceCode[];
   outcome: 'ongoing' | 'checkmate' | 'stalemate' | 'resigned';
 }
 
@@ -366,12 +735,14 @@ function initialChessBoard(): (ChessPieceCode | null)[][] {
 
 export function createChessGame(
   id: string,
-  roomId: string,
-  host: RoomGamePlayer
+  scope: GameScope,
+  host: RoomGamePlayer,
+  roomId?: string
 ): RoomGameState {
   const now = Date.now();
   return {
     id,
+    scope,
     roomId,
     gameType: 'chess',
     status: 'waiting',
@@ -386,6 +757,8 @@ export function createChessGame(
       inCheck: null,
       lastMove: null,
       moveHistory: [],
+      capturedByWhite: [],
+      capturedByBlack: [],
       outcome: 'ongoing',
     } satisfies ChessState as unknown as Record<string, unknown>,
     createdAt: now,
@@ -412,14 +785,12 @@ function isSquareAttacked(
   targetC: number,
   byColor: 'w' | 'b'
 ): boolean {
-  // Pawn attacks
   const pawnDir = byColor === 'w' ? 1 : -1;
   for (const dc of [-1, 1]) {
     const pr = targetR + pawnDir;
     const pc = targetC + dc;
     if (inBounds(pr, pc) && board[pr][pc] === `${byColor}P`) return true;
   }
-  // Knight attacks
   const knightSteps = [
     [-2, -1], [-2, 1], [-1, -2], [-1, 2],
     [1, -2], [1, 2], [2, -1], [2, 1],
@@ -429,7 +800,6 @@ function isSquareAttacked(
     const nc = targetC + dc;
     if (inBounds(nr, nc) && board[nr][nc] === `${byColor}N`) return true;
   }
-  // King attacks
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       if (dr === 0 && dc === 0) continue;
@@ -438,7 +808,6 @@ function isSquareAttacked(
       if (inBounds(kr, kc) && board[kr][kc] === `${byColor}K`) return true;
     }
   }
-  // Rook / Queen orthogonal rays
   const ortho = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   for (const [dr, dc] of ortho) {
     let r = targetR + dr;
@@ -453,7 +822,6 @@ function isSquareAttacked(
       c += dc;
     }
   }
-  // Bishop / Queen diagonal rays
   const diag = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
   for (const [dr, dc] of diag) {
     let r = targetR + dr;
@@ -589,7 +957,12 @@ function executeBoardMove(
   from: [number, number],
   to: [number, number],
   promotion: 'Q' | 'R' | 'B' | 'N' = 'Q'
-): { board: (ChessPieceCode | null)[][]; nextEnPassant: [number, number] | null; castling: ChessCastlingRights } {
+): {
+  board: (ChessPieceCode | null)[][];
+  nextEnPassant: [number, number] | null;
+  castling: ChessCastlingRights;
+  capturedPiece: ChessPieceCode | null;
+} {
   const board = cloneBoard(st.board);
   const [fr, fc] = from;
   const [tr, tc] = to;
@@ -598,18 +971,17 @@ function executeBoardMove(
   const kind = piece[1];
   const castling = { ...st.castling };
   let nextEnPassant: [number, number] | null = null;
+  let capturedPiece: ChessPieceCode | null = board[tr][tc];
 
-  // En passant capture
   if (kind === 'P' && st.enPassant && tr === st.enPassant[0] && tc === st.enPassant[1] && !board[tr][tc]) {
+    capturedPiece = board[fr][tc];
     board[fr][tc] = null;
   }
 
-  // Double pawn push sets en passant
   if (kind === 'P' && Math.abs(tr - fr) === 2) {
     nextEnPassant = [(fr + tr) / 2, fc];
   }
 
-  // Castling rook shift
   if (kind === 'K' && Math.abs(tc - fc) === 2) {
     if (tc === 6) {
       board[tr][5] = board[tr][7];
@@ -623,12 +995,10 @@ function executeBoardMove(
   board[tr][tc] = piece;
   board[fr][fc] = null;
 
-  // Pawn promotion
   if (kind === 'P' && (tr === 0 || tr === 7)) {
     board[tr][tc] = `${color}${promotion}` as ChessPieceCode;
   }
 
-  // Update castling rights
   if (piece === 'wK') {
     castling.wK = false;
     castling.wQ = false;
@@ -646,7 +1016,7 @@ function executeBoardMove(
   if (tr === 0 && tc === 7) castling.bK = false;
   if (tr === 0 && tc === 0) castling.bQ = false;
 
-  return { board, nextEnPassant, castling };
+  return { board, nextEnPassant, castling, capturedPiece };
 }
 
 export function getLegalChessMoves(st: ChessState, r: number, c: number): Array<[number, number]> {
@@ -718,7 +1088,16 @@ export function applyChessAction(
   const nextInCheck = isKingInCheck(sim.board, nextTurnColor) ? nextTurnColor : null;
   const cols = 'abcdefgh';
   const notation = `${cols[fc]}${8 - fr}→${cols[tc]}${8 - tr}`;
-
+  const prevCapturedWhite = st.capturedByWhite ?? [];
+  const prevCapturedBlack = st.capturedByBlack ?? [];
+  const nextCapturedWhite =
+    sim.capturedPiece && st.turnColor === 'w'
+      ? [...prevCapturedWhite, sim.capturedPiece]
+      : prevCapturedWhite;
+  const nextCapturedBlack =
+    sim.capturedPiece && st.turnColor === 'b'
+      ? [...prevCapturedBlack, sim.capturedPiece]
+      : prevCapturedBlack;
   const nextState: ChessState = {
     board: sim.board,
     turnColor: nextTurnColor,
@@ -727,428 +1106,523 @@ export function applyChessAction(
     inCheck: nextInCheck,
     lastMove: { from: [fr, fc], to: [tr, tc] },
     moveHistory: [...st.moveHistory, notation],
+    capturedByWhite: nextCapturedWhite,
+    capturedByBlack: nextCapturedBlack,
     outcome: 'ongoing',
   };
 
   const oppHasMoves = hasAnyLegalChessMove(nextState);
-  let finished = false;
+  let outcome: ChessState['outcome'] = 'ongoing';
+  let status: RoomGameState['status'] = 'playing';
   let winnerUid: string | undefined;
   let winnerName: string | undefined;
+  let eventText = `${actorPlayer.displayName}: ${notation}`;
 
   if (!oppHasMoves) {
-    finished = true;
+    status = 'finished';
     if (nextInCheck) {
-      nextState.outcome = 'checkmate';
+      outcome = 'checkmate';
       winnerUid = actorUid;
       winnerName = actorPlayer.displayName;
+      eventText = `كش ملك! فاز ${actorPlayer.displayName} (${notation})`;
     } else {
-      nextState.outcome = 'stalemate';
-      winnerName = 'تعادل (Stalemate)';
+      outcome = 'stalemate';
+      eventText = `انتهت مباراة الشطرنج بالتعادل (Stalemate)`;
     }
+  } else if (nextInCheck) {
+    eventText = `كش! ${actorPlayer.displayName}: ${notation}`;
   }
 
-  const otherPlayer = game.players.find((p) => p.uid !== actorUid) ?? actorPlayer;
+  nextState.outcome = outcome;
+  const nextPlayer = game.players.find((p) => p.uid !== actorUid) ?? actorPlayer;
   const updated: RoomGameState = {
     ...game,
-    status: finished ? 'finished' : 'playing',
-    currentTurnUid: finished ? actorUid : otherPlayer.uid,
+    status,
+    currentTurnUid: status === 'finished' ? actorUid : nextPlayer.uid,
     winnerUid,
     winnerName,
     state: nextState as unknown as Record<string, unknown>,
     updatedAt: Date.now(),
   };
-
-  const eventText =
-    nextState.outcome === 'checkmate'
-      ? `كش ملك! فاز ${actorPlayer.displayName}`
-      : nextState.outcome === 'stalemate'
-        ? 'انتهت المباراة بالتعادل'
-        : nextInCheck
-          ? `${actorPlayer.displayName} لعب ${notation} (كش!)`
-          : `${actorPlayer.displayName} لعب ${notation}`;
-
   return { ok: true, game: updated, eventText };
 }
 
 /* ============================================================================
- * 4. TARNEEB (الطرنيب العربي)
+ * 4. UNO (أونو — مجموعة 108 بطاقة كاملة)
  * ========================================================================== */
 
-export type Suit = 'spades' | 'hearts' | 'diamonds' | 'clubs';
-export interface Card {
+export type UnoColor = 'red' | 'yellow' | 'green' | 'blue';
+export type UnoCardColor = UnoColor | 'wild';
+export type UnoCardValue =
+  | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'
+  | 'skip' | 'reverse' | 'draw2' | 'wild' | 'wild4';
+
+export interface UnoCard {
   id: string;
-  suit: Suit;
-  rank: number; // 2..14 (14=Ace)
+  color: UnoCardColor;
+  value: UnoCardValue;
 }
 
-export interface TarneebState {
-  phase: 'bidding' | 'choose_trump' | 'playing';
-  targetScore: number;
-  teamScores: [number, number]; // Team 0 vs Team 1
-  roundTricks: [number, number];
-  hands: Record<string, Card[]>;
-  highestBid: number;
-  bidderUid: string | null;
-  passedUids: string[];
-  trumpSuit: Suit | null;
-  currentTrick: Array<{ uid: string; card: Card }>;
-  leadSuit: Suit | null;
-  lastTrickWinnerName: string | null;
-  roundNumber: number;
+export interface UnoState {
+  hands: Record<string, UnoCard[]>;
+  handCounts?: Record<string, number>;
+  drawPile: UnoCard[];
+  drawPileCount?: number;
+  discardPile: UnoCard[];
+  topCard: UnoCard | null;
+  activeColor: UnoColor;
+  direction: 1 | -1;
+  phase: 'play_or_draw' | 'drawn_playable';
+  drawnCardId: string | null;
+  unoCalledBy: Record<string, boolean>;
+  lastEvent: string;
 }
 
-const SUITS: Suit[] = ['spades', 'hearts', 'diamonds', 'clubs'];
+const UNO_COLORS: UnoColor[] = ['red', 'yellow', 'green', 'blue'];
 
-function buildShuffledDeck(): Card[] {
-  const deck: Card[] = [];
-  for (const suit of SUITS) {
-    for (let rank = 2; rank <= 14; rank++) {
-      deck.push({ id: `${suit}_${rank}`, suit, rank });
+function buildUnoDeck(): UnoCard[] {
+  const deck: UnoCard[] = [];
+  let seq = 0;
+  for (const color of UNO_COLORS) {
+    deck.push({ id: `u_${seq++}_${color}_0`, color, value: '0' });
+    const doubled: UnoCardValue[] = [
+      '1', '2', '3', '4', '5', '6', '7', '8', '9',
+      'skip', 'reverse', 'draw2',
+    ];
+    for (const val of doubled) {
+      deck.push({ id: `u_${seq++}_${color}_${val}`, color, value: val });
+      deck.push({ id: `u_${seq++}_${color}_${val}`, color, value: val });
     }
   }
-  for (let i = deck.length - 1; i > 0; i--) {
-    const j = randomInt(0, i + 1);
-    [deck[i], deck[j]] = [deck[j], deck[i]];
+  for (let i = 0; i < 4; i++) {
+    deck.push({ id: `u_${seq++}_wild`, color: 'wild', value: 'wild' });
+    deck.push({ id: `u_${seq++}_wild4`, color: 'wild', value: 'wild4' });
   }
-  return deck;
+  return shuffleWithCrypto(deck);
 }
 
-function dealTarneebHands(players: RoomGamePlayer[]): Record<string, Card[]> {
-  const deck = buildShuffledDeck();
-  const cardsPerPlayer = players.length === 4 ? 13 : players.length === 3 ? 17 : 13;
-  const hands: Record<string, Card[]> = {};
-  players.forEach((p, idx) => {
-    const slice = deck.slice(idx * cardsPerPlayer, (idx + 1) * cardsPerPlayer);
-    slice.sort((a, b) => (a.suit === b.suit ? b.rank - a.rank : a.suit.localeCompare(b.suit)));
-    hands[p.uid] = slice;
-  });
-  return hands;
+function drawCardsFromDeck(
+  drawPile: UnoCard[],
+  discardPile: UnoCard[],
+  count: number
+): { drawn: UnoCard[]; nextDrawPile: UnoCard[]; nextDiscardPile: UnoCard[] } {
+  let pool = [...drawPile];
+  let discard = [...discardPile];
+  const drawn: UnoCard[] = [];
+
+  for (let i = 0; i < count; i++) {
+    if (pool.length === 0 && discard.length > 1) {
+      const top = discard[discard.length - 1];
+      const recycled = shuffleWithCrypto(discard.slice(0, -1));
+      pool = recycled;
+      discard = [top];
+    }
+    const card = pool.shift();
+    if (card) drawn.push(card);
+  }
+  return { drawn, nextDrawPile: pool, nextDiscardPile: discard };
 }
 
-export function createTarneebGame(
+function dealUnoMatch(players: RoomGamePlayer[]): {
+  hands: Record<string, UnoCard[]>;
+  drawPile: UnoCard[];
+  discardPile: UnoCard[];
+  topCard: UnoCard;
+  activeColor: UnoColor;
+} {
+  const deck = buildUnoDeck();
+  const hands: Record<string, UnoCard[]> = {};
+  let cursor = 0;
+  for (const p of players) {
+    hands[p.uid] = deck.slice(cursor, cursor + 7);
+    cursor += 7;
+  }
+  const remaining = deck.slice(cursor);
+  // Start with a numbered colored card so opening turn is intuitive
+  const startIdx = remaining.findIndex(
+    (c) => c.color !== 'wild' && /^[0-9]$/.test(c.value)
+  );
+  const pickedIdx = startIdx >= 0 ? startIdx : 0;
+  const topCard = remaining[pickedIdx];
+  const drawPile = remaining.filter((_, i) => i !== pickedIdx);
+  const activeColor: UnoColor =
+    topCard.color === 'wild' ? 'red' : topCard.color;
+
+  return {
+    hands,
+    drawPile,
+    discardPile: [topCard],
+    topCard,
+    activeColor,
+  };
+}
+
+export function isUnoCardPlayable(
+  card: UnoCard,
+  topCard: UnoCard | null,
+  activeColor: UnoColor
+): boolean {
+  if (card.color === 'wild') return true;
+  if (card.color === activeColor) return true;
+  if (topCard && card.value === topCard.value) return true;
+  return false;
+}
+
+function unoColorArabic(color: UnoColor): string {
+  switch (color) {
+    case 'red':
+      return 'الأحمر';
+    case 'yellow':
+      return 'الأصفر';
+    case 'green':
+      return 'الأخضر';
+    case 'blue':
+      return 'الأزرق';
+  }
+}
+
+export function createUnoGame(
   id: string,
-  roomId: string,
-  host: RoomGamePlayer
+  scope: GameScope,
+  host: RoomGamePlayer,
+  roomId?: string
 ): RoomGameState {
   const now = Date.now();
   return {
     id,
+    scope,
     roomId,
-    gameType: 'tarneeb',
+    gameType: 'uno',
     status: 'waiting',
     hostUid: host.uid,
-    players: [{ ...host, seat: 0, team: 0 }],
+    players: [{ ...host, seat: 0, color: 'red' }],
     currentTurnUid: host.uid,
     state: {
-      phase: 'bidding',
-      targetScore: 31,
-      teamScores: [0, 0],
-      roundTricks: [0, 0],
-      hands: {},
-      highestBid: 0,
-      bidderUid: null,
-      passedUids: [],
-      trumpSuit: null,
-      currentTrick: [],
-      leadSuit: null,
-      lastTrickWinnerName: null,
-      roundNumber: 1,
-    } satisfies TarneebState as unknown as Record<string, unknown>,
+      hands: { [host.uid]: [] },
+      handCounts: { [host.uid]: 0 },
+      drawPile: [],
+      drawPileCount: 108,
+      discardPile: [],
+      topCard: null,
+      activeColor: 'red',
+      direction: 1,
+      phase: 'play_or_draw',
+      drawnCardId: null,
+      unoCalledBy: {},
+      lastEvent: 'بانتظار انضمام اللاعبين لبدء جولة أونو',
+    } satisfies UnoState as unknown as Record<string, unknown>,
     createdAt: now,
     updatedAt: now,
   };
 }
 
-export function applyTarneebAction(
+function stepUnoPlayerIndex(
+  currentIdx: number,
+  playerCount: number,
+  direction: 1 | -1,
+  steps = 1
+): number {
+  return (currentIdx + direction * steps + playerCount * 8) % playerCount;
+}
+
+export function applyUnoAction(
   game: RoomGameState,
   actorUid: string,
-  action: { type: string; bid?: number; suit?: Suit; cardId?: string }
+  action: {
+    type: string;
+    cardId?: string;
+    chosenColor?: UnoColor;
+    targetUid?: string;
+  }
 ): GameActionResult {
   if (game.status !== 'playing') {
-    return { ok: false, error: 'جولة الطرنيب ليست قيد اللعب.' };
+    return { ok: false, error: 'مباراة أونو ليست قيد التشغيل.' };
   }
+  const st = game.state as unknown as UnoState;
+  const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
+  if (actorIdx < 0) return { ok: false, error: 'أنت لست لاعباً في هذه الطاولة.' };
+  const actor = game.players[actorIdx];
+
+  // Any participant can call UNO or catch someone with 1 card who forgot!
+  if (action.type === 'call_uno') {
+    const myHand = st.hands[actorUid] ?? [];
+    if (myHand.length > 2) {
+      return { ok: false, error: 'يمكن إعلان أونو عندما يتبقى لديك بطاقة أو بطاقتان فقط.' };
+    }
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        unoCalledBy: { ...st.unoCalledBy, [actorUid]: true },
+        lastEvent: `${actor.displayName} أعلن: أونو!`,
+      } satisfies UnoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText: `${actor.displayName} صاح أونو!` };
+  }
+
+  if (action.type === 'catch_uno') {
+    const targetUid = action.targetUid;
+    if (!targetUid || targetUid === actorUid) {
+      return { ok: false, error: 'اختر لاعباً آخر للتحقق منه.' };
+    }
+    const targetPlayer = game.players.find((p) => p.uid === targetUid);
+    const targetHand = st.hands[targetUid] ?? [];
+    if (!targetPlayer || targetHand.length !== 1 || st.unoCalledBy[targetUid]) {
+      return { ok: false, error: 'هذا اللاعب لا ينطبق عليه عقاب نسيان أونو.' };
+    }
+    const drawRes = drawCardsFromDeck(st.drawPile, st.discardPile, 2);
+    const nextHands = {
+      ...st.hands,
+      [targetUid]: [...targetHand, ...drawRes.drawn],
+    };
+    const eventText = `${actor.displayName} كشف ${targetPlayer.displayName} (نسي أونو!) — سحب بطاقتين عقوبة`;
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        hands: nextHands,
+        drawPile: drawRes.nextDrawPile,
+        drawPileCount: drawRes.nextDrawPile.length,
+        discardPile: drawRes.nextDiscardPile,
+        unoCalledBy: { ...st.unoCalledBy, [targetUid]: false },
+        lastEvent: eventText,
+      } satisfies UnoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
   if (game.currentTurnUid !== actorUid) {
     return { ok: false, error: 'ليس دورك الآن.' };
   }
 
-  const st = game.state as unknown as TarneebState;
-  const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
-  const actor = game.players[actorIdx];
+  const myHand = [...(st.hands[actorUid] ?? [])];
 
-  if (st.phase === 'bidding') {
-    if (action.type === 'pass') {
-      const passedUids = Array.from(new Set([...st.passedUids, actorUid]));
-      const activeBidders = game.players.filter((p) => !passedUids.includes(p.uid));
-
-      // If everyone passed with no bid -> default 7 to host
-      if (activeBidders.length === 0 && !st.bidderUid) {
-        const chosenBidder = game.players[0].uid;
-        const updated: RoomGameState = {
-          ...game,
-          currentTurnUid: chosenBidder,
-          state: {
-            ...st,
-            phase: 'choose_trump',
-            highestBid: 7,
-            bidderUid: chosenBidder,
-            passedUids,
-          } satisfies TarneebState as unknown as Record<string, unknown>,
-          updatedAt: Date.now(),
-        };
-        return { ok: true, game: updated, eventText: 'الجميع مرّر — تم اعتماد طلب 7 تلقائياً' };
-      }
-
-      if (activeBidders.length === 1 && st.bidderUid && activeBidders[0].uid === st.bidderUid) {
-        const updated: RoomGameState = {
-          ...game,
-          currentTurnUid: st.bidderUid,
-          state: {
-            ...st,
-            phase: 'choose_trump',
-            passedUids,
-          } satisfies TarneebState as unknown as Record<string, unknown>,
-          updatedAt: Date.now(),
-        };
-        return { ok: true, game: updated, eventText: 'انتهت المزايدة — حان وقت اختيار الطرنيب' };
-      }
-
-      // Advance to next non-passed player
-      let nextPlayer = game.players[(actorIdx + 1) % game.players.length];
-      for (let step = 1; step <= game.players.length; step++) {
-        const cand = game.players[(actorIdx + step) % game.players.length];
-        if (!passedUids.includes(cand.uid)) {
-          nextPlayer = cand;
-          break;
-        }
-      }
+  if (action.type === 'draw_card') {
+    if (st.phase === 'drawn_playable') {
+      return { ok: false, error: 'لقد سحبت بطاقة صالحة للعب؛ العبها أو اختر تمرير.' };
+    }
+    const drawRes = drawCardsFromDeck(st.drawPile, st.discardPile, 1);
+    if (drawRes.drawn.length === 0) {
+      const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, st.direction, 1);
       const updated: RoomGameState = {
         ...game,
-        currentTurnUid: nextPlayer.uid,
+        currentTurnUid: game.players[nextIdx].uid,
         state: {
           ...st,
-          passedUids,
-        } satisfies TarneebState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
-      };
-      return { ok: true, game: updated, eventText: `${actor.displayName} قال: بس (تمرير)` };
-    }
-
-    if (action.type === 'bid') {
-      const bid = Number(action.bid);
-      if (!Number.isInteger(bid) || bid < 7 || bid > 13) {
-        return { ok: false, error: 'الطلب يجب أن يكون بين 7 و 13.' };
-      }
-      if (bid <= st.highestBid) {
-        return { ok: false, error: `يجب أن يكون الطلب أعلى من ${st.highestBid}.` };
-      }
-      if (bid === 13) {
-        const updated: RoomGameState = {
-          ...game,
-          currentTurnUid: actorUid,
-          state: {
-            ...st,
-            phase: 'choose_trump',
-            highestBid: 13,
-            bidderUid: actorUid,
-          } satisfies TarneebState as unknown as Record<string, unknown>,
-          updatedAt: Date.now(),
-        };
-        return { ok: true, game: updated, eventText: `${actor.displayName} طلب 13 (كبّوت)!` };
-      }
-
-      let nextPlayer = game.players[(actorIdx + 1) % game.players.length];
-      for (let step = 1; step <= game.players.length; step++) {
-        const cand = game.players[(actorIdx + step) % game.players.length];
-        if (!st.passedUids.includes(cand.uid)) {
-          nextPlayer = cand;
-          break;
-        }
-      }
-
-      const updated: RoomGameState = {
-        ...game,
-        currentTurnUid: nextPlayer.uid,
-        state: {
-          ...st,
-          highestBid: bid,
-          bidderUid: actorUid,
-        } satisfies TarneebState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
-      };
-      return { ok: true, game: updated, eventText: `${actor.displayName} طلب ${bid}` };
-    }
-    return { ok: false, error: 'أنت في مرحلة المزايدة حالياً.' };
-  }
-
-  if (st.phase === 'choose_trump') {
-    if (action.type !== 'set_trump' || !action.suit || !SUITS.includes(action.suit)) {
-      return { ok: false, error: 'اختر نوع الطرنيب الصحيح.' };
-    }
-    const updated: RoomGameState = {
-      ...game,
-      currentTurnUid: actorUid,
-      state: {
-        ...st,
-        phase: 'playing',
-        trumpSuit: action.suit,
-      } satisfies TarneebState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
-    };
-    return { ok: true, game: updated, eventText: `${actor.displayName} اختار الطرنيب` };
-  }
-
-  if (st.phase === 'playing') {
-    if (action.type !== 'play_card' || !action.cardId) {
-      return { ok: false, error: 'اختر ورقة صالحة للعب.' };
-    }
-    const hand = st.hands[actorUid] ?? [];
-    const card = hand.find((c) => c.id === action.cardId);
-    if (!card) {
-      return { ok: false, error: 'هذه الورقة ليست في يدك.' };
-    }
-    if (st.leadSuit && card.suit !== st.leadSuit && hand.some((c) => c.suit === st.leadSuit)) {
-      return { ok: false, error: 'يجب اتباع نوع الورقة المطروحة أولاً.' };
-    }
-
-    const nextHand = hand.filter((c) => c.id !== card.id);
-    const nextHands = { ...st.hands, [actorUid]: nextHand };
-    const nextTrick = [...st.currentTrick, { uid: actorUid, card }];
-    const leadSuit = st.leadSuit ?? card.suit;
-
-    if (nextTrick.length < game.players.length) {
-      const nextUid = game.players[(actorIdx + 1) % game.players.length].uid;
-      const updated: RoomGameState = {
-        ...game,
-        currentTurnUid: nextUid,
-        state: {
-          ...st,
-          hands: nextHands,
-          currentTrick: nextTrick,
-          leadSuit,
-        } satisfies TarneebState as unknown as Record<string, unknown>,
+          phase: 'play_or_draw',
+          drawnCardId: null,
+          lastEvent: `${actor.displayName} لم يجد أوراقاً للسحب ومرر الدور`,
+        } satisfies UnoState as unknown as Record<string, unknown>,
         updatedAt: Date.now(),
       };
       return { ok: true, game: updated };
     }
 
-    // Evaluate completed trick
-    let winningEntry = nextTrick[0];
-    for (const entry of nextTrick.slice(1)) {
-      const isTrump = entry.card.suit === st.trumpSuit;
-      const winIsTrump = winningEntry.card.suit === st.trumpSuit;
-      if (isTrump && !winIsTrump) {
-        winningEntry = entry;
-      } else if (isTrump === winIsTrump && entry.card.suit === winningEntry.card.suit) {
-        if (entry.card.rank > winningEntry.card.rank) {
-          winningEntry = entry;
+    const drawnCard = drawRes.drawn[0];
+    const nextHands = { ...st.hands, [actorUid]: [...myHand, drawnCard] };
+    const nextUnoMap = { ...st.unoCalledBy, [actorUid]: false };
+
+    if (isUnoCardPlayable(drawnCard, st.topCard, st.activeColor)) {
+      const updated: RoomGameState = {
+        ...game,
+        state: {
+          ...st,
+          hands: nextHands,
+          drawPile: drawRes.nextDrawPile,
+          drawPileCount: drawRes.nextDrawPile.length,
+          discardPile: drawRes.nextDiscardPile,
+          phase: 'drawn_playable',
+          drawnCardId: drawnCard.id,
+          unoCalledBy: nextUnoMap,
+          lastEvent: `${actor.displayName} سحب بطاقة صالحة للعب`,
+        } satisfies UnoState as unknown as Record<string, unknown>,
+        updatedAt: Date.now(),
+      };
+      return { ok: true, game: updated };
+    }
+
+    const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, st.direction, 1);
+    const eventText = `${actor.displayName} سحب بطاقة وانتقل الدور`;
+    const updated: RoomGameState = {
+      ...game,
+      currentTurnUid: game.players[nextIdx].uid,
+      state: {
+        ...st,
+        hands: nextHands,
+        drawPile: drawRes.nextDrawPile,
+        drawPileCount: drawRes.nextDrawPile.length,
+        discardPile: drawRes.nextDiscardPile,
+        phase: 'play_or_draw',
+        drawnCardId: null,
+        unoCalledBy: nextUnoMap,
+        lastEvent: eventText,
+      } satisfies UnoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  if (action.type === 'pass_turn') {
+    if (st.phase !== 'drawn_playable') {
+      return { ok: false, error: 'اسحب بطاقة أولاً قبل تمرير الدور.' };
+    }
+    const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, st.direction, 1);
+    const updated: RoomGameState = {
+      ...game,
+      currentTurnUid: game.players[nextIdx].uid,
+      state: {
+        ...st,
+        phase: 'play_or_draw',
+        drawnCardId: null,
+        lastEvent: `${actor.displayName} احتفظ بالبطاقة ومرر الدور`,
+      } satisfies UnoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated };
+  }
+
+  if (action.type === 'play_card') {
+    const cardIdx = myHand.findIndex((c) => c.id === action.cardId);
+    if (cardIdx < 0) return { ok: false, error: 'البطاقة غير موجودة في يدك.' };
+    const card = myHand[cardIdx];
+    if (st.phase === 'drawn_playable' && st.drawnCardId && card.id !== st.drawnCardId) {
+      return { ok: false, error: 'بعد السحب يمكنك لعب البطاقة المسحوبة فقط أو التمرير.' };
+    }
+    if (!isUnoCardPlayable(card, st.topCard, st.activeColor)) {
+      return { ok: false, error: 'هذه البطاقة لا تطابق اللون أو الرمز الحالي.' };
+    }
+
+    let nextColor: UnoColor = st.activeColor;
+    if (card.color === 'wild') {
+      if (!action.chosenColor || !UNO_COLORS.includes(action.chosenColor)) {
+        return { ok: false, error: 'اختر اللون الجديد لبطاقة الجوكر.' };
+      }
+      nextColor = action.chosenColor;
+    } else {
+      nextColor = card.color;
+    }
+
+    myHand.splice(cardIdx, 1);
+    const nextHands: Record<string, UnoCard[]> = { ...st.hands, [actorUid]: myHand };
+    let nextDrawPile = [...st.drawPile];
+    let nextDiscardPile = [...st.discardPile, card];
+    let nextDirection: 1 | -1 = st.direction;
+    let stepCount = 1;
+    let extraNote = '';
+
+    const won = myHand.length === 0;
+    if (!won) {
+      if (card.value === 'reverse') {
+        if (game.players.length === 2) {
+          stepCount = 2; // In 2-player UNO, Reverse acts like Skip
+          extraNote = ' (عكس/دور إضافي)';
+        } else {
+          nextDirection = st.direction === 1 ? -1 : 1;
+          extraNote = ' (تم عكس الاتجاه)';
         }
+      } else if (card.value === 'skip') {
+        stepCount = 2;
+        extraNote = ' (تخطي اللاعب التالي)';
+      } else if (card.value === 'draw2') {
+        const victimIdx = stepUnoPlayerIndex(actorIdx, game.players.length, nextDirection, 1);
+        const victim = game.players[victimIdx];
+        const penalty = drawCardsFromDeck(nextDrawPile, nextDiscardPile, 2);
+        nextDrawPile = penalty.nextDrawPile;
+        nextDiscardPile = penalty.nextDiscardPile;
+        nextHands[victim.uid] = [...(nextHands[victim.uid] ?? []), ...penalty.drawn];
+        stepCount = 2;
+        extraNote = ` (${victim.displayName} سحب +2)`;
+      } else if (card.value === 'wild4') {
+        const victimIdx = stepUnoPlayerIndex(actorIdx, game.players.length, nextDirection, 1);
+        const victim = game.players[victimIdx];
+        const penalty = drawCardsFromDeck(nextDrawPile, nextDiscardPile, 4);
+        nextDrawPile = penalty.nextDrawPile;
+        nextDiscardPile = penalty.nextDiscardPile;
+        nextHands[victim.uid] = [...(nextHands[victim.uid] ?? []), ...penalty.drawn];
+        stepCount = 2;
+        extraNote = ` (${victim.displayName} سحب +4 واللون ${unoColorArabic(nextColor)})`;
+      } else if (card.value === 'wild') {
+        extraNote = ` (اللون الآن ${unoColorArabic(nextColor)})`;
       }
     }
 
-    const winnerPlayer = game.players.find((p) => p.uid === winningEntry.uid)!;
-    const winnerTeam = winnerPlayer.team ?? (winnerPlayer.seat % 2);
-    const roundTricks: [number, number] = [...st.roundTricks] as [number, number];
-    roundTricks[winnerTeam] += 1;
+    const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, nextDirection, stepCount);
+    const nextUnoMap = {
+      ...st.unoCalledBy,
+      [actorUid]: myHand.length === 1 ? Boolean(st.unoCalledBy[actorUid]) : false,
+    };
 
-    const handEmpty = Object.values(nextHands).every((h) => h.length === 0);
-    if (!handEmpty) {
-      const updated: RoomGameState = {
-        ...game,
-        currentTurnUid: winnerPlayer.uid,
-        state: {
-          ...st,
-          hands: nextHands,
-          roundTricks,
-          currentTrick: [],
-          leadSuit: null,
-          lastTrickWinnerName: winnerPlayer.displayName,
-        } satisfies TarneebState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
-      };
-      return {
-        ok: true,
-        game: updated,
-        eventText: `${winnerPlayer.displayName} حصد الأكلة`,
-      };
-    }
+    const eventText = won
+      ? `أفرغ ${actor.displayName} جميع أوراقه وفاز بمباراة أونو!`
+      : `${actor.displayName} لعب [${card.value}]${extraNote}`;
 
-    // End of round scoring
-    const bidderPlayer = game.players.find((p) => p.uid === st.bidderUid) ?? game.players[0];
-    const bidderTeam = bidderPlayer.team ?? (bidderPlayer.seat % 2);
-    const oppTeam = bidderTeam === 0 ? 1 : 0;
-    const teamScores: [number, number] = [...st.teamScores] as [number, number];
-    if (roundTricks[bidderTeam] >= st.highestBid) {
-      teamScores[bidderTeam] += roundTricks[bidderTeam];
-    } else {
-      teamScores[bidderTeam] -= st.highestBid;
-      teamScores[oppTeam] += roundTricks[oppTeam];
-    }
-
-    const matchFinished =
-      teamScores[0] >= st.targetScore || teamScores[1] >= st.targetScore;
-
-    if (matchFinished) {
-      const winTeamIdx = teamScores[0] >= teamScores[1] ? 0 : 1;
-      const teamWinner = game.players.find((p) => (p.team ?? p.seat % 2) === winTeamIdx);
-      const updated: RoomGameState = {
-        ...game,
-        status: 'finished',
-        currentTurnUid: teamWinner?.uid ?? actorUid,
-        winnerUid: teamWinner?.uid,
-        winnerName: `الفريق ${winTeamIdx + 1} (${teamWinner?.displayName ?? ''})`,
-        state: {
-          ...st,
-          teamScores,
-          roundTricks,
-          hands: nextHands,
-          currentTrick: [],
-          leadSuit: null,
-          lastTrickWinnerName: winnerPlayer.displayName,
-        } satisfies TarneebState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
-      };
-      return {
-        ok: true,
-        game: updated,
-        eventText: `انتهت مباراة الطرنيب بفوز ${updated.winnerName}!`,
-      };
-    }
-
-    // Deal fresh round
-    const nextHandsRound = dealTarneebHands(game.players);
     const updated: RoomGameState = {
       ...game,
-      currentTurnUid: game.players[0].uid,
+      status: won ? 'finished' : 'playing',
+      currentTurnUid: won ? actorUid : game.players[nextIdx].uid,
+      winnerUid: won ? actorUid : undefined,
+      winnerName: won ? actor.displayName : undefined,
       state: {
         ...st,
-        phase: 'bidding',
-        teamScores,
-        roundTricks: [0, 0],
-        hands: nextHandsRound,
-        highestBid: 0,
-        bidderUid: null,
-        passedUids: [],
-        trumpSuit: null,
-        currentTrick: [],
-        leadSuit: null,
-        lastTrickWinnerName: winnerPlayer.displayName,
-        roundNumber: st.roundNumber + 1,
-      } satisfies TarneebState as unknown as Record<string, unknown>,
+        hands: nextHands,
+        drawPile: nextDrawPile,
+        drawPileCount: nextDrawPile.length,
+        discardPile: nextDiscardPile,
+        topCard: card,
+        activeColor: nextColor,
+        direction: nextDirection,
+        phase: 'play_or_draw',
+        drawnCardId: null,
+        unoCalledBy: nextUnoMap,
+        lastEvent: eventText,
+      } satisfies UnoState as unknown as Record<string, unknown>,
       updatedAt: Date.now(),
     };
-    return {
-      ok: true,
-      game: updated,
-      eventText: `انتهت الجولة — النتيجة: فريق 1 (${teamScores[0]}) / فريق 2 (${teamScores[1]})`,
-    };
+    return { ok: true, game: updated, eventText };
   }
 
-  return { ok: false, error: 'مرحلة غير صالحة.' };
+  return { ok: false, error: 'إجراء غير مدعوم في لعبة أونو.' };
 }
 
 /* ============================================================================
  * UNIFIED MATCH LIFECYCLE HELPERS
  * ========================================================================== */
+
+export function createGameSession(
+  id: string,
+  gameType: RoomGameType,
+  host: RoomGamePlayer,
+  options?: {
+    scope?: GameScope;
+    roomId?: string;
+    visibility?: 'public' | 'friends' | 'private';
+    invitedUids?: string[];
+  }
+): RoomGameState {
+  const scope: GameScope = options?.scope ?? (options?.roomId ? 'room' : 'online');
+  let base: RoomGameState;
+  switch (gameType) {
+    case 'domino':
+      base = createDominoGame(id, scope, host, options?.roomId);
+      break;
+    case 'snakes_ladders':
+      base = createSnakesLaddersGame(id, scope, host, options?.roomId);
+      break;
+    case 'chess':
+      base = createChessGame(id, scope, host, options?.roomId);
+      break;
+    case 'uno':
+      base = createUnoGame(id, scope, host, options?.roomId);
+      break;
+  }
+  return {
+    ...base,
+    visibility: options?.visibility,
+    invitedUids: options?.invitedUids,
+  };
+}
 
 export function createRoomGame(
   id: string,
@@ -1156,16 +1630,7 @@ export function createRoomGame(
   gameType: RoomGameType,
   host: RoomGamePlayer
 ): RoomGameState {
-  switch (gameType) {
-    case 'dice':
-      return createDiceGame(id, roomId, host);
-    case 'ludo':
-      return createLudoGame(id, roomId, host);
-    case 'chess':
-      return createChessGame(id, roomId, host);
-    case 'tarneeb':
-      return createTarneebGame(id, roomId, host);
-  }
+  return createGameSession(id, gameType, host, { scope: 'room', roomId });
 }
 
 export function joinRoomGame(
@@ -1173,7 +1638,7 @@ export function joinRoomGame(
   player: RoomGamePlayer
 ): GameActionResult {
   if (game.status !== 'waiting') {
-    return { ok: false, error: 'بدأت اللعبة بالفعل.' };
+    return { ok: false, error: 'بدأت المباراة بالفعل.' };
   }
   if (game.players.some((p) => p.uid === player.uid)) {
     return { ok: true, game };
@@ -1187,21 +1652,21 @@ export function joinRoomGame(
   const color =
     game.gameType === 'chess'
       ? 'black'
-      : game.gameType === 'ludo' || game.gameType === 'dice'
-        ? LUDO_COLORS[seat % 4]
-        : undefined;
-  const team = game.gameType === 'tarneeb' ? seat % 2 : undefined;
+      : PLAYER_COLORS[seat % PLAYER_COLORS.length];
 
-  const newPlayer: RoomGamePlayer = { ...player, seat, color, team };
+  const newPlayer: RoomGamePlayer = { ...player, seat, color };
   const nextPlayers = [...game.players, newPlayer];
   const nextState = { ...game.state };
 
-  if (game.gameType === 'dice') {
-    const st = nextState as unknown as DiceState;
-    nextState.scores = { ...st.scores, [player.uid]: 0 };
-  } else if (game.gameType === 'ludo') {
-    const st = nextState as unknown as LudoState;
-    nextState.tokens = { ...st.tokens, [player.uid]: [-1, -1, -1, -1] };
+  if (game.gameType === 'snakes_ladders') {
+    const st = nextState as unknown as SnakesLaddersState;
+    nextState.positions = { ...st.positions, [player.uid]: 0 };
+  } else if (game.gameType === 'domino') {
+    const st = nextState as unknown as DominoState;
+    nextState.hands = { ...st.hands, [player.uid]: [] };
+  } else if (game.gameType === 'uno') {
+    const st = nextState as unknown as UnoState;
+    nextState.hands = { ...st.hands, [player.uid]: [] };
   }
 
   return {
@@ -1221,25 +1686,68 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
     return { ok: false, error: 'منشئ الطاولة فقط يمكنه بدء اللعب.' };
   }
   if (game.status !== 'waiting') {
-    return { ok: false, error: 'بدأت اللعبة بالفعل.' };
+    return { ok: false, error: 'بدأت المباراة بالفعل.' };
   }
   if (game.players.length < 2) {
     return { ok: false, error: 'يلزم انضمام لاعبين اثنين على الأقل لبدء المباراة.' };
   }
 
   let nextState = { ...game.state };
-  if (game.gameType === 'tarneeb') {
-    const st = nextState as unknown as TarneebState;
+  let firstTurnUid = game.players[0].uid;
+
+  if (game.gameType === 'domino') {
+    const st = nextState as unknown as DominoState;
+    const dealt = dealDominoRound(game.players);
+    firstTurnUid = dealt.starterUid;
+    const starterName =
+      game.players.find((p) => p.uid === firstTurnUid)?.displayName ?? game.players[0].displayName;
     nextState = {
       ...st,
-      phase: 'bidding',
-      hands: dealTarneebHands(game.players),
+      hands: dealt.hands,
+      boneyard: dealt.boneyard,
+      boneyardCount: dealt.boneyard.length,
+      chain: [],
+      leftEnd: null,
+      rightEnd: null,
+      consecutivePasses: 0,
+      lastEvent: `بدأت الدومينو! يبدأ ${starterName}`,
     } as unknown as Record<string, unknown>;
-  } else if (game.gameType === 'ludo') {
-    const st = nextState as unknown as LudoState;
+  } else if (game.gameType === 'snakes_ladders') {
+    const st = nextState as unknown as SnakesLaddersState;
+    const positions: Record<string, number> = {};
+    for (const p of game.players) positions[p.uid] = 0;
+    const startNow = Date.now();
+    const firstIsBot = firstTurnUid.startsWith('bot_practice_');
+    const turnDurationMs = firstIsBot ? SNAKES_AUTO_ROLL_DELAY_MS : SNAKES_TURN_TIMEOUT_MS;
     nextState = {
       ...st,
-      lastEvent: `بدأت لعبة اللودو! دور ${game.players[0].displayName}`,
+      positions,
+      lastRoll: null,
+      lastRollerUid: null,
+      lastMove: null,
+      consecutiveSixes: 0,
+      autoPlayByUid: {},
+      turnStartsAt: startNow,
+      turnDurationMs,
+      turnDeadlineAt: startNow + turnDurationMs,
+      lastEvent: `بدأ سباق الحية والدرج! دور ${game.players[0].displayName}`,
+    } as unknown as Record<string, unknown>;
+  } else if (game.gameType === 'uno') {
+    const st = nextState as unknown as UnoState;
+    const dealt = dealUnoMatch(game.players);
+    nextState = {
+      ...st,
+      hands: dealt.hands,
+      drawPile: dealt.drawPile,
+      drawPileCount: dealt.drawPile.length,
+      discardPile: dealt.discardPile,
+      topCard: dealt.topCard,
+      activeColor: dealt.activeColor,
+      direction: 1,
+      phase: 'play_or_draw',
+      drawnCardId: null,
+      unoCalledBy: {},
+      lastEvent: `بدأت جولة أونو! دور ${game.players[0].displayName}`,
     } as unknown as Record<string, unknown>;
   }
 
@@ -1248,7 +1756,7 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
     game: {
       ...game,
       status: 'playing',
-      currentTurnUid: game.players[0].uid,
+      currentTurnUid: firstTurnUid,
       state: nextState,
       updatedAt: Date.now(),
     },
@@ -1262,12 +1770,20 @@ export function applyGameAction(
   action: Record<string, unknown>
 ): GameActionResult {
   switch (game.gameType) {
-    case 'dice':
-      return applyDiceAction(game, actorUid, { type: String(action.type || '') });
-    case 'ludo':
-      return applyLudoAction(game, actorUid, {
+    case 'domino':
+      return applyDominoAction(game, actorUid, {
         type: String(action.type || ''),
-        tokenIndex: action.tokenIndex !== undefined ? Number(action.tokenIndex) : undefined,
+        tileId: action.tileId ? String(action.tileId) : undefined,
+        side:
+          action.side === 'left' || action.side === 'right'
+            ? action.side
+            : undefined,
+      });
+    case 'snakes_ladders':
+      return applySnakesLaddersAction(game, actorUid, {
+        type: String(action.type || ''),
+        isAuto: Boolean(action.isAuto),
+        enabled: typeof action.enabled === 'boolean' ? action.enabled : undefined,
       });
     case 'chess':
       return applyChessAction(game, actorUid, {
@@ -1276,33 +1792,63 @@ export function applyGameAction(
         to: action.to as [number, number] | undefined,
         promotion: action.promotion as 'Q' | 'R' | 'B' | 'N' | undefined,
       });
-    case 'tarneeb':
-      return applyTarneebAction(game, actorUid, {
+    case 'uno':
+      return applyUnoAction(game, actorUid, {
         type: String(action.type || ''),
-        bid: action.bid !== undefined ? Number(action.bid) : undefined,
-        suit: action.suit as Suit | undefined,
         cardId: action.cardId ? String(action.cardId) : undefined,
+        chosenColor: UNO_COLORS.includes(action.chosenColor as UnoColor)
+          ? (action.chosenColor as UnoColor)
+          : undefined,
+        targetUid: action.targetUid ? String(action.targetUid) : undefined,
       });
   }
 }
 
 export function sanitizeGameForViewer(game: RoomGameState, viewerUid: string): RoomGameState {
-  if (game.gameType !== 'tarneeb') return game;
-  const st = game.state as unknown as TarneebState;
-  const handCounts: Record<string, number> = {};
-  const visibleHands: Record<string, Card[]> = {};
-  for (const [uid, cards] of Object.entries(st.hands ?? {})) {
-    handCounts[uid] = cards.length;
-    if (uid === viewerUid || game.status === 'finished') {
-      visibleHands[uid] = cards;
+  if (game.gameType === 'domino') {
+    const st = game.state as unknown as DominoState;
+    const handCounts: Record<string, number> = {};
+    const visibleHands: Record<string, DominoTile[]> = {};
+    for (const [uid, tiles] of Object.entries(st.hands ?? {})) {
+      handCounts[uid] = tiles.length;
+      if (uid === viewerUid || game.status === 'finished') {
+        visibleHands[uid] = tiles;
+      }
     }
+    return {
+      ...game,
+      state: {
+        ...st,
+        hands: visibleHands,
+        handCounts,
+        boneyard: [],
+        boneyardCount: st.boneyard?.length ?? st.boneyardCount ?? 0,
+      } as unknown as Record<string, unknown>,
+    };
   }
-  return {
-    ...game,
-    state: {
-      ...st,
-      hands: visibleHands,
-      handCounts,
-    } as unknown as Record<string, unknown>,
-  };
+
+  if (game.gameType === 'uno') {
+    const st = game.state as unknown as UnoState;
+    const handCounts: Record<string, number> = {};
+    const visibleHands: Record<string, UnoCard[]> = {};
+    for (const [uid, cards] of Object.entries(st.hands ?? {})) {
+      handCounts[uid] = cards.length;
+      if (uid === viewerUid || game.status === 'finished') {
+        visibleHands[uid] = cards;
+      }
+    }
+    return {
+      ...game,
+      state: {
+        ...st,
+        hands: visibleHands,
+        handCounts,
+        drawPile: [],
+        drawPileCount: st.drawPile?.length ?? st.drawPileCount ?? 0,
+        discardPile: st.topCard ? [st.topCard] : [],
+      } as unknown as Record<string, unknown>,
+    };
+  }
+
+  return game;
 }
