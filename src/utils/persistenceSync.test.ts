@@ -193,3 +193,46 @@ test('gift and room upload URL extraction and base64 chunk reassembly preserve b
   );
   assert.equal(reassembled, sample);
 });
+
+test('seed rooms and hydrated room snapshots reset stale listener counts and occupied seats', () => {
+  for (const r of INITIAL_ROOMS) {
+    assert.equal(r.listenerCount, 0);
+    assert.equal(r.listeners.length, 0);
+    assert.equal(r.seats.some((s) => Boolean(s.occupiedByUid)), false);
+  }
+
+  const staleSnapshot: VoiceRoom = {
+    ...INITIAL_ROOMS[0],
+    id: 'room_stale_snapshot',
+    listenerCount: 99,
+    listeners: [
+      {
+        uid: 'u_stale',
+        displayName: 'مستخدم قديم',
+        handle: 'stale',
+        avatarUrl: '',
+        bio: '',
+        coins: 0,
+        totalGiftsSent: 0,
+        totalGiftsReceived: 0,
+        level: 1,
+      },
+    ],
+    seats: [
+      {
+        seatIndex: 0,
+        occupiedByUid: 'u_stale',
+        displayName: 'مستخدم قديم',
+        avatarUrl: '',
+        isMuted: false,
+        isLocked: false,
+      },
+    ],
+  };
+
+  const merged = mergeRoomsSnapshots({}, [staleSnapshot], [], new Set());
+  assert.equal(merged.rooms['room_stale_snapshot'].listenerCount, 0);
+  assert.equal(merged.rooms['room_stale_snapshot'].listeners.length, 0);
+  assert.equal(merged.rooms['room_stale_snapshot'].seats[0].occupiedByUid, '');
+});
+

@@ -292,18 +292,59 @@ class SawtnaStore {
     this.idempotencySet = new Set(this.data.idempotencyKeys);
   }
 
+  private clearRoomPresence(room: VoiceRoom): boolean {
+    let changed = false;
+    if (room.listeners.length > 0 || room.listenerCount !== 0) {
+      room.listeners = [];
+      room.listenerCount = 0;
+      changed = true;
+    }
+    room.seats = room.seats.map((s) => {
+      if (!s.occupiedByUid) return s;
+      changed = true;
+      return {
+        ...s,
+        occupiedByUid: '',
+        displayName: '',
+        avatarUrl: '',
+        isMuted: true,
+        isSpeaking: false,
+        isHost: false,
+        isModerator: false,
+        isPrimaryOwner: false,
+        audioStatus: 'disconnected',
+      };
+    });
+    if (room.members) {
+      room.members = room.members.map((m) =>
+        m.audioStatus !== 'disconnected' ? { ...m, audioStatus: 'disconnected' } : m
+      );
+    }
+    return changed;
+  }
+
   private normalizeRoom(room: VoiceRoom): VoiceRoom {
     const seatMin = getInitialRoomProgressForSeats(room.maxSeats || 8);
     const existingXp = typeof room.roomXp === 'number' ? room.roomXp : room.giftCoinsTotal ?? 0;
     const effectiveXp = Math.max(seatMin.roomXp, existingXp);
     const levelInfo = calculateRoomLevelFromXp(effectiveXp);
+    const uniqueListeners: UserProfile[] = [];
+    const seen = new Set<string>();
+    for (const l of room.listeners ?? []) {
+      if (l?.uid && !seen.has(l.uid)) {
+        seen.add(l.uid);
+        uniqueListeners.push(l);
+      }
+    }
     return {
       ...room,
+      listeners: uniqueListeners,
+      listenerCount: uniqueListeners.length,
       roomLevel: room.roomLevel ? Math.max(room.roomLevel, levelInfo.level) : levelInfo.level,
       roomXp: effectiveXp,
       maxListeners:
         room.maxListeners ??
-        Math.max(levelInfo.maxListenersAllowed, (room.listenerCount ?? 0) + 10),
+        Math.max(levelInfo.maxListenersAllowed, uniqueListeners.length + 10),
       micAccessMode: room.micAccessMode ?? 'open',
       isPermanent: room.isPermanent ?? true,
     };
@@ -392,6 +433,15 @@ class SawtnaStore {
       }
     }
     parsed.activeGameIdByRoom = nextActiveByRoom;
+    for (const room of Object.values(parsed.rooms)) {
+      this.clearRoomPresence(room);
+    }
+    for (const user of Object.values(parsed.users)) {
+      if (user.currentRoomId) {
+        user.currentRoomId = null;
+        user.currentRoomTitle = null;
+      }
+    }
     return parsed;
   }
 
@@ -605,8 +655,17 @@ class SawtnaStore {
   }
 
   private decorateRoom(room: VoiceRoom): VoiceRoom {
+    const uniqueListeners: UserProfile[] = [];
+    const seen = new Set<string>();
+    for (const l of room.listeners ?? []) {
+      if (l?.uid && !seen.has(l.uid)) {
+        seen.add(l.uid);
+        uniqueListeners.push(this.decorateUser(l));
+      }
+    }
     return {
       ...room,
+      listenerCount: uniqueListeners.length,
       seats: room.seats.map((s) =>
         s.occupiedByUid
           ? { ...s, isPrimaryOwner: this.isPrimaryAdmin(s.occupiedByUid) }
@@ -616,7 +675,7 @@ class SawtnaStore {
         ...m,
         isPrimaryOwner: this.isPrimaryAdmin(m.uid),
       })),
-      listeners: room.listeners.map((l) => this.decorateUser(l)),
+      listeners: uniqueListeners,
     };
   }
 
@@ -1178,28 +1237,10 @@ class SawtnaStore {
       micAccessMode: payload.micAccessMode === 'request_only' ? 'request_only' : 'open',
       isPermanent: true,
       status: 'live',
-      listenerCount: 1,
+      listenerCount: 0,
       giftCoinsTotal: 0,
-      seats: buildEmptySeats(
-        maxSeats,
-        this.isTrialDemoUser(host.uid)
-          ? []
-          : [
-              {
-                seatIndex: 0,
-                occupiedByUid: host.uid,
-                displayName: host.displayName,
-                avatarUrl: host.avatarUrl,
-                isMuted: false,
-                isLocked: false,
-                isSpeaking: false,
-                isHost: true,
-                charmCoins: 0,
-                audioStatus: 'disconnected',
-              },
-            ]
-      ),
-      listeners: [host],
+      seats: buildEmptySeats(maxSeats),
+      listeners: [],
       members: [
         {
           uid: host.uid,
@@ -1316,8 +1357,8 @@ class SawtnaStore {
 
     if (!room.listeners.some((l) => l.uid === uid)) {
       room.listeners = [user, ...room.listeners.filter((l) => l.uid !== uid)];
-      room.listenerCount += 1;
     }
+    room.listenerCount = room.listeners.length;
 
     room.members = room.members ?? [];
     const existingMember = room.members.find((m) => m.uid === uid);
@@ -1356,11 +1397,8 @@ class SawtnaStore {
     if (!room) return {};
     const user = this.data.users[uid];
 
-    const hadListener = room.listeners.some((l) => l.uid === uid);
     room.listeners = room.listeners.filter((l) => l.uid !== uid);
-    if (hadListener) {
-      room.listenerCount = Math.max(0, room.listenerCount - 1);
-    }
+    room.listenerCount = room.listeners.length;
 
     room.seats = room.seats.map((s) =>
       s.occupiedByUid === uid
@@ -1398,6 +1436,94 @@ class SawtnaStore {
 
     this.scheduleSave();
     return { room, leaveMessage };
+  }
+
+  syncRoomsPresence(activeUidsByRoom: Map<string, Set<string>>): string[] {
+    const changedRoomIds: string[] = [];
+    const activeRoomByUid = new Map<string, string>();
+
+    for (const room of Object.values(this.data.rooms)) {
+      const activeSet = activeUidsByRoom.get(room.id) ?? new Set<string>();
+      for (const uid of activeSet) {
+        activeRoomByUid.set(uid, room.id);
+      }
+
+      const prevListenerUids = room.listeners.map((l) => l.uid);
+      const nextListeners: UserProfile[] = [];
+      const seen = new Set<string>();
+
+      for (const l of room.listeners) {
+        if (activeSet.has(l.uid) && !seen.has(l.uid)) {
+          seen.add(l.uid);
+          nextListeners.push(this.data.users[l.uid] ?? l);
+        }
+      }
+      for (const uid of activeSet) {
+        if (!seen.has(uid)) {
+          const u = this.data.users[uid];
+          if (u) {
+            seen.add(uid);
+            nextListeners.push(u);
+          }
+        }
+      }
+
+      let roomChanged =
+        room.listenerCount !== nextListeners.length ||
+        prevListenerUids.length !== nextListeners.length ||
+        prevListenerUids.some((uid, idx) => nextListeners[idx]?.uid !== uid);
+
+      room.listeners = nextListeners;
+      room.listenerCount = nextListeners.length;
+
+      room.seats = room.seats.map((s) => {
+        if (s.occupiedByUid && !activeSet.has(s.occupiedByUid)) {
+          roomChanged = true;
+          return {
+            ...s,
+            occupiedByUid: '',
+            displayName: '',
+            avatarUrl: '',
+            isMuted: true,
+            isSpeaking: false,
+            isHost: false,
+            isModerator: false,
+            isPrimaryOwner: false,
+            audioStatus: 'disconnected',
+          };
+        }
+        return s;
+      });
+
+      if (room.members) {
+        room.members = room.members.map((m) =>
+          !activeSet.has(m.uid) && m.audioStatus !== 'disconnected'
+            ? { ...m, audioStatus: 'disconnected' }
+            : m
+        );
+      }
+
+      if (roomChanged) {
+        changedRoomIds.push(room.id);
+      }
+    }
+
+    for (const user of Object.values(this.data.users)) {
+      const liveRoomId = activeRoomByUid.get(user.uid) ?? null;
+      if (liveRoomId) {
+        const liveRoom = this.data.rooms[liveRoomId];
+        user.currentRoomId = liveRoomId;
+        user.currentRoomTitle = liveRoom?.title ?? null;
+      } else if (user.currentRoomId) {
+        user.currentRoomId = null;
+        user.currentRoomTitle = null;
+      }
+    }
+
+    if (changedRoomIds.length > 0) {
+      this.scheduleSave();
+    }
+    return changedRoomIds;
   }
 
   updateAudioStatus(roomId: string, uid: string, audioStatus: AudioConnectionStatus): VoiceRoom | undefined {
@@ -1993,6 +2119,9 @@ class SawtnaStore {
     if (patch.status === 'ended' || patch.status === 'live') {
       if (!isOwnerOrAdmin) return { ok: false, error: 'مالك الغرفة فقط يمكنه فتح أو إغلاق الغرفة.' };
       room.status = patch.status;
+      if (patch.status === 'ended') {
+        this.clearRoomPresence(room);
+      }
     }
 
     this.persistNow();
@@ -3489,30 +3618,12 @@ class SawtnaStore {
             avatarUrl: r.hostAvatar || '',
           });
         }
-        const host = this.data.users[r.hostId];
         const hydratedRoom: VoiceRoom = {
           ...r,
           maxSeats: clampedSeats,
           seats: buildEmptySeats(
             clampedSeats,
-            Array.isArray(r.seats) && r.seats.length > 0
-              ? r.seats
-              : host
-                ? [
-                    {
-                      seatIndex: 0,
-                      occupiedByUid: host.uid,
-                      displayName: host.displayName,
-                      avatarUrl: host.avatarUrl,
-                      isMuted: false,
-                      isLocked: false,
-                      isSpeaking: false,
-                      isHost: true,
-                      charmCoins: 0,
-                      audioStatus: 'disconnected',
-                    },
-                  ]
-                : []
+            Array.isArray(r.seats) && r.seats.length > 0 ? r.seats : []
           ),
           listeners: Array.isArray(r.listeners) ? r.listeners : [],
           members: Array.isArray(r.members) ? r.members : [],

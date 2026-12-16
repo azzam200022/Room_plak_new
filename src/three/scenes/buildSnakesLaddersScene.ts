@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import type { RoomGameState } from '../../types';
 import {
   createContactShadowTexture,
-  createDieFaceTexture,
   createRectShadowTexture,
   createRoundedBoxGeometry,
 } from '../proceduralAssets';
@@ -35,8 +34,22 @@ const TOKEN_COLORS: Record<string, number> = {
   blue: 0x3b82f6,
 };
 
-function squareToBoardXY(sq: number): [number, number] {
-  if (sq <= 0) return [-3.75, 5.55];
+const START_DOCK_CENTER_X = -3.48;
+const START_DOCK_CENTER_Z = 5.66;
+const START_DOCK_SLOT_OFFSETS: Array<[number, number]> = [
+  [-0.92, 0.2],
+  [-0.31, 0.2],
+  [0.31, 0.2],
+  [0.92, 0.2],
+];
+
+function startDockSlotXY(slotIndex: number): [number, number] {
+  const [dx, dz] = START_DOCK_SLOT_OFFSETS[slotIndex % START_DOCK_SLOT_OFFSETS.length];
+  return [START_DOCK_CENTER_X + dx, START_DOCK_CENTER_Z + dz];
+}
+
+function squareToBoardXY(sq: number, slotIndex = 0): [number, number] {
+  if (sq <= 0) return startDockSlotXY(slotIndex);
   const clamped = Math.min(100, Math.max(1, sq));
   const idx = clamped - 1;
   const rowFromBottom = Math.floor(idx / 10);
@@ -121,7 +134,7 @@ function createBoardTexture(
   snakes: Record<number, number>,
   maxAnisotropy: number
 ): THREE.CanvasTexture {
-  const key = `snl_indigo_v2:${JSON.stringify(ladders)}:${JSON.stringify(snakes)}:${maxAnisotropy}`;
+  const key = `snl_indigo_v3_checker:${JSON.stringify(ladders)}:${JSON.stringify(snakes)}:${maxAnisotropy}`;
   const cached = boardTexCache.get(key);
   if (cached) return cached;
 
@@ -132,7 +145,7 @@ function createBoardTexture(
   const tileSize = 102.4;
 
   // Deep nocturnal board gutter background
-  ctx.fillStyle = '#111632';
+  ctx.fillStyle = '#0e132d';
   ctx.fillRect(0, 0, 1024, 1024);
 
   for (let sq = 1; sq <= 100; sq++) {
@@ -144,30 +157,24 @@ function createBoardTexture(
 
     const px = col * tileSize;
     const py = visualRow * tileSize;
-    const pad = 4;
+    const pad = 3.5;
     const cellW = tileSize - pad * 2;
 
     const isLadderStart = Boolean(ladders[sq]);
     const isSnakeStart = Boolean(snakes[sq]);
     const isAlt = (rowFromBottom + col) % 2 === 0;
 
-    // Rounded indigo tile card
+    // Distinct dark-blue / slate checkerboard contrast for effortless eye tracking
     const grad = ctx.createLinearGradient(px, py, px, py + tileSize);
     if (sq === 100 || sq === 1) {
-      grad.addColorStop(0, '#2c295c');
-      grad.addColorStop(1, '#1c1d45');
-    } else if (isLadderStart) {
-      grad.addColorStop(0, '#263468');
-      grad.addColorStop(1, '#1b244b');
-    } else if (isSnakeStart) {
-      grad.addColorStop(0, '#2b2458');
-      grad.addColorStop(1, '#1d1b42');
+      grad.addColorStop(0, '#32306b');
+      grad.addColorStop(1, '#1e204b');
     } else if (isAlt) {
-      grad.addColorStop(0, '#242c5c');
-      grad.addColorStop(1, '#1b2249');
+      grad.addColorStop(0, isLadderStart ? '#2b3d75' : isSnakeStart ? '#312c6a' : '#2a3569');
+      grad.addColorStop(1, isLadderStart ? '#1f2b56' : isSnakeStart ? '#221f4e' : '#1f2854');
     } else {
-      grad.addColorStop(0, '#1e2550');
-      grad.addColorStop(1, '#161c3d');
+      grad.addColorStop(0, isLadderStart ? '#1d2b57' : isSnakeStart ? '#231f4c' : '#181f42');
+      grad.addColorStop(1, isLadderStart ? '#141d3f' : isSnakeStart ? '#181538' : '#111633');
     }
 
     ctx.fillStyle = grad;
@@ -175,25 +182,25 @@ function createBoardTexture(
     ctx.roundRect(px + pad, py + pad, cellW, cellW, 12);
     ctx.fill();
 
-    // Soft bevel highlight border (or glowing gold border on Start / Finish)
+    // Crisp bevel border
     if (sq === 100 || sq === 1) {
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 4;
     } else {
-      ctx.strokeStyle = 'rgba(148, 163, 255, 0.22)';
+      ctx.strokeStyle = isAlt ? 'rgba(165, 180, 252, 0.28)' : 'rgba(129, 140, 248, 0.16)';
       ctx.lineWidth = 1.6;
     }
     ctx.beginPath();
     ctx.roundRect(px + pad, py + pad, cellW, cellW, 12);
     ctx.stroke();
 
-    // Subtle decorative corner cloud/stars matching reference aesthetic
+    // Subtle decorative corner accents
     if (isSnakeStart || sq === 93 || sq === 61 || sq === 4) {
-      drawCloudAccent(ctx, px + tileSize * 0.72, py + tileSize * 0.24, 0.9);
-      drawCloudAccent(ctx, px + tileSize * 0.28, py + tileSize * 0.8, 0.75);
+      drawCloudAccent(ctx, px + tileSize * 0.72, py + tileSize * 0.28, 0.82);
+      drawCloudAccent(ctx, px + tileSize * 0.28, py + tileSize * 0.8, 0.72);
     } else if (isLadderStart || sq === 31 || sq === 71 || sq === 28) {
-      drawStar(ctx, px + tileSize * 0.82, py + tileSize * 0.22, 7, 3.2, 'rgba(251, 191, 36, 0.85)');
-      drawStar(ctx, px + tileSize * 0.22, py + tileSize * 0.78, 5, 2.3, 'rgba(251, 191, 36, 0.55)');
+      drawStar(ctx, px + tileSize * 0.8, py + tileSize * 0.26, 6.5, 3, 'rgba(251, 191, 36, 0.85)');
+      drawStar(ctx, px + tileSize * 0.24, py + tileSize * 0.78, 5, 2.2, 'rgba(251, 191, 36, 0.52)');
     }
 
     if (sq === 100) {
@@ -210,22 +217,175 @@ function createBoardTexture(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('البداية', px + tileSize * 0.5, py + tileSize * 0.78);
-    } else {
-      ctx.save();
-      ctx.shadowColor = 'rgba(4, 7, 22, 0.75)';
-      ctx.shadowBlur = 4;
-      ctx.shadowOffsetY = 2;
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 31px "Cairo", "IBM Plex Sans Arabic", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(sq), px + tileSize * 0.5, py + tileSize * 0.5);
-      ctx.restore();
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.userData.cached = true;
+  boardTexCache.set(key, tex);
+  return tex;
+}
+
+function createBoardNumbersOverlayTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const key = `snl_numbers_corner_overlay_v1:${maxAnisotropy}`;
+  const cached = boardTexCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const tileSize = 102.4;
+
+  ctx.clearRect(0, 0, 1024, 1024);
+
+  for (let sq = 2; sq <= 99; sq++) {
+    const idx = sq - 1;
+    const rowFromBottom = Math.floor(idx / 10);
+    const colInRow = idx % 10;
+    const col = rowFromBottom % 2 === 0 ? colInRow : 9 - colInRow;
+    const visualRow = 9 - rowFromBottom;
+
+    const px = col * tileSize;
+    const py = visualRow * tileSize;
+
+    // Place each number cleanly in the top-left corner so center stays clear for snakes/ladders/pawns
+    const tx = px + 11;
+    const ty = py + 9;
+
+    ctx.save();
+    ctx.font = '900 24px "Cairo", "IBM Plex Sans Arabic", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+
+    // Dark drop shadow + crisp dark stroke so numbers stay 100% readable over bright snakes & ladders
+    ctx.shadowColor = 'rgba(4, 6, 20, 0.95)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 2;
+    ctx.lineWidth = 6.5;
+    ctx.strokeStyle = 'rgba(7, 10, 28, 0.96)';
+    ctx.strokeText(String(sq), tx, ty);
+
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(String(sq), tx, ty);
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.userData.cached = true;
+  boardTexCache.set(key, tex);
+  return tex;
+}
+
+function createStartDockTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const key = `snl_start_dock_v1:${maxAnisotropy}`;
+  const cached = boardTexCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#262d62');
+  grad.addColorStop(1, '#161b40');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 496, 240, 28);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 496, 240, 28);
+  ctx.stroke();
+
+  // Inner header strip for "الانطلاق"
+  ctx.fillStyle = 'rgba(15, 23, 52, 0.75)';
+  ctx.beginPath();
+  ctx.roundRect(22, 18, 468, 56, 16);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(22, 18, 468, 56, 16);
+  ctx.stroke();
+
+  drawStar(ctx, 162, 46, 11, 5, '#fbbf24');
+  drawStar(ctx, 350, 46, 11, 5, '#fbbf24');
+
+  ctx.fillStyle = '#fde68a';
+  ctx.font = '900 32px "Cairo", "IBM Plex Sans Arabic", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('الانطلاق', 256, 48);
+
+  // 4 neat circular pawn bay slots
+  const slotXPositions = [88, 200, 312, 424];
+  for (const sx of slotXPositions) {
+    ctx.fillStyle = 'rgba(10, 14, 34, 0.55)';
+    ctx.beginPath();
+    ctx.arc(sx, 162, 40, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(165, 180, 252, 0.32)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(sx, 162, 40, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.userData.cached = true;
+  boardTexCache.set(key, tex);
+  return tex;
+}
+
+function createSnakeScaleTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const key = `snl_snake_scales_v1:${maxAnisotropy}`;
+  const cached = boardTexCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(0, 0, 256, 128);
+
+  // Subtle alternating bands + diamond dorsal markings modulated by bodyColor
+  for (let x = 0; x < 256; x += 32) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.fillRect(x, 0, 12, 128);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(x + 22, 18);
+    ctx.lineTo(x + 30, 64);
+    ctx.lineTo(x + 22, 110);
+    ctx.lineTo(x + 14, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 1);
   tex.anisotropy = maxAnisotropy;
   tex.userData.cached = true;
   boardTexCache.set(key, tex);
@@ -293,7 +453,8 @@ function build3DSnake(
   tailSq: number,
   bodyColor: number,
   bellyAccent: number,
-  headColor: number
+  headColor: number,
+  scaleTex: THREE.CanvasTexture
 ): THREE.Group {
   const g = new THREE.Group();
   const [x1, z1] = squareToBoardXY(headSq);
@@ -317,9 +478,10 @@ function build3DSnake(
   }
 
   const curve = new THREE.CatmullRomCurve3(pts);
-  const bodyGeo = new THREE.TubeGeometry(curve, 44, 0.095, 14, false);
+  const bodyGeo = new THREE.TubeGeometry(curve, 44, 0.098, 14, false);
   const bodyMat = new THREE.MeshPhysicalMaterial({
     color: bodyColor,
+    map: scaleTex,
     roughness: 0.24,
     metalness: 0.08,
     clearcoat: 0.58,
@@ -329,18 +491,19 @@ function build3DSnake(
   body.castShadow = true;
   g.add(body);
 
-  // Tapered tail tip + glossy spine spots
+  // Tapered tail tip + glossy spine bands
   const bandMat = new THREE.MeshPhysicalMaterial({
     color: bellyAccent,
-    roughness: 0.28,
-    metalness: 0.1,
-    clearcoat: 0.45,
+    roughness: 0.26,
+    metalness: 0.12,
+    clearcoat: 0.48,
   });
-  for (let i = 1; i <= 6; i++) {
-    const t = i / 7;
+  for (let i = 1; i <= 7; i++) {
+    const t = i / 8;
     const pt = curve.getPoint(t);
-    const radius = 0.112 * (1 - t * 0.32);
+    const radius = 0.114 * (1 - t * 0.34);
     const spot = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 12), bandMat);
+    spot.scale.set(1.08, 0.85, 1.08);
     spot.position.copy(pt);
     g.add(spot);
   }
@@ -354,9 +517,9 @@ function build3DSnake(
   );
   g.add(tailCap);
 
-  // Expressive sculpted friendly snake head + white sclera & dark pupils + tongue
+  // Expressive sculpted friendly snake head + prominent sclera, pupils & eye catchlights
   const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.185, 18, 16),
+    new THREE.SphereGeometry(0.2, 20, 18),
     new THREE.MeshPhysicalMaterial({
       color: headColor,
       roughness: 0.2,
@@ -364,32 +527,37 @@ function build3DSnake(
       clearcoat: 0.65,
     })
   );
-  head.scale.set(1.16, 0.78, 1.32);
-  head.position.copy(pts[0]).setY(0.24);
+  head.scale.set(1.18, 0.82, 1.32);
+  head.position.copy(pts[0]).setY(0.25);
   head.lookAt(pts[1]);
   head.castShadow = true;
   g.add(head);
 
   const scleraMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.18,
+    roughness: 0.14,
     metalness: 0.02,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.12,
   });
   const pupilMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.15,
+    color: 0x090d1a,
+    roughness: 0.1,
   });
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   for (const side of [-1, 1]) {
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), scleraMat);
-    sclera.position.set(side * 0.085, 0.075, -0.055);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.029, 8, 8), pupilMat);
-    pupil.position.set(side * 0.095, 0.082, -0.092);
-    head.add(sclera, pupil);
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 12), scleraMat);
+    sclera.position.set(side * 0.095, 0.088, -0.052);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 10), pupilMat);
+    pupil.position.set(side * 0.105, 0.098, -0.098);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), glintMat);
+    glint.position.set(side * 0.092, 0.114, -0.116);
+    head.add(sclera, pupil, glint);
   }
 
   const tongueMat = new THREE.MeshBasicMaterial({ color: 0xfb7185 });
-  const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.012, 0.15), tongueMat);
-  tongue.position.set(0, -0.025, -0.19);
+  const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.014, 0.16), tongueMat);
+  tongue.position.set(0, -0.025, -0.2);
   head.add(tongue);
 
   return g;
@@ -468,7 +636,52 @@ export function buildSnakesLaddersScene(
   );
   boardMesh.position.y = 0.05;
   boardMesh.receiveShadow = true;
+  boardMesh.renderOrder = 0;
   group.add(boardMesh);
+
+  // Dedicated "الانطلاق" starting dock beside Square 1 ("البداية")
+  const startDockShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 1.8),
+    new THREE.MeshBasicMaterial({
+      map: rectShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.85,
+    })
+  );
+  startDockShadow.rotation.x = -Math.PI / 2;
+  startDockShadow.position.set(START_DOCK_CENTER_X, -0.438, START_DOCK_CENTER_Z + 0.05);
+  group.add(startDockShadow);
+
+  const startDockBase = new THREE.Mesh(
+    createRoundedBoxGeometry(2.85, 0.44, 1.32, 0.24, 4),
+    new THREE.MeshStandardMaterial({
+      color: 0x1a2048,
+      roughness: 0.36,
+      metalness: 0.26,
+      envMapIntensity: 0.7,
+    })
+  );
+  startDockBase.position.set(START_DOCK_CENTER_X, -0.21, START_DOCK_CENTER_Z);
+  startDockBase.castShadow = true;
+  startDockBase.receiveShadow = true;
+  group.add(startDockBase);
+
+  const startDockTex = createStartDockTexture(options.maxAnisotropy);
+  const startDockTop = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.68, 1.18),
+    new THREE.MeshStandardMaterial({
+      map: startDockTex,
+      roughness: 0.36,
+      metalness: 0.1,
+      envMapIntensity: 0.5,
+    })
+  );
+  startDockTop.rotation.x = -Math.PI / 2;
+  startDockTop.position.set(START_DOCK_CENTER_X, 0.038, START_DOCK_CENTER_Z);
+  startDockTop.receiveShadow = true;
+  startDockTop.renderOrder = 2;
+  group.add(startDockTop);
 
   // Warm golden-honey wooden ladders
   const ladderRailMat = new THREE.MeshStandardMaterial({
@@ -485,7 +698,8 @@ export function buildSnakesLaddersScene(
     group.add(build3DLadder(Number(fromStr), toSq, ladderRailMat, ladderRungMat));
   }
 
-  // Vibrant glossy colorful snakes matching reference palette
+  // Vibrant glossy patterned snakes with expressive eyes
+  const snakeScaleTex = createSnakeScaleTexture(options.maxAnisotropy);
   const snakePalette: Array<[number, number, number]> = [
     [0xef4444, 0xf97316, 0xe11d48], // Coral-red & tangerine
     [0x22c55e, 0x86efac, 0x16a34a], // Emerald-lime green
@@ -494,8 +708,24 @@ export function buildSnakesLaddersScene(
   ];
   Object.entries(snakes).forEach(([headStr, tailSq], idx) => {
     const [bodyCol, bellyCol, headCol] = snakePalette[idx % snakePalette.length];
-    group.add(build3DSnake(Number(headStr), tailSq, bodyCol, bellyCol, headCol));
+    group.add(build3DSnake(Number(headStr), tailSq, bodyCol, bellyCol, headCol, snakeScaleTex));
   });
+
+  // Elevated transparent corner-numbers layer rendered strictly ABOVE snakes & ladders, below pawns
+  const numbersOverlayTex = createBoardNumbersOverlayTexture(options.maxAnisotropy);
+  const numbersOverlayMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(9.0, 9.0),
+    new THREE.MeshBasicMaterial({
+      map: numbersOverlayTex,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    })
+  );
+  numbersOverlayMesh.rotation.x = -Math.PI / 2;
+  numbersOverlayMesh.position.y = 0.095;
+  numbersOverlayMesh.renderOrder = 10;
+  group.add(numbersOverlayMesh);
 
   // Player Pawn Tokens + smooth movement tracking
   const positions = st.positions ?? {};
@@ -520,9 +750,9 @@ export function buildSnakesLaddersScene(
     const seenAtSq = squareCounts.get(sq) ?? 0;
     squareCounts.set(sq, seenAtSq + 1);
 
-    const [bx, bz] = squareToBoardXY(sq);
+    const [bx, bz] = squareToBoardXY(sq, idx);
     const offsetAngle = (seenAtSq * Math.PI) / 2;
-    const offsetDist = seenAtSq === 0 && sq > 0 ? 0 : 0.23;
+    const offsetDist = sq === 0 || (seenAtSq === 0 && sq > 0) ? 0 : 0.23;
     const px = bx + Math.cos(offsetAngle) * offsetDist;
     const pz = bz + Math.sin(offsetAngle) * offsetDist;
 
@@ -552,19 +782,23 @@ export function buildSnakesLaddersScene(
     );
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.008;
+    shadow.renderOrder = 8;
 
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.14, 22), goldMat);
     base.position.y = 0.07;
     base.castShadow = true;
+    base.renderOrder = 20;
     const pillar = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.44, 22), mat);
     pillar.position.y = 0.34;
     pillar.castShadow = true;
+    pillar.renderOrder = 20;
     const crown = new THREE.Mesh(new THREE.SphereGeometry(0.135, 18, 16), mat);
     crown.position.y = 0.58;
     crown.castShadow = true;
+    crown.renderOrder = 20;
 
     token.add(shadow, base, pillar, crown);
-    const targetY = sq === 0 ? -0.44 : 0.095;
+    const targetY = sq === 0 ? 0.042 : 0.095;
     token.position.set(px, targetY, pz);
 
     if (p.uid === game.currentTurnUid && game.status === 'playing') {
@@ -579,8 +813,8 @@ export function buildSnakesLaddersScene(
       const fromSq = st.lastMove.from;
       const landedSq = st.lastMove.landed;
       const finalSq = st.lastMove.finalPos;
-      const [fx, fz] = squareToBoardXY(fromSq);
-      const fromPos = new THREE.Vector3(fx, fromSq === 0 ? -0.44 : 0.095, fz);
+      const [fx, fz] = squareToBoardXY(fromSq, idx);
+      const fromPos = new THREE.Vector3(fx, fromSq === 0 ? 0.042 : 0.095, fz);
       const toPos = new THREE.Vector3(px, targetY, pz);
       const segments: WalkSegment[] = [];
 
@@ -595,7 +829,7 @@ export function buildSnakesLaddersScene(
         let curPos = fromPos.clone();
         for (let stepSq = fromSq + 1; stepSq <= landedSq; stepSq++) {
           const isFinalTarget = stepSq === landedSq && landedSq === finalSq;
-          const [sx, sz] = squareToBoardXY(stepSq);
+          const [sx, sz] = squareToBoardXY(stepSq, idx);
           const nextPos = isFinalTarget ? toPos.clone() : new THREE.Vector3(sx, 0.095, sz);
           segments.push({
             from: curPos,
@@ -641,211 +875,22 @@ export function buildSnakesLaddersScene(
     }
   });
 
-  // Interactive 3D Die on a centered pedestal directly below the board + slow smooth tumble
-  const dieX = 0;
-  const dieZ = 5.6;
-
-  const dieShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.2, 2.2),
-    new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.72,
-    })
-  );
-  dieShadow.rotation.x = -Math.PI / 2;
-  dieShadow.position.set(dieX, -0.442, dieZ);
-  group.add(dieShadow);
-
-  const diePad = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.92, 1.02, 0.08, 32),
-    new THREE.MeshStandardMaterial({
-      color: 0x161b3d,
-      roughness: 0.34,
-      metalness: 0.32,
-    })
-  );
-  diePad.position.set(dieX, -0.41, dieZ);
-  diePad.receiveShadow = true;
-  diePad.userData.gameAction = { kind: 'snakes_roll' };
-  group.add(diePad);
-  clickables.push(diePad);
-
-  const diePadTrack = new THREE.Mesh(
-    new THREE.TorusGeometry(0.91, 0.032, 12, 64),
-    new THREE.MeshStandardMaterial({
-      color: 0x1b234a,
-      roughness: 0.44,
-      metalness: 0.36,
-    })
-  );
-  diePadTrack.rotation.x = Math.PI / 2;
-  diePadTrack.position.set(dieX, -0.372, dieZ);
-  group.add(diePadTrack);
-
-  const countdownUniforms = {
-    uProgress: { value: 1.0 },
-    uTime: { value: 0.0 },
-    uIsAuto: { value: 0.0 },
-  };
-  const countdownMat = new THREE.ShaderMaterial({
-    uniforms: countdownUniforms,
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-      void main() {
-        vUv = uv;
-        vWorldNormal = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uProgress;
-      uniform float uTime;
-      uniform float uIsAuto;
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-
-      void main() {
-        if (uProgress <= 0.002) {
-          discard;
-        }
-        float angle01 = fract(vUv.x + 0.25);
-        float startEdge = 1.0 - clamp(uProgress, 0.0, 1.0);
-        if (angle01 < startEdge) {
-          discard;
-        }
-        float light = 0.68 + 0.32 * max(vWorldNormal.y, 0.2);
-        vec3 baseGreen = uIsAuto > 0.5
-          ? vec3(0.10, 0.88, 0.62)
-          : vec3(0.13, 0.86, 0.42);
-        vec3 highlightGreen = vec3(0.55, 1.0, 0.72);
-        float pulse = (uProgress < 0.28 && uIsAuto < 0.5)
-          ? 0.84 + 0.16 * sin(uTime * 10.0)
-          : 1.0;
-        vec3 col = mix(baseGreen, highlightGreen, 0.28 * max(vWorldNormal.y, 0.0)) * light * pulse;
-        float tip = (uProgress > 0.02 && uProgress < 0.99)
-          ? (1.0 - smoothstep(startEdge, startEdge + 0.028, angle01))
-          : 0.0;
-        col = mix(col, vec3(0.88, 1.0, 0.92), tip * 0.65);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
-
-  const diePadCountdown = new THREE.Mesh(
-    new THREE.TorusGeometry(0.91, 0.044, 16, 80),
-    countdownMat
-  );
-  diePadCountdown.rotation.x = Math.PI / 2;
-  diePadCountdown.position.set(dieX, -0.367, dieZ);
-  group.add(diePadCountdown);
-
-  const dieMats = [1, 2, 3, 4, 5, 6].map(
-    (v) =>
-      new THREE.MeshStandardMaterial({
-        map: createDieFaceTexture(v, options.maxAnisotropy),
-        roughness: 0.22,
-        metalness: 0.08,
-      })
-  );
-  const dieMesh = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.96, 0.96), dieMats);
-  const dieRestY = 0.12;
-  dieMesh.position.set(dieX, dieRestY, dieZ);
-  dieMesh.castShadow = true;
-  dieMesh.userData.gameAction = { kind: 'snakes_roll' };
-  group.add(dieMesh);
-  clickables.push(dieMesh);
-
-  const rollRotations: Record<number, [number, number, number]> = {
-    1: [0, 0, Math.PI / 2],
-    2: [0, 0, -Math.PI / 2],
-    3: [0, 0, 0],
-    4: [Math.PI, 0, 0],
-    5: [-Math.PI / 2, 0, 0],
-    6: [Math.PI / 2, 0, 0],
-  };
-  const targetRot = rollRotations[st.lastRoll ?? 6] ?? [0.25, 0.4, 0];
+  // Phase 1 pause while bottom HUD die finishes spinning before pawn steps
   const hasAnimatedMove = Boolean(!options.skipMoveAnimation && st.lastMove);
-  let dieTumbleProgress = hasAnimatedMove ? 0 : 1;
+  let preMoveSpinRemaining = hasAnimatedMove ? 1.15 : 0;
   let animDoneNotified = !hasAnimatedMove;
-
-  if (dieTumbleProgress === 1) {
-    dieMesh.rotation.set(targetRot[0], targetRot[1], targetRot[2]);
-  }
-
-  let liveStatus = game.status;
-  let localTurnStartPerf = performance.now();
-  let localTurnDeadlinePerf = performance.now();
-  let liveTurnDurationMs = 15000;
-  let liveIsAuto = false;
-
-  const syncTimerFromGame = (targetGame: RoomGameState) => {
-    liveStatus = targetGame.status;
-    const tSt = targetGame.state as unknown as SnakesSceneState;
-    const syncPerf = performance.now();
-    const refServerNow = targetGame.updatedAt || Date.now();
-    const turnStartsAt = tSt.turnStartsAt ?? refServerNow;
-    const turnDurationMs = Math.max(250, tSt.turnDurationMs ?? 15000);
-    const turnDeadlineAt = tSt.turnDeadlineAt ?? (turnStartsAt + turnDurationMs);
-    localTurnStartPerf = syncPerf + Math.max(0, turnStartsAt - refServerNow);
-    localTurnDeadlinePerf = syncPerf + Math.max(0, turnDeadlineAt - refServerNow);
-    liveTurnDurationMs = turnDurationMs;
-    liveIsAuto =
-      targetGame.currentTurnUid.startsWith('bot_practice_') ||
-      Boolean(tSt.autoPlayByUid?.[targetGame.currentTurnUid]);
-  };
-  syncTimerFromGame(game);
-
-  const updateRingProgress = (elapsed: number) => {
-    countdownUniforms.uTime.value = elapsed;
-    countdownUniforms.uIsAuto.value = liveIsAuto ? 1.0 : 0.0;
-    if (liveStatus !== 'playing') {
-      countdownUniforms.uProgress.value = 1.0;
-      return;
-    }
-    const perfNow = performance.now();
-    if (perfNow < localTurnStartPerf) {
-      countdownUniforms.uProgress.value = 1.0;
-      return;
-    }
-    const remaining = Math.max(0, localTurnDeadlinePerf - perfNow);
-    countdownUniforms.uProgress.value = Math.min(1, remaining / liveTurnDurationMs);
-  };
 
   return {
     group,
     clickables,
-    updateTimerState: (updatedGame) => {
-      syncTimerFromGame(updatedGame);
-    },
     update: (dt, elapsed) => {
-      updateRingProgress(elapsed);
-
-      // Phase 1: Spin & settle the 3D die completely before any pawn moves
-      if (dieTumbleProgress < 1) {
-        dieTumbleProgress = Math.min(1, dieTumbleProgress + dt * 0.62);
-        const ease = 1 - Math.pow(1 - dieTumbleProgress, 3);
-        const rem = 1 - ease;
-        dieMesh.rotation.set(
-          targetRot[0] + rem * Math.PI * 2.4,
-          targetRot[1] + rem * Math.PI * 3.0,
-          targetRot[2] + rem * Math.PI * 1.6
-        );
-        dieMesh.position.y = dieRestY + Math.sin(dieTumbleProgress * Math.PI) * 1.15;
-        if (dieTumbleProgress >= 1) {
-          dieMesh.rotation.set(targetRot[0], targetRot[1], targetRot[2]);
-          dieMesh.position.y = dieRestY;
-        }
+      // Phase 1: Wait until the bottom die spin settles before any pawn moves
+      if (preMoveSpinRemaining > 0) {
+        preMoveSpinRemaining = Math.max(0, preMoveSpinRemaining - dt);
         return;
       }
 
-      if (liveStatus === 'playing') {
-        dieMesh.position.y = dieRestY + Math.sin(elapsed * 1.8) * 0.04;
-      }
-
-      // Phase 2: Only after die stops, step pawn square-by-square (+ ladder/snake slide)
+      // Phase 2: Step pawn square-by-square (+ ladder/snake slide)
       if (animatedPawn && animatedPawn.segIndex < animatedPawn.segments.length) {
         if (animatedPawn.delayRemaining > 0) {
           animatedPawn.delayRemaining = Math.max(0, animatedPawn.delayRemaining - dt);

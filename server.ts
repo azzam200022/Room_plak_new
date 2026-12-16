@@ -185,6 +185,39 @@ function broadcastGameUpdate(gameId: string): void {
   scheduleBotTurnIfNeeded(gameId);
 }
 
+function getActiveUidsByRoom(): Map<string, Set<string>> {
+  const byRoom = new Map<string, Set<string>>();
+  for (const [ws, peer] of peersBySocket.entries()) {
+    if (ws.readyState === WebSocket.OPEN && peer.roomId && peer.user?.uid) {
+      let set = byRoom.get(peer.roomId);
+      if (!set) {
+        set = new Set<string>();
+        byRoom.set(peer.roomId, set);
+      }
+      set.add(peer.user.uid);
+    }
+  }
+  return byRoom;
+}
+
+function reconcileLiveRoomPresence(emitChanged = true): void {
+  const changedRoomIds = sawtnaStore.syncRoomsPresence(getActiveUidsByRoom());
+  if (emitChanged) {
+    for (const roomId of changedRoomIds) {
+      emitRoomState(roomId);
+    }
+  }
+}
+
+function detachUidFromRoomPeers(roomId: string, uid?: string): void {
+  for (const peer of peersBySocket.values()) {
+    if (peer.roomId === roomId && (!uid || peer.user.uid === uid)) {
+      peer.roomId = null;
+      peer.audioStatus = 'disconnected';
+    }
+  }
+}
+
 function emitRoomState(roomId: string): void {
   const room = sawtnaStore.getRoom(roomId);
   if (!room) return;
@@ -210,13 +243,19 @@ function leaveCurrentRoom(ws: WebSocket): void {
   // Only clean membership if this user has no other open socket in the same room
   let hasAnotherSocketInRoom = false;
   for (const [otherWs, otherPeer] of peersBySocket.entries()) {
-    if (otherWs !== ws && otherPeer.user.uid === uid && otherPeer.roomId === roomId) {
+    if (
+      otherWs !== ws &&
+      otherWs.readyState === WebSocket.OPEN &&
+      otherPeer.user.uid === uid &&
+      otherPeer.roomId === roomId
+    ) {
       hasAnotherSocketInRoom = true;
       break;
     }
   }
   if (!hasAnotherSocketInRoom) {
     const { room, leaveMessage } = sawtnaStore.leaveRoomMember(roomId, uid);
+    reconcileLiveRoomPresence(false);
     if (leaveMessage) {
       broadcastToRoom(roomId, { type: 'chat:message', roomId, message: leaveMessage });
     }
@@ -626,6 +665,7 @@ async function startServer(): Promise<void> {
 
   app.get('/api/bootstrap', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
+    reconcileLiveRoomPresence(false);
     const data = sawtnaStore.getBootstrap(uid);
     res.json({ ok: true, ...data });
   });
@@ -670,6 +710,9 @@ async function startServer(): Promise<void> {
       res.status(403).json(result);
       return;
     }
+    if (req.body?.status === 'ended') {
+      detachUidFromRoomPeers(req.params.id);
+    }
     if (result.systemMessage) {
       broadcastToRoom(req.params.id, {
         type: 'chat:message',
@@ -689,6 +732,7 @@ async function startServer(): Promise<void> {
       res.status(403).json(result);
       return;
     }
+    detachUidFromRoomPeers(roomId);
     broadcastAll({ type: 'room:deleted', roomId });
     res.json(result);
   });
@@ -730,6 +774,7 @@ async function startServer(): Promise<void> {
       return;
     }
     if (result.kickedUid) {
+      detachUidFromRoomPeers(req.params.id, result.kickedUid);
       sendToUid(result.kickedUid, {
         type: 'room:kicked',
         roomId: req.params.id,
@@ -1173,16 +1218,24 @@ async function startServer(): Promise<void> {
     }
     const dash = sawtnaStore.getAdminDashboard(uid);
     if (req.body?.action === 'delete_room' && req.body?.targetId) {
+      detachUidFromRoomPeers(req.body.targetId);
       broadcastAll({ type: 'room:deleted', roomId: req.body.targetId });
     } else if (result.updatedRoom) {
+      if (result.updatedRoom.status === 'ended') {
+        detachUidFromRoomPeers(result.updatedRoom.id);
+      }
       emitRoomState(result.updatedRoom.id);
     } else if (
       (req.body?.action === 'close_room' || req.body?.action === 'feature_room') &&
       req.body?.targetId
     ) {
+      if (req.body?.action === 'close_room') {
+        detachUidFromRoomPeers(req.body.targetId);
+      }
       emitRoomState(req.body.targetId);
     }
     if (result.kickedUser) {
+      detachUidFromRoomPeers(result.kickedUser.roomId, result.kickedUser.uid);
       sendToUid(result.kickedUser.uid, {
         type: 'room:kicked',
         roomId: result.kickedUser.roomId,
@@ -1453,6 +1506,7 @@ async function startServer(): Promise<void> {
   const wsHeartbeatTimer = setInterval(() => {
     for (const client of wss.clients) {
       if (!aliveSockets.has(client)) {
+        leaveCurrentRoom(client);
         client.terminate();
         continue;
       }
@@ -1461,6 +1515,7 @@ async function startServer(): Promise<void> {
         client.ping();
       }
     }
+    reconcileLiveRoomPresence(true);
   }, 30_000);
   wsHeartbeatTimer.unref();
 
@@ -1512,7 +1567,9 @@ async function startServer(): Promise<void> {
           }
           peer.roomId = roomId;
           peer.audioStatus = 'disconnected';
-          ws.send(JSON.stringify({ type: 'room:state', roomId, room: res.room }));
+          reconcileLiveRoomPresence(false);
+          const freshRoom = sawtnaStore.getRoom(roomId) ?? res.room;
+          ws.send(JSON.stringify({ type: 'room:state', roomId, room: freshRoom }));
           const activeGame = sawtnaStore.getActiveGameForRoomViewer(roomId, peer.user.uid);
           if (activeGame) {
             ws.send(JSON.stringify({ type: 'game:state', roomId, game: activeGame }));

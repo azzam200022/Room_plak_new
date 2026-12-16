@@ -193,25 +193,126 @@ const SNL_PIP_COORDS: Record<number, Array<[number, number]>> = {
   ],
 };
 
-function DieFaceGraphic({ value, rolling }: { value: number; rolling: boolean }) {
-  const pips = SNL_PIP_COORDS[Math.min(6, Math.max(1, value))] ?? SNL_PIP_COORDS[6];
+const DIE_3D_TARGET_ROT: Record<number, [number, number]> = {
+  1: [0, 0],
+  2: [-90, 0],
+  3: [0, -90],
+  4: [0, 90],
+  5: [90, 0],
+  6: [0, 180],
+};
+
+function DieFaceGraphic({
+  value,
+  rolling,
+  size = 'md',
+}: {
+  value: number;
+  rolling: boolean;
+  size?: 'xs' | 'sm' | 'md';
+}) {
+  const clamped = Math.min(6, Math.max(1, Math.round(value)));
+  const [rotX, rotY] = DIE_3D_TARGET_ROT[clamped] ?? [0, 0];
+  const cubePx = size === 'xs' ? 24 : size === 'sm' ? 30 : 42;
+  const half = cubePx / 2;
+  const radiusClass = size === 'xs' ? 'rounded-[6px]' : size === 'sm' ? 'rounded-[8px]' : 'rounded-[11px]';
+
+  const faces: Array<{ faceVal: number; transform: string; bg: string }> = [
+    {
+      faceVal: 1,
+      transform: `rotateY(0deg) translateZ(${half}px)`,
+      bg: 'linear-gradient(145deg, #ffffff 0%, #f4edff 100%)',
+    },
+    {
+      faceVal: 6,
+      transform: `rotateY(180deg) translateZ(${half}px)`,
+      bg: 'linear-gradient(145deg, #f8f3ff 0%, #e6d7fa 100%)',
+    },
+    {
+      faceVal: 3,
+      transform: `rotateY(90deg) translateZ(${half}px)`,
+      bg: 'linear-gradient(145deg, #efe6ff 0%, #d4bff6 100%)',
+    },
+    {
+      faceVal: 4,
+      transform: `rotateY(-90deg) translateZ(${half}px)`,
+      bg: 'linear-gradient(145deg, #f3ebff 0%, #dbc8f8 100%)',
+    },
+    {
+      faceVal: 2,
+      transform: `rotateX(90deg) translateZ(${half}px)`,
+      bg: 'linear-gradient(145deg, #ffffff 0%, #ede2ff 100%)',
+    },
+    {
+      faceVal: 5,
+      transform: `rotateX(-90deg) translateZ(${half}px)`,
+      bg: 'linear-gradient(145deg, #e7dafc 0%, #c8b0f0 100%)',
+    },
+  ];
+
   return (
     <div
-      className={`relative h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-2xl border border-amber-200/70 bg-gradient-to-br from-[#fffdf7] via-[#f4edff] to-[#dcc8f8] p-1.5 shadow-[0_0_24px_rgba(167,139,250,0.48),inset_0_-3px_6px_rgba(88,28,135,0.22)] transition-transform duration-300 ${
-        rolling ? 'animate-spin scale-105' : ''
-      }`}
+      style={{
+        width: `${cubePx}px`,
+        height: `${cubePx}px`,
+        perspective: `${cubePx * 5.5}px`,
+      }}
+      className="relative flex shrink-0 items-center justify-center select-none"
     >
-      <svg viewBox="0 0 100 100" className="h-full w-full" aria-hidden="true">
-        {pips.map(([cx, cy], idx) => (
-          <circle
-            key={idx}
-            cx={cx}
-            cy={cy}
-            r={value === 1 ? 13 : 10.5}
-            fill={value === 1 ? '#e11d48' : '#d97706'}
-          />
-        ))}
-      </svg>
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          transformStyle: 'preserve-3d',
+          transform: 'rotateX(-18deg) rotateY(22deg)',
+        }}
+      >
+        <div
+          className={rolling ? 'animate-die-3d' : ''}
+          style={{
+            width: '100%',
+            height: '100%',
+            transformStyle: 'preserve-3d',
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              transformStyle: 'preserve-3d',
+              transform: `rotateX(${rotX}deg) rotateY(${rotY}deg)`,
+              transition: 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          >
+            {faces.map(({ faceVal, transform, bg }) => {
+              const pips = SNL_PIP_COORDS[faceVal] ?? SNL_PIP_COORDS[6];
+              return (
+                <div
+                  key={faceVal}
+                  style={{
+                    transform,
+                    background: bg,
+                    backfaceVisibility: 'hidden',
+                  }}
+                  className={`absolute inset-0 ${radiusClass} border border-amber-300/65 p-[12%] shadow-[inset_0_0_6px_rgba(88,28,135,0.22)]`}
+                >
+                  <svg viewBox="0 0 100 100" className="h-full w-full" aria-hidden="true">
+                    {pips.map(([cx, cy], idx) => (
+                      <circle
+                        key={idx}
+                        cx={cx}
+                        cy={cy}
+                        r={faceVal === 1 ? 14 : 11}
+                        fill={faceVal === 1 ? '#e11d48' : '#d97706'}
+                      />
+                    ))}
+                  </svg>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -319,11 +420,21 @@ export function GamePlayArenaOverlay({
   const [snakesAnimLocked, setSnakesAnimLocked] = useState(false);
   const [dieVisualSpinning, setDieVisualSpinning] = useState(false);
   const [snlSecondsLeft, setSnlSecondsLeft] = useState<number | null>(null);
+  const [snlTimerProgress, setSnlTimerProgress] = useState<number>(1);
+  const [snlRollByUid, setSnlRollByUid] = useState<Record<string, number>>({});
 
-  const snlMoveTs =
-    (game.state as { lastMove?: { timestamp?: number } | null })?.lastMove?.timestamp ?? 0;
+  const snlLastMove = (
+    game.state as {
+      lastMove?: { uid?: string; roll?: number; timestamp?: number } | null;
+    }
+  )?.lastMove;
+  const snlMoveTs = snlLastMove?.timestamp ?? 0;
 
-  // Lock Snakes & Ladders turn actions while 3D die is spinning or pawn is stepping square-by-square
+  useEffect(() => {
+    setSnlRollByUid({});
+  }, [game.id]);
+
+  // Lock Snakes & Ladders turn actions while die is spinning or pawn is stepping square-by-square
   useEffect(() => {
     if (game.gameType !== 'snakes_ladders' || game.status !== 'playing') {
       setSnakesAnimLocked(false);
@@ -332,9 +443,14 @@ export function GamePlayArenaOverlay({
     }
     if (snlMoveTs && snlMoveTs !== lastSnlMoveTsRef.current) {
       lastSnlMoveTsRef.current = snlMoveTs;
+      if (snlLastMove?.uid && typeof snlLastMove.roll === 'number') {
+        const moverUid = snlLastMove.uid;
+        const rolledVal = snlLastMove.roll;
+        setSnlRollByUid((prev) => ({ ...prev, [moverUid]: rolledVal }));
+      }
       setSnakesAnimLocked(true);
       setDieVisualSpinning(true);
-      const dieTimer = window.setTimeout(() => setDieVisualSpinning(false), 1620);
+      const dieTimer = window.setTimeout(() => setDieVisualSpinning(false), 1150);
       const safetyTimer = window.setTimeout(() => {
         setDieVisualSpinning(false);
         setSnakesAnimLocked(false);
@@ -345,12 +461,13 @@ export function GamePlayArenaOverlay({
       };
     }
     return undefined;
-  }, [game.gameType, game.status, snlMoveTs]);
+  }, [game.gameType, game.status, snlMoveTs, snlLastMove?.uid, snlLastMove?.roll]);
 
-  // Skew-free live countdown display for Snakes & Ladders turn timer
+  // Skew-free smooth live countdown display & ring progress for Snakes & Ladders turn timer
   useEffect(() => {
     if (game.gameType !== 'snakes_ladders' || game.status !== 'playing') {
       setSnlSecondsLeft(null);
+      setSnlTimerProgress(1);
       return;
     }
     const st = game.state as {
@@ -366,18 +483,29 @@ export function GamePlayArenaOverlay({
     const localStartPerf = syncPerf + Math.max(0, turnStartsAt - refServerNow);
     const localDeadlinePerf = syncPerf + Math.max(0, turnDeadlineAt - refServerNow);
 
+    let rafId = 0;
+    let lastShownSec: number | null = null;
     const updateTick = () => {
       const perfNow = performance.now();
       if (perfNow < localStartPerf) {
-        setSnlSecondsLeft(Math.ceil(turnDurationMs / 1000));
-        return;
+        if (lastShownSec !== Math.ceil(turnDurationMs / 1000)) {
+          lastShownSec = Math.ceil(turnDurationMs / 1000);
+          setSnlSecondsLeft(lastShownSec);
+        }
+        setSnlTimerProgress(1);
+      } else {
+        const remMs = Math.max(0, localDeadlinePerf - perfNow);
+        const nextSec = Math.ceil(remMs / 1000);
+        if (nextSec !== lastShownSec) {
+          lastShownSec = nextSec;
+          setSnlSecondsLeft(nextSec);
+        }
+        setSnlTimerProgress(Math.min(1, remMs / turnDurationMs));
       }
-      const remMs = Math.max(0, localDeadlinePerf - perfNow);
-      setSnlSecondsLeft(Math.ceil(remMs / 1000));
+      rafId = window.requestAnimationFrame(updateTick);
     };
-    updateTick();
-    const id = window.setInterval(updateTick, 200);
-    return () => window.clearInterval(id);
+    rafId = window.requestAnimationFrame(updateTick);
+    return () => window.cancelAnimationFrame(rafId);
   }, [game.gameType, game.status, game.updatedAt, game.currentTurnUid, game.state]);
 
   // Play tactile Web Audio sound effects on authoritative state updates
@@ -495,6 +623,22 @@ export function GamePlayArenaOverlay({
       (currentTurnPlayer.uid.startsWith('bot_practice_') ||
         snlSt.autoPlayByUid?.[currentTurnPlayer.uid])
   );
+  const snlRankByUid = useMemo(() => {
+    const pos = snlSt.positions ?? {};
+    const ranks: Record<string, number> = {};
+    for (const p of game.players) {
+      const pSq = pos[p.uid] ?? 0;
+      const ahead = game.players.filter((other) => (pos[other.uid] ?? 0) > pSq).length;
+      ranks[p.uid] = ahead + 1;
+    }
+    return ranks;
+  }, [game.players, snlSt.positions]);
+  const snlBottomPlayer =
+    (amInGame ? game.players.find((p) => p.uid === currentUser.uid) : game.players[0]) ??
+    game.players[0];
+  const snlTopOpponents = game.players
+    .filter((p) => p.uid !== snlBottomPlayer?.uid)
+    .slice(0, 3);
 
   const runAction = async (action: Record<string, unknown>) => {
     if (inFlightRef.current) return;
@@ -690,7 +834,7 @@ export function GamePlayArenaOverlay({
                   onClick={onCloseView}
                   data-testid="close-3d-arena-btn"
                   aria-label="تصغير شاشة اللعب"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-slate-100 hover:bg-white/20"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-slate-100 transition-colors hover:bg-white/20"
                 >
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -712,9 +856,14 @@ export function GamePlayArenaOverlay({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300/30 bg-[#1a1f44]/90 px-2 text-[11px] font-extrabold text-amber-200">
-                    <Coins className="h-3 w-3 text-amber-400" aria-hidden="true" />
-                    <span className="font-mono-num">{formatUserCoins(currentUser)}</span>
+                  <div
+                    aria-label={`رصيد العملات ${formatUserCoins(currentUser)}`}
+                    className="inline-flex h-10 w-10 shrink-0 flex-col items-center justify-center gap-0.5 rounded-full border border-amber-300/35 bg-[#1a1f44]/95 text-amber-200 shadow-inner"
+                  >
+                    <Coins className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                    <span className="max-w-[34px] truncate font-mono-num text-[9px] font-black leading-none">
+                      {formatUserCoins(currentUser)}
+                    </span>
                   </div>
 
                   <button
@@ -725,76 +874,58 @@ export function GamePlayArenaOverlay({
                       cycleCameraPreset(next);
                     }}
                     aria-label="تغيير زاوية الكاميرا"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-amber-200 hover:bg-white/20"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-amber-200 transition-colors hover:bg-white/20"
                   >
-                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Camera className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              {/* 4-Player Compact Avatar Strip */}
-              {game.status !== 'waiting' && (
-                <div className="pointer-events-auto mx-auto flex w-full max-w-2xl justify-center gap-1.5 sm:gap-2">
-                  {game.players.slice(0, 4).map((p) => {
-                    const isTurn = p.uid === game.currentTurnUid && game.status === 'playing';
-                    const sq = snlSt.positions?.[p.uid] ?? 0;
-                    const pColor = p.color ?? 'red';
+              {/* Slim Clear Top Opponent Strip: ONLY Avatar + Name + 3D Die */}
+              {game.status !== 'waiting' && snlTopOpponents.length > 0 && (
+                <div className="pointer-events-auto mx-auto flex w-full max-w-2xl items-center gap-2">
+                  {snlTopOpponents.map((opp) => {
+                    const isTurn = opp.uid === game.currentTurnUid && game.status === 'playing';
+                    const pColor = opp.color ?? 'red';
                     const clrStyle = SNL_PLAYER_STYLES[pColor] ?? SNL_PLAYER_STYLES.red;
-                    const isBot = p.uid.startsWith('bot_practice_');
-                    const isAuto = !isBot && Boolean(snlSt.autoPlayByUid?.[p.uid]);
-                    const isMutedSeat =
-                      game.scope === 'room' && p.uid === currentUser.uid && mySeat?.isMuted;
+                    const oppDieVal =
+                      snlRollByUid[opp.uid] ?? (isTurn ? (snlSt.lastRoll ?? 6) : 6);
+                    const oppSpinning =
+                      dieVisualSpinning && snlLastMove?.uid === opp.uid;
+                    const singleOpp = snlTopOpponents.length === 1;
 
                     return (
                       <div
-                        key={p.uid}
-                        className={`relative flex flex-1 max-w-[104px] flex-col items-center rounded-2xl border px-1.5 pt-1.5 pb-2 transition-all ${
+                        key={opp.uid}
+                        className={`flex flex-1 min-w-0 items-center justify-between gap-2.5 rounded-2xl border backdrop-blur-md transition-all ${
+                          singleOpp ? 'px-3.5 py-2' : 'px-2.5 py-1.5'
+                        } ${
                           isTurn
-                            ? 'border-emerald-400 bg-[#141c3d]/95 shadow-[0_0_18px_rgba(16,185,129,0.36)]'
-                            : 'border-white/12 bg-[#141835]/88'
+                            ? 'border-emerald-400/85 bg-[#171f4b]/95 shadow-[0_0_20px_rgba(16,185,129,0.38)]'
+                            : 'border-indigo-300/30 bg-[#151b40]/94 shadow-[0_6px_20px_rgba(4,6,22,0.68)]'
                         }`}
                       >
-                        <div className="flex w-full items-center justify-between px-0.5">
-                          <span
-                            className={`h-3 w-3 rounded-full bg-gradient-to-br ${clrStyle.dot} shadow-sm ring-1 ring-white/40`}
-                          />
-                          {isBot || isAuto ? (
-                            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
-                              <Bot className="h-2.5 w-2.5" aria-hidden="true" />
-                              {isAuto && <span>تلقائي</span>}
-                            </span>
-                          ) : isMutedSeat ? (
-                            <MicOff className="h-3 w-3 text-rose-300" aria-hidden="true" />
-                          ) : (
-                            <Mic className="h-3 w-3 text-indigo-200/75" aria-hidden="true" />
-                          )}
-                        </div>
-
-                        <div
-                          className={`mt-0.5 rounded-full p-0.5 ring-2 ${clrStyle.ring} ${clrStyle.avatarBg}`}
-                        >
-                          <Avatar src={p.avatarUrl} name={p.displayName} size="xs" />
-                        </div>
-
-                        <span
-                          className={`mt-1 w-full truncate rounded-full px-1.5 py-0.5 text-center text-[9.5px] font-extrabold ${clrStyle.badge}`}
-                        >
-                          {p.displayName}
-                        </span>
-
-                        <span className="mt-0.5 font-mono-num text-[8.5px] font-semibold text-indigo-200/80">
-                          خانة {sq}
-                        </span>
-
-                        {isTurn && (
-                          <span className="absolute -bottom-2 rounded-full bg-emerald-400 px-2 py-0.5 text-[8.5px] font-black text-[#090814] shadow-md">
-                            {isAuto
-                              ? 'تلقائي'
-                              : p.uid === currentUser.uid
-                                ? 'دورك'
-                                : 'يلعب'}
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div
+                            className={`relative shrink-0 rounded-full p-0.5 ring-2 ${clrStyle.ring} ${clrStyle.avatarBg}`}
+                          >
+                            <Avatar src={opp.avatarUrl} name={opp.displayName} size="xs" />
+                            <span
+                              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-gradient-to-br ${clrStyle.dot} ring-1 ring-[#151b40]`}
+                            />
+                          </div>
+                          <span className="truncate text-xs font-black text-white drop-shadow-sm">
+                            {opp.displayName}
                           </span>
-                        )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center pl-0.5">
+                          <DieFaceGraphic
+                            value={oppDieVal}
+                            rolling={oppSpinning}
+                            size={singleOpp ? 'sm' : 'xs'}
+                          />
+                        </div>
                       </div>
                     );
                   })}
@@ -1201,14 +1332,14 @@ export function GamePlayArenaOverlay({
                   </button>
                 )}
 
-                {/* Turn pill + tap-die & user+mic dock */}
-                <div className="relative w-full pt-2.5">
+                {/* Turn pill + non-overlapping 3D countdown die button + slim player & mic dock */}
+                <div className="relative w-full pt-3">
                   <div className="absolute inset-x-0 top-0 z-10 flex justify-center">
                     <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-[#191d3f]/95 px-3 py-0.5 text-[11px] font-extrabold text-white shadow-lg">
                       <Hourglass className="h-3 w-3 text-emerald-400" aria-hidden="true" />
                       <span>
                         {snakesAnimLocked
-                          ? 'جاري تنفيذ الحركة...'
+                          ? 'جاري التحرك...'
                           : isMyTurn
                             ? 'دورك الآن'
                             : `دور ${currentTurnPlayer?.displayName ?? 'المنافس'}`}
@@ -1229,70 +1360,145 @@ export function GamePlayArenaOverlay({
                           تلقائي
                         </span>
                       )}
-                      {snlSt.lastRoll && (
-                        <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 font-mono-num text-[10px] text-amber-200">
-                          نرد {snlSt.lastRoll}
-                        </span>
-                      )}
                     </div>
                   </div>
 
-                  <div className="rounded-3xl border border-emerald-400/50 bg-[#10142f]/92 px-3 pt-4 pb-2.5 shadow-[0_0_24px_rgba(16,185,129,0.2),0_10px_28px_rgba(109,40,217,0.34)] backdrop-blur-md">
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        disabled={!canRollSnakes}
-                        data-testid="snakes-roll-btn"
-                        onClick={() => void runAction({ type: 'roll' })}
-                        aria-label="اضغط على النرد للرمي"
-                        className={`relative shrink-0 rounded-2xl transition-all ${
-                          canRollSnakes
-                            ? 'ring-2 ring-emerald-400/90 shadow-[0_0_22px_rgba(16,185,129,0.55)] hover:scale-105 active:scale-95'
-                            : 'opacity-75'
-                        }`}
-                      >
-                        <DieFaceGraphic
-                          value={snlSt.lastRoll ?? 6}
-                          rolling={busy || dieVisualSpinning}
-                        />
-                      </button>
+                  <div
+                    className={`rounded-3xl border bg-[#10142f]/92 px-3 pt-4 pb-2.5 backdrop-blur-md transition-all ${
+                      canRollSnakes
+                        ? 'border-emerald-400/65 shadow-[0_0_26px_rgba(16,185,129,0.28),0_10px_28px_rgba(109,40,217,0.34)]'
+                        : 'border-white/15 shadow-[0_10px_28px_rgba(9,8,20,0.45)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {/* 3D Die Button wrapped inside clean non-overlapping green countdown ring */}
+                      <div className="relative flex h-[72px] w-[72px] shrink-0 items-center justify-center">
+                        <svg
+                          viewBox="0 0 80 80"
+                          className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+                          aria-hidden="true"
+                        >
+                          <circle
+                            cx="40"
+                            cy="40"
+                            r="36"
+                            fill="none"
+                            stroke="rgba(148, 163, 255, 0.16)"
+                            strokeWidth="4"
+                          />
+                          <circle
+                            cx="40"
+                            cy="40"
+                            r="36"
+                            fill="none"
+                            stroke={
+                              snlSecondsLeft !== null &&
+                              snlSecondsLeft <= 4 &&
+                              !isTurnPlayerAuto &&
+                              !snakesAnimLocked
+                                ? '#fb7185'
+                                : '#22c55e'
+                            }
+                            strokeWidth="4.5"
+                            strokeLinecap="round"
+                            strokeDasharray={226.195}
+                            strokeDashoffset={
+                              226.195 *
+                              (1 - (snakesAnimLocked ? 1 : isTurnPlayerAuto ? 1 : snlTimerProgress))
+                            }
+                            style={{
+                              filter:
+                                snlSecondsLeft !== null &&
+                                snlSecondsLeft <= 4 &&
+                                !isTurnPlayerAuto &&
+                                !snakesAnimLocked
+                                  ? 'drop-shadow(0 0 6px rgba(251,113,133,0.8))'
+                                  : 'drop-shadow(0 0 6px rgba(34,197,94,0.8))',
+                            }}
+                          />
+                        </svg>
 
-                      <div className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.05] px-2.5 py-1.5">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div
-                            className={`shrink-0 rounded-full p-0.5 ring-2 ${
-                              (
-                                SNL_PLAYER_STYLES[
-                                  game.players.find((p) => p.uid === currentUser.uid)?.color ?? 'red'
-                                ] ?? SNL_PLAYER_STYLES.red
-                              ).ring
-                            }`}
-                          >
-                            <Avatar
-                              src={currentUser.avatarUrl}
-                              name={currentUser.displayName}
-                              size="sm"
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-black text-white">
-                              {currentUser.displayName}
-                            </p>
-                            <p className="truncate text-[10px] font-medium text-indigo-200/80">
-                              {snlSt.lastEvent ||
-                                ((snlSt.positions?.[currentUser.uid] ?? 0) === 0
-                                  ? 'تحتاج 6 للبدء — اضغط على النرد'
-                                  : 'اضغط على النرد للتحرك')}
-                            </p>
-                          </div>
-                        </div>
+                        <button
+                          type="button"
+                          disabled={!canRollSnakes}
+                          data-testid="snakes-roll-btn"
+                          onClick={() => void runAction({ type: 'roll' })}
+                          aria-label="اضغط على النرد للرمي"
+                          className={`relative flex h-13 w-13 items-center justify-center rounded-2xl transition-all ${
+                            canRollSnakes
+                              ? 'bg-emerald-500/15 ring-2 ring-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.75)] hover:scale-105 active:scale-95'
+                              : 'opacity-85'
+                          }`}
+                        >
+                          <DieFaceGraphic
+                            value={
+                              (snlBottomPlayer ? snlRollByUid[snlBottomPlayer.uid] : undefined) ??
+                              snlSt.lastRoll ??
+                              6
+                            }
+                            rolling={
+                              busy ||
+                              (dieVisualSpinning &&
+                                (!snlLastMove?.uid || snlLastMove.uid === snlBottomPlayer?.uid))
+                            }
+                            size="md"
+                          />
+                          {canRollSnakes && (
+                            <span className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-emerald-200/70 bg-emerald-400 px-2 py-0.5 text-[9px] font-black leading-none text-[#090814] shadow-[0_0_12px_rgba(52,211,153,0.9)]">
+                              ارمِ
+                            </span>
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Slim Bottom Player Bar (Avatar + Name + Rank ONLY) & Mic */}
+                      <div className="flex flex-1 min-w-0 items-center justify-between gap-2">
+                        {snlBottomPlayer && (() => {
+                          const myColor = snlBottomPlayer.color ?? 'red';
+                          const myStyle = SNL_PLAYER_STYLES[myColor] ?? SNL_PLAYER_STYLES.red;
+                          const myRank = snlRankByUid[snlBottomPlayer.uid] ?? 1;
+                          return (
+                            <div className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded-2xl border border-indigo-300/20 bg-white/[0.06] px-2.5 py-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <div
+                                  className={`relative shrink-0 rounded-full p-0.5 ring-2 ${myStyle.ring} ${myStyle.avatarBg}`}
+                                >
+                                  <Avatar
+                                    src={snlBottomPlayer.avatarUrl}
+                                    name={snlBottomPlayer.displayName}
+                                    size="xs"
+                                  />
+                                  <span
+                                    className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-gradient-to-br ${myStyle.dot} ring-1 ring-[#10142f]`}
+                                  />
+                                </div>
+                                <span className="truncate text-xs font-black text-white">
+                                  {snlBottomPlayer.displayName}
+                                </span>
+                              </div>
+
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-black leading-none ${
+                                  myRank === 1
+                                    ? 'bg-amber-400/20 text-amber-200'
+                                    : 'bg-white/10 text-indigo-200'
+                                }`}
+                              >
+                                {myRank === 1 && (
+                                  <Crown className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                                )}
+                                <span>المركز {myRank}</span>
+                              </span>
+                            </div>
+                          );
+                        })()}
 
                         <button
                           type="button"
                           onClick={() => onToggleMic?.()}
                           disabled={!onToggleMic}
                           aria-label="التحكم بالمايك"
-                          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border transition-colors ${
                             !onToggleMic
                               ? 'border-white/10 bg-white/[0.04] text-slate-400'
                               : mySeat && !mySeat.isMuted

@@ -200,7 +200,7 @@ function buildSanitizedRoomFields(room: VoiceRoom) {
       | 'request_only',
     isPermanent: room.isPermanent ?? true,
     status: (room.status === 'ended' ? 'ended' : 'live') as 'live' | 'ended',
-    listenerCount: Math.max(0, Number(room.listenerCount ?? 1)),
+    listenerCount: Math.max(0, Number(room.listenerCount ?? 0)),
     giftCoinsTotal: Math.max(0, Number(room.giftCoinsTotal ?? 0)),
   };
 }
@@ -347,27 +347,9 @@ export async function fetchFirestoreRooms(): Promise<VoiceRoom[]> {
         micAccessMode: data.micAccessMode === 'request_only' ? 'request_only' : 'open',
         isPermanent: data.isPermanent !== false,
         status: data.status === 'ended' ? 'ended' : 'live',
-        listenerCount: Math.max(0, Number(data.listenerCount ?? 0)),
+        listenerCount: 0,
         giftCoinsTotal: Math.max(0, Number(data.giftCoinsTotal ?? 0)),
-        seats: buildEmptySeats(
-          maxSeats,
-          hostId
-            ? [
-                {
-                  seatIndex: 0,
-                  occupiedByUid: hostId,
-                  displayName: hostName,
-                  avatarUrl: hostAvatar,
-                  isMuted: false,
-                  isLocked: false,
-                  isSpeaking: false,
-                  isHost: true,
-                  charmCoins: 0,
-                  audioStatus: 'disconnected',
-                },
-              ]
-            : []
-        ),
+        seats: buildEmptySeats(maxSeats),
         listeners: [],
         members: [],
         micRequests: [],

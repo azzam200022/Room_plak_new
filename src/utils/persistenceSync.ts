@@ -184,9 +184,25 @@ export function mergeRoomsSnapshots(
     if (!current) {
       next[raw.id] = {
         ...raw,
-        seats: Array.isArray(raw.seats) ? raw.seats : [],
-        listeners: Array.isArray(raw.listeners) ? raw.listeners : [],
-        members: Array.isArray(raw.members) ? raw.members : [],
+        listenerCount: 0,
+        seats: Array.isArray(raw.seats)
+          ? raw.seats.map((s) => ({
+              ...s,
+              occupiedByUid: '',
+              displayName: '',
+              avatarUrl: '',
+              isMuted: true,
+              isSpeaking: false,
+              isHost: false,
+              isModerator: false,
+              isPrimaryOwner: false,
+              audioStatus: 'disconnected',
+            }))
+          : [],
+        listeners: [],
+        members: Array.isArray(raw.members)
+          ? raw.members.map((m) => ({ ...m, audioStatus: 'disconnected' }))
+          : [],
         micRequests: Array.isArray(raw.micRequests) ? raw.micRequests : [],
         bans: Array.isArray(raw.bans) ? raw.bans : [],
         isPermanent: raw.isPermanent ?? true,

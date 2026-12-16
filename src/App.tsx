@@ -1011,16 +1011,16 @@ function AppShell() {
     const leavingId = activeRoomId;
     leaveAudioChannel();
     setRooms((prev) =>
-      prev.map((r) =>
-        r.id === leavingId
-          ? {
-              ...r,
-              seats: releaseSeatInList(r.seats, currentUser.uid),
-              listeners: r.listeners.filter((l) => l.uid !== currentUser.uid),
-              listenerCount: Math.max(0, r.listenerCount - 1),
-            }
-          : r
-      )
+      prev.map((r) => {
+        if (r.id !== leavingId) return r;
+        const nextListeners = r.listeners.filter((l) => l.uid !== currentUser.uid);
+        return {
+          ...r,
+          seats: releaseSeatInList(r.seats, currentUser.uid),
+          listeners: nextListeners,
+          listenerCount: nextListeners.length,
+        };
+      })
     );
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'room:leave', roomId: leavingId }));

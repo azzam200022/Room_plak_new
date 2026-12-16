@@ -265,20 +265,49 @@ export function VoiceRoomStage({
   const pendingRequests = (room.micRequests ?? []).filter((r) => r.status === 'pending');
   const hasPendingMicRequest = pendingRequests.some((r) => r.uid === currentUser.uid);
   const activeTheme = resolveRoomTheme(room.backgroundId);
-  const roomMembersList: RoomMemberInfo[] =
-    room.members && room.members.length > 0
-      ? room.members
-      : room.listeners.map((l) => ({
-          uid: l.uid,
-          displayName: l.displayName,
-          avatarUrl: l.avatarUrl,
-          level: l.level,
-          role: l.uid === room.hostId ? 'owner' : 'listener',
-          permissions: [],
-          isMutedByMod: false,
-          audioStatus: 'disconnected',
-          joinedAt: Date.now(),
-        }));
+  const savedMembersByUid = new Map((room.members ?? []).map((m) => [m.uid, m]));
+  const presentMembersMap = new Map<string, RoomMemberInfo>();
+  for (const seat of room.seats) {
+    if (!seat.occupiedByUid || presentMembersMap.has(seat.occupiedByUid)) continue;
+    const saved = savedMembersByUid.get(seat.occupiedByUid);
+    presentMembersMap.set(seat.occupiedByUid, {
+      uid: seat.occupiedByUid,
+      displayName: seat.displayName,
+      avatarUrl: seat.avatarUrl,
+      level: saved?.level ?? 1,
+      role:
+        seat.occupiedByUid === room.hostId
+          ? 'owner'
+          : saved?.role === 'moderator'
+            ? 'moderator'
+            : 'speaker',
+      permissions: saved?.permissions ?? [],
+      isMutedByMod: saved?.isMutedByMod ?? false,
+      isPrimaryOwner: Boolean(seat.isPrimaryOwner || saved?.isPrimaryOwner),
+      audioStatus: seat.audioStatus ?? saved?.audioStatus ?? 'disconnected',
+      joinedAt: saved?.joinedAt ?? Date.now(),
+    });
+  }
+  for (const listener of room.listeners) {
+    if (!listener.uid || presentMembersMap.has(listener.uid)) continue;
+    const saved = savedMembersByUid.get(listener.uid);
+    presentMembersMap.set(listener.uid, {
+      uid: listener.uid,
+      displayName: listener.displayName,
+      avatarUrl: listener.avatarUrl,
+      level: listener.level ?? saved?.level ?? 1,
+      role:
+        listener.uid === room.hostId
+          ? 'owner'
+          : saved?.role ?? 'listener',
+      permissions: saved?.permissions ?? [],
+      isMutedByMod: saved?.isMutedByMod ?? false,
+      isPrimaryOwner: Boolean(listener.isPrimaryOwner || saved?.isPrimaryOwner),
+      audioStatus: saved?.audioStatus ?? 'disconnected',
+      joinedAt: saved?.joinedAt ?? Date.now(),
+    });
+  }
+  const roomMembersList: RoomMemberInfo[] = Array.from(presentMembersMap.values());
   const hostIsPrimaryOwner =
     (room.hostId === currentUser.uid && isUserPrimaryOwner(currentUser)) ||
     roomMembersList.some((m) => m.uid === room.hostId && Boolean(m.isPrimaryOwner)) ||
