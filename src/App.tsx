@@ -812,6 +812,23 @@ function AppShell() {
     [activeRoomId, rooms, currentUser.uid]
   );
 
+  const isTrialDemoUser = useMemo(() => {
+    if (currentUser.isAdmin || currentUser.isPrimaryOwner || isFirebaseSignedIn) {
+      return false;
+    }
+    if (currentUser.uid.startsWith('user_')) {
+      return false;
+    }
+    return Boolean(
+      currentUser.isDemoAccount ||
+        currentUser.uid === 'guest_samar_user' ||
+        currentUser.uid.startsWith('guest_') ||
+        ['host_tariq', 'host_noura', 'member_faisal', 'member_reem', 'member_omar', 'member_dana'].includes(
+          currentUser.uid
+        )
+    );
+  }, [currentUser.isAdmin, currentUser.isDemoAccount, currentUser.isPrimaryOwner, currentUser.uid, isFirebaseSignedIn]);
+
   const {
     audioStatus,
     channelJoined,
@@ -828,11 +845,16 @@ function AppShell() {
     wsReady,
     isSeated: Boolean(myActiveSeat),
     isMuted: Boolean(myActiveSeat?.isMuted ?? true),
+    allowMicCapture: !isTrialDemoUser,
     onSpeakingChange: handleSpeakingChange,
   });
 
   const handleToggleAudioChannel = useCallback(() => {
     if (!activeRoomId) return;
+    if (isTrialDemoUser && !channelJoined) {
+      showToast('تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ سجّل الدخول بحساب حقيقي.');
+      return;
+    }
     if (channelJoined) {
       leaveAudioChannel();
       showToast('تم فصل القناة الصوتية (لا تزال داخل الغرفة النصية)');
@@ -840,7 +862,7 @@ function AppShell() {
       void joinAudioChannel(activeRoomId);
       showToast('جاري الاتصال بالقناة الصوتية الحية');
     }
-  }, [activeRoomId, channelJoined, joinAudioChannel, leaveAudioChannel, showToast]);
+  }, [activeRoomId, channelJoined, isTrialDemoUser, joinAudioChannel, leaveAudioChannel, showToast]);
 
   const ownedRooms = useMemo(
     () => rooms.filter((r) => r.hostId === currentUser.uid),
@@ -1009,6 +1031,10 @@ function AppShell() {
 
   const handleClaimSeat = (seatIndex: number) => {
     if (!activeRoomId) return;
+    if (isTrialDemoUser) {
+      showToast('تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ سجّل الدخول بحساب حقيقي.');
+      return;
+    }
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
@@ -1043,6 +1069,10 @@ function AppShell() {
   const handleToggleMute = () => {
     if (!activeRoomId || !myActiveSeat) return;
     const nextMuted = !myActiveSeat.isMuted;
+    if (isTrialDemoUser && !nextMuted) {
+      showToast('تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ سجّل الدخول بحساب حقيقي.');
+      return;
+    }
     setRooms((prev) =>
       prev.map((r) =>
         r.id === activeRoomId ? { ...r, seats: toggleSeatMuteInList(r.seats, currentUser.uid) } : r
@@ -1126,6 +1156,11 @@ function AppShell() {
 
   const handleRequestMic = async (): Promise<{ ok: boolean; error?: string }> => {
     if (!activeRoomId) return { ok: false, error: 'لا توجد غرفة نشطة.' };
+    if (isTrialDemoUser) {
+      const msg = 'تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ سجّل الدخول بحساب حقيقي.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
     try {
       const res = await requestMicApi(currentUser.uid, activeRoomId);
       setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));

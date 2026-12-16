@@ -39,7 +39,7 @@ interface ThreeGameStageProps {
 }
 
 const _controlsDefaultTarget = new THREE.Vector3(0, 0.14, 0);
-const _snakesDefaultTarget = new THREE.Vector3(0, 0.08, 0.72);
+const _snakesDefaultTarget = new THREE.Vector3(0, 0.06, 0.44);
 const CHESS_FOV_DEG = 44;
 
 function computeChessFramedCameraPosition(
@@ -144,7 +144,7 @@ function computeSnakesFramedCameraPosition(
   const freeH = Math.max(h - safeTop - safeBottom, h * 0.36);
   const freeRatio = freeH / h;
 
-  const pitchDeg = preset === 'top' ? 84 : preset === 'close' ? 48 : 64;
+  const pitchDeg = preset === 'top' ? 84 : preset === 'close' ? 50 : 66;
   const pitchRad = THREE.MathUtils.degToRad(pitchDeg);
   const backDir = new THREE.Vector3(0, Math.sin(pitchRad), Math.cos(pitchRad)).normalize();
   const camForward = backDir.clone().negate();
@@ -154,16 +154,16 @@ function computeSnakesFramedCameraPosition(
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(CHESS_FOV_DEG / 2));
   const tanHalfH = tanHalfV * aspect;
 
-  const halfX = 4.92;
-  const minZ = -4.95;
-  const maxZ = 6.55;
+  const halfX = 4.62;
+  const minZ = -4.72;
+  const maxZ = 6.02;
   const minY = -0.45;
-  const maxY = 0.65;
+  const maxY = 0.6;
 
-  const marginX = preset === 'close' ? 1.24 : 0.99;
-  const marginY = preset === 'close' ? Math.max(0.45, freeRatio * 1.18) : Math.max(0.36, freeRatio * 0.97);
+  const marginX = preset === 'close' ? 1.28 : 1.07;
+  const marginY = preset === 'close' ? Math.max(0.52, freeRatio * 1.24) : Math.max(0.46, freeRatio * 1.08);
 
-  let requiredDist = preset === 'close' ? 7.8 : 9.4;
+  let requiredDist = preset === 'close' ? 6.8 : 7.9;
   const corner = new THREE.Vector3();
   const rel = new THREE.Vector3();
 

@@ -872,10 +872,14 @@ export function GiftCelebrationOverlay({
     return () => window.clearTimeout(timer);
   }, [activeVip?.videoUrl, activeVip?.startedAt, videoDims]);
 
-  // Sync VIP video mute/volume, autoplay fallback & high-quality canvas frame blitting
-  // (Drawing into canvas prevents mobile browser Video Assistant blue overlay buttons while keeping crisp native quality)
+  // Sync VIP video mute/volume, autoplay fallback & smooth video-frame canvas blitting
   useEffect(() => {
-    const el = videoRef.current;
+    const el = videoRef.current as
+      | (HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: () => void) => number;
+          cancelVideoFrameCallback?: (handle: number) => void;
+        })
+      | null;
     if (!el || !activeVip?.videoUrl) return;
     el.muted = preferences.sfxMuted;
     el.volume = Math.max(0, Math.min(1, preferences.sfxVolume));
@@ -889,39 +893,86 @@ export function GiftCelebrationOverlay({
       });
     }
 
+    let cancelled = false;
     let rafId = 0;
+    let vfcId = 0;
     let reportedDims = false;
-    const renderFrame = () => {
+    let lastDrawnTime = -1;
+    let cachedCanvas: HTMLCanvasElement | null = null;
+    let cachedCtx: CanvasRenderingContext2D | null = null;
+    const hasVfc = typeof el.requestVideoFrameCallback === 'function';
+
+    const drawFrame = (force = false) => {
       const targetCanvas = videoCanvasRef.current;
-      if (targetCanvas && el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0) {
-        if (!reportedDims) {
-          reportedDims = true;
-          setVideoDims((prev) =>
-            prev && prev.width === el.videoWidth && prev.height === el.videoHeight
-              ? prev
-              : { width: el.videoWidth, height: el.videoHeight }
-          );
-        }
-        if (targetCanvas.width !== el.videoWidth || targetCanvas.height !== el.videoHeight) {
-          targetCanvas.width = el.videoWidth;
-          targetCanvas.height = el.videoHeight;
-        }
-        const ctx = targetCanvas.getContext('2d');
-        if (ctx) {
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-          ctx.drawImage(el, 0, 0, targetCanvas.width, targetCanvas.height);
-        }
+      if (!targetCanvas || el.readyState < 2 || el.videoWidth <= 0 || el.videoHeight <= 0) {
+        return;
       }
-      if (!el.ended) {
-        rafId = requestAnimationFrame(renderFrame);
+      if (!reportedDims) {
+        reportedDims = true;
+        setVideoDims((prev) =>
+          prev && prev.width === el.videoWidth && prev.height === el.videoHeight
+            ? prev
+            : { width: el.videoWidth, height: el.videoHeight }
+        );
+      }
+      if (!force && lastDrawnTime === el.currentTime) {
+        return;
+      }
+      lastDrawnTime = el.currentTime;
+
+      const maxSide = 720;
+      const scale = Math.min(1, maxSide / Math.max(el.videoWidth, el.videoHeight));
+      const targetW = Math.max(2, Math.round(el.videoWidth * scale));
+      const targetH = Math.max(2, Math.round(el.videoHeight * scale));
+      if (targetCanvas.width !== targetW || targetCanvas.height !== targetH) {
+        targetCanvas.width = targetW;
+        targetCanvas.height = targetH;
+        cachedCanvas = null;
+        cachedCtx = null;
+      }
+      if (cachedCanvas !== targetCanvas || !cachedCtx) {
+        cachedCanvas = targetCanvas;
+        cachedCtx = targetCanvas.getContext('2d', { desynchronized: true });
+      }
+      if (cachedCtx) {
+        cachedCtx.imageSmoothingEnabled = true;
+        cachedCtx.imageSmoothingQuality = 'medium';
+        cachedCtx.clearRect(0, 0, targetW, targetH);
+        cachedCtx.drawImage(el, 0, 0, targetW, targetH);
       }
     };
-    rafId = requestAnimationFrame(renderFrame);
+
+    const scheduleNext = () => {
+      if (cancelled || el.ended) return;
+      if (hasVfc && el.requestVideoFrameCallback) {
+        vfcId = el.requestVideoFrameCallback(() => {
+          if (cancelled) return;
+          drawFrame(true);
+          scheduleNext();
+        });
+      } else {
+        rafId = requestAnimationFrame(() => {
+          if (cancelled) return;
+          drawFrame(false);
+          scheduleNext();
+        });
+      }
+    };
+
+    const handleCanPlay = () => {
+      drawFrame(true);
+    };
+    el.addEventListener('loadeddata', handleCanPlay);
+    drawFrame(true);
+    scheduleNext();
 
     return () => {
-      cancelAnimationFrame(rafId);
+      cancelled = true;
+      el.removeEventListener('loadeddata', handleCanPlay);
+      if (rafId) cancelAnimationFrame(rafId);
+      if (vfcId && el.cancelVideoFrameCallback) {
+        el.cancelVideoFrameCallback(vfcId);
+      }
     };
   }, [
     activeVip?.event.id,

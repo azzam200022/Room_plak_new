@@ -8,6 +8,7 @@ interface UseWebRTCAudioOptions {
   wsReady: boolean;
   isSeated: boolean;
   isMuted: boolean;
+  allowMicCapture?: boolean;
   onSpeakingChange?: (speaking: boolean) => void;
 }
 
@@ -25,6 +26,7 @@ export function useWebRTCAudio({
   wsReady,
   isSeated,
   isMuted,
+  allowMicCapture = true,
   onSpeakingChange,
 }: UseWebRTCAudioOptions) {
   const [audioStatus, setAudioStatus] = useState<AudioConnectionStatus>('disconnected');
@@ -217,6 +219,10 @@ export function useWebRTCAudio({
 
   const joinAudioChannel = useCallback(
     async (targetRoomId?: string) => {
+      if (!allowMicCapture) {
+        setMicPermission('denied');
+        return;
+      }
       const rid = targetRoomId || roomId;
       if (!rid) return;
       activeRoomRef.current = rid;
@@ -234,7 +240,7 @@ export function useWebRTCAudio({
           }
           localStreamRef.current = stream;
           for (const t of stream.getTracks()) {
-            t.enabled = isSeated && !isMuted;
+            t.enabled = isSeated && !isMuted && allowMicCapture;
           }
           setMicPermission('granted');
           for (const pc of peerConnectionsRef.current.values()) {
@@ -250,7 +256,7 @@ export function useWebRTCAudio({
       setAudioStatus('connected');
       sendAudioStatus(rid, 'connected');
     },
-    [attachLocalTracks, isMuted, isSeated, roomId, sendAudioStatus]
+    [allowMicCapture, attachLocalTracks, isMuted, isSeated, roomId, sendAudioStatus]
   );
 
   // Sync microphone track enabled + analyser speaking state
@@ -258,11 +264,11 @@ export function useWebRTCAudio({
     const stream = localStreamRef.current;
     if (stream) {
       for (const track of stream.getTracks()) {
-        track.enabled = channelJoined && isSeated && !isMuted;
+        track.enabled = allowMicCapture && channelJoined && isSeated && !isMuted;
       }
     }
 
-    if (!channelJoined || !isSeated || isMuted || !stream) {
+    if (!allowMicCapture || !channelJoined || !isSeated || isMuted || !stream) {
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;

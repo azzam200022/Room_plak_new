@@ -408,11 +408,14 @@ class SawtnaStore {
       // Fallback to fresh seed store if file is unreadable
     }
     const seed = createSeedStore();
-    this.persistToDisk(seed);
+    this.persistToDiskSync(seed);
     return seed;
   }
 
-  private persistToDisk(target: PersistedStore = this.data): void {
+  private diskSaveInFlight = false;
+  private diskSaveQueued = false;
+
+  private persistToDiskSync(target: PersistedStore = this.data): void {
     try {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -425,25 +428,58 @@ class SawtnaStore {
     }
   }
 
+  private async persistToDiskAsync(): Promise<void> {
+    if (this.diskSaveInFlight) {
+      this.diskSaveQueued = true;
+      return;
+    }
+    this.diskSaveInFlight = true;
+    try {
+      do {
+        this.diskSaveQueued = false;
+        if (!fs.existsSync(DATA_DIR)) {
+          await fs.promises.mkdir(DATA_DIR, { recursive: true });
+        }
+        const tmp = `${STORE_FILE}.tmp`;
+        await fs.promises.writeFile(tmp, JSON.stringify(this.data), 'utf8');
+        await fs.promises.rename(tmp, STORE_FILE);
+      } while (this.diskSaveQueued);
+    } catch {
+      // Ignore write error in read-only environments
+    } finally {
+      this.diskSaveInFlight = false;
+    }
+  }
+
   private persistNow(target: PersistedStore = this.data): void {
-    this.persistToDisk(target);
+    this.pruneTransientState();
+    if (target === this.data) {
+      void this.persistToDiskAsync();
+    } else {
+      this.persistToDiskSync(target);
+    }
     if (isMongoConnected()) {
-      queueSaveStoreToMongo(structuredClone(target));
+      queueSaveStoreToMongo(() => target);
     }
   }
 
   async initPersistence(): Promise<void> {
     const mongoReady = await initMongo();
-    if (!mongoReady) return;
+    if (!mongoReady) {
+      this.pruneTransientState();
+      return;
+    }
 
     const remoteStore = await loadStoreFromMongo();
     if (remoteStore && remoteStore.rooms && remoteStore.users) {
       this.data = this.normalizeLoadedStore(remoteStore);
+      this.pruneTransientState();
       this.idempotencySet = new Set(this.data.idempotencyKeys);
-      this.persistToDisk(this.data);
+      this.persistToDiskSync(this.data);
       console.log('[MongoDB] Loaded persisted application state from MongoDB');
     } else {
-      await saveStoreToMongoNow(structuredClone(this.data));
+      this.pruneTransientState();
+      await saveStoreToMongoNow(() => this.data);
       console.log('[MongoDB] Initialized new MongoDB database with seed data');
     }
   }
@@ -453,10 +489,11 @@ class SawtnaStore {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    this.pruneTransientState();
     this.data.idempotencyKeys = Array.from(this.idempotencySet).slice(-2000);
-    this.persistToDisk(this.data);
+    this.persistToDiskSync(this.data);
     if (isMongoConnected()) {
-      await saveStoreToMongoNow(structuredClone(this.data));
+      await saveStoreToMongoNow(() => this.data);
     }
   }
 
@@ -466,7 +503,47 @@ class SawtnaStore {
       this.saveTimer = null;
       this.data.idempotencyKeys = Array.from(this.idempotencySet).slice(-2000);
       this.persistNow();
-    }, 120);
+    }, 350);
+  }
+
+  private lastPruneAt = 0;
+
+  private pruneTransientState(): void {
+    const now = Date.now();
+    if (now - this.lastPruneAt < 60_000) return;
+    this.lastPruneAt = now;
+
+    // Remove finished games older than 20 minutes (or finished room games older than 2 hours)
+    const activeRoomGameIds = new Set(Object.values(this.data.activeGameIdByRoom || {}));
+    for (const [gid, game] of Object.entries(this.data.gamesById)) {
+      if (!game) {
+        delete this.data.gamesById[gid];
+        continue;
+      }
+      if (game.status === 'finished') {
+        const ageMs = now - (game.updatedAt || game.createdAt || now);
+        const isActiveRoomSlot = activeRoomGameIds.has(gid);
+        if ((!isActiveRoomSlot && ageMs > 20 * 60_000) || ageMs > 2 * 60 * 60_000) {
+          delete this.data.gamesById[gid];
+          if (game.roomId && this.data.activeGameIdByRoom[game.roomId] === gid) {
+            delete this.data.activeGameIdByRoom[game.roomId];
+          }
+        }
+      }
+    }
+
+    if (this.data.onlineInvites && this.data.onlineInvites.length > 100) {
+      this.data.onlineInvites = this.data.onlineInvites
+        .filter((inv) => inv.status === 'pending' || now - inv.createdAt < 30 * 60_000)
+        .slice(-100);
+    }
+
+    for (const [key, rec] of this.adminPinAttempts.entries()) {
+      if (rec.resetAt <= now) this.adminPinAttempts.delete(key);
+    }
+    for (const [key, rec] of this.loginAttempts.entries()) {
+      if (rec.resetAt <= now) this.loginAttempts.delete(key);
+    }
   }
 
   private consumeIdempotency(key?: string): boolean {
@@ -498,13 +575,21 @@ class SawtnaStore {
     return uid === 'admin_zzam' && primaryEmail === DEFAULT_PRIMARY_OWNER_EMAIL;
   }
 
+  isTrialDemoUser(uid: string): boolean {
+    if (this.isAppAdmin(uid)) return false;
+    const email = (this.data.userEmails[uid] ?? '').trim();
+    return email.length === 0;
+  }
+
   private decorateUser(user: UserProfile): UserProfile {
     const isOwner = this.isPrimaryAdmin(user.uid);
+    const isDemoAccount = this.isTrialDemoUser(user.uid);
     if (!isOwner) {
       return {
         ...user,
         isPrimaryOwner: false,
         hasUnlimitedCoins: false,
+        isDemoAccount,
       };
     }
     return {
@@ -512,6 +597,7 @@ class SawtnaStore {
       isAdmin: true,
       isPrimaryOwner: true,
       hasUnlimitedCoins: true,
+      isDemoAccount: false,
       vipTier: 'royal',
       isBanned: false,
       ownedThemes: ROOM_THEMES_CATALOG.map((t) => t.id),
@@ -1094,20 +1180,25 @@ class SawtnaStore {
       status: 'live',
       listenerCount: 1,
       giftCoinsTotal: 0,
-      seats: buildEmptySeats(maxSeats, [
-        {
-          seatIndex: 0,
-          occupiedByUid: host.uid,
-          displayName: host.displayName,
-          avatarUrl: host.avatarUrl,
-          isMuted: false,
-          isLocked: false,
-          isSpeaking: false,
-          isHost: true,
-          charmCoins: 0,
-          audioStatus: 'disconnected',
-        },
-      ]),
+      seats: buildEmptySeats(
+        maxSeats,
+        this.isTrialDemoUser(host.uid)
+          ? []
+          : [
+              {
+                seatIndex: 0,
+                occupiedByUid: host.uid,
+                displayName: host.displayName,
+                avatarUrl: host.avatarUrl,
+                isMuted: false,
+                isLocked: false,
+                isSpeaking: false,
+                isHost: true,
+                charmCoins: 0,
+                audioStatus: 'disconnected',
+              },
+            ]
+      ),
       listeners: [host],
       members: [
         {
@@ -1356,6 +1447,12 @@ class SawtnaStore {
     const member = room.members?.find((m) => m.uid === actorUid);
 
     if (payload.action === 'claim') {
+      if (this.isTrialDemoUser(actorUid)) {
+        return {
+          ok: false,
+          error: 'تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ يرجى تسجيل الدخول بحساب حقيقي.',
+        };
+      }
       const idx = Number(payload.seatIndex);
       const targetSeat = room.seats.find((s) => s.seatIndex === idx);
       if (!targetSeat) return { ok: false, error: 'المقعد غير موجود.' };
@@ -1424,6 +1521,12 @@ class SawtnaStore {
       );
       if (member && member.role === 'speaker') member.role = 'listener';
     } else if (payload.action === 'mute') {
+      if (this.isTrialDemoUser(actorUid) && payload.isMuted === false) {
+        return {
+          ok: false,
+          error: 'تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ يرجى تسجيل الدخول بحساب حقيقي.',
+        };
+      }
       if (member?.isMutedByMod && payload.isMuted === false && !this.hasRoomPerm(room, actorUid, 'mute_speakers')) {
         return { ok: false, error: 'تم كتم المايك من قِبل المشرف.' };
       }
@@ -1437,6 +1540,12 @@ class SawtnaStore {
           : s
       );
     } else if (payload.action === 'speaking') {
+      if (this.isTrialDemoUser(actorUid) && payload.isSpeaking) {
+        return {
+          ok: false,
+          error: 'تشغيل المايكات غير متاح للحسابات التجريبية حالياً.',
+        };
+      }
       room.seats = room.seats.map((s) =>
         s.occupiedByUid === actorUid
           ? { ...s, isSpeaking: Boolean(payload.isSpeaking) && !s.isMuted }
@@ -1553,6 +1662,12 @@ class SawtnaStore {
     if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    if (this.isTrialDemoUser(uid)) {
+      return {
+        ok: false,
+        error: 'تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ يرجى تسجيل الدخول بحساب حقيقي.',
+      };
+    }
     if (room.seats.some((s) => s.occupiedByUid === uid)) {
       return { ok: false, error: 'أنت جالس على مقعد صوتي بالفعل.' };
     }

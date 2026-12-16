@@ -674,7 +674,7 @@ export function GamePlayArenaOverlay({
         {/* Top Translucent Compact HUD */}
         <header
           ref={topHudRef}
-          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-2.5 sm:p-3"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-1.5 p-2 sm:p-2.5"
         >
           {!wsReady && (
             <div className="pointer-events-auto mx-auto rounded-xl border border-amber-300/40 bg-[#1B1638]/95 px-3 py-1 text-[11px] font-bold text-amber-200 shadow-lg">
@@ -684,25 +684,25 @@ export function GamePlayArenaOverlay({
 
           {game.gameType === 'snakes_ladders' ? (
             <>
-              <div className="pointer-events-auto mx-auto flex w-full max-w-2xl items-center justify-between gap-2 rounded-2xl border border-white/12 bg-[#121633]/88 px-3 py-2 shadow-xl backdrop-blur-md">
+              <div className="pointer-events-auto mx-auto flex w-full max-w-2xl items-center justify-between gap-2 rounded-2xl border border-white/12 bg-[#121633]/88 px-2.5 py-1.5 shadow-xl backdrop-blur-md">
                 <button
                   type="button"
                   onClick={onCloseView}
                   data-testid="close-3d-arena-btn"
                   aria-label="تصغير شاشة اللعب"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-slate-100 hover:bg-white/20"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-slate-100 hover:bg-white/20"
                 >
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
 
                 <div className="min-w-0 text-center">
                   <div className="flex items-center justify-center gap-1.5">
-                    <Dices className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
-                    <p className="truncate font-display text-sm font-black text-white">
+                    <Dices className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                    <p className="truncate font-display text-xs sm:text-sm font-black text-white">
                       لعبة الحية والدرج
                     </p>
                   </div>
-                  <p className="truncate text-[10px] font-semibold text-indigo-200/80">
+                  <p className="truncate text-[9.5px] font-semibold text-indigo-200/80">
                     {isPracticeMatch
                       ? 'جولة تجريبية ضد البوت 3D'
                       : game.scope === 'room'
@@ -712,8 +712,8 @@ export function GamePlayArenaOverlay({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300/30 bg-[#1a1f44]/90 px-2.5 text-xs font-extrabold text-amber-200">
-                    <Coins className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                  <div className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300/30 bg-[#1a1f44]/90 px-2 text-[11px] font-extrabold text-amber-200">
+                    <Coins className="h-3 w-3 text-amber-400" aria-hidden="true" />
                     <span className="font-mono-num">{formatUserCoins(currentUser)}</span>
                   </div>
 
@@ -725,16 +725,16 @@ export function GamePlayArenaOverlay({
                       cycleCameraPreset(next);
                     }}
                     aria-label="تغيير زاوية الكاميرا"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-amber-200 hover:bg-white/20"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-amber-200 hover:bg-white/20"
                   >
-                    <Camera className="h-4 w-4" aria-hidden="true" />
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              {/* 4-Player Avatar Strip matching reference design */}
+              {/* 4-Player Compact Avatar Strip */}
               {game.status !== 'waiting' && (
-                <div className="pointer-events-auto mx-auto flex w-full max-w-2xl justify-center gap-1.5 sm:gap-2.5">
+                <div className="pointer-events-auto mx-auto flex w-full max-w-2xl justify-center gap-1.5 sm:gap-2">
                   {game.players.slice(0, 4).map((p) => {
                     const isTurn = p.uid === game.currentTurnUid && game.status === 'playing';
                     const sq = snlSt.positions?.[p.uid] ?? 0;
@@ -748,46 +748,46 @@ export function GamePlayArenaOverlay({
                     return (
                       <div
                         key={p.uid}
-                        className={`relative flex flex-1 max-w-[110px] flex-col items-center rounded-2xl border px-1.5 pt-2 pb-2.5 transition-all ${
+                        className={`relative flex flex-1 max-w-[104px] flex-col items-center rounded-2xl border px-1.5 pt-1.5 pb-2 transition-all ${
                           isTurn
-                            ? 'border-emerald-400 bg-[#141c3d]/95 shadow-[0_0_20px_rgba(16,185,129,0.36)]'
+                            ? 'border-emerald-400 bg-[#141c3d]/95 shadow-[0_0_18px_rgba(16,185,129,0.36)]'
                             : 'border-white/12 bg-[#141835]/88'
                         }`}
                       >
                         <div className="flex w-full items-center justify-between px-0.5">
                           <span
-                            className={`h-3.5 w-3.5 rounded-full bg-gradient-to-br ${clrStyle.dot} shadow-sm ring-1 ring-white/40`}
+                            className={`h-3 w-3 rounded-full bg-gradient-to-br ${clrStyle.dot} shadow-sm ring-1 ring-white/40`}
                           />
                           {isBot || isAuto ? (
                             <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
-                              <Bot className="h-3 w-3" aria-hidden="true" />
+                              <Bot className="h-2.5 w-2.5" aria-hidden="true" />
                               {isAuto && <span>تلقائي</span>}
                             </span>
                           ) : isMutedSeat ? (
-                            <MicOff className="h-3.5 w-3.5 text-rose-300" aria-hidden="true" />
+                            <MicOff className="h-3 w-3 text-rose-300" aria-hidden="true" />
                           ) : (
-                            <Mic className="h-3.5 w-3.5 text-indigo-200/75" aria-hidden="true" />
+                            <Mic className="h-3 w-3 text-indigo-200/75" aria-hidden="true" />
                           )}
                         </div>
 
                         <div
-                          className={`mt-1 rounded-full p-0.5 ring-2 ${clrStyle.ring} ${clrStyle.avatarBg}`}
+                          className={`mt-0.5 rounded-full p-0.5 ring-2 ${clrStyle.ring} ${clrStyle.avatarBg}`}
                         >
-                          <Avatar src={p.avatarUrl} name={p.displayName} size="sm" />
+                          <Avatar src={p.avatarUrl} name={p.displayName} size="xs" />
                         </div>
 
                         <span
-                          className={`mt-1.5 w-full truncate rounded-full px-1.5 py-0.5 text-center text-[10px] font-extrabold ${clrStyle.badge}`}
+                          className={`mt-1 w-full truncate rounded-full px-1.5 py-0.5 text-center text-[9.5px] font-extrabold ${clrStyle.badge}`}
                         >
                           {p.displayName}
                         </span>
 
-                        <span className="mt-0.5 font-mono-num text-[9px] font-semibold text-indigo-200/80">
+                        <span className="mt-0.5 font-mono-num text-[8.5px] font-semibold text-indigo-200/80">
                           خانة {sq}
                         </span>
 
                         {isTurn && (
-                          <span className="absolute -bottom-2.5 rounded-full bg-emerald-400 px-2 py-0.5 text-[9px] font-black text-[#090814] shadow-md">
+                          <span className="absolute -bottom-2 rounded-full bg-emerald-400 px-2 py-0.5 text-[8.5px] font-black text-[#090814] shadow-md">
                             {isAuto
                               ? 'تلقائي'
                               : p.uid === currentUser.uid
@@ -1188,24 +1188,24 @@ export function GamePlayArenaOverlay({
             )}
 
             {game.gameType === 'snakes_ladders' ? (
-              <div className="pointer-events-auto flex w-full max-w-md flex-col items-center gap-2.5">
+              <div className="pointer-events-auto flex w-full max-w-md flex-col items-center gap-1.5">
                 {isMySnakesAuto && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void runAction({ type: 'toggle_auto', enabled: false })}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/55 bg-emerald-500/20 px-3.5 py-1 text-[11px] font-extrabold text-emerald-100 shadow-lg hover:bg-emerald-500/30"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/55 bg-emerald-500/20 px-3 py-0.5 text-[10.5px] font-extrabold text-emerald-100 shadow-lg hover:bg-emerald-500/30"
                   >
-                    <Bot className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                    <Bot className="h-3 w-3 text-emerald-300" aria-hidden="true" />
                     <span>اللعب التلقائي مفعل · اضغط للعودة للعب اليدوي</span>
                   </button>
                 )}
 
-                {/* Turn pill + glowing emerald-violet dice dock */}
-                <div className="relative w-full pt-3">
+                {/* Turn pill + tap-die & user+mic dock */}
+                <div className="relative w-full pt-2.5">
                   <div className="absolute inset-x-0 top-0 z-10 flex justify-center">
-                    <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-[#191d3f]/95 px-3.5 py-1 text-xs font-extrabold text-white shadow-lg">
-                      <Hourglass className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-[#191d3f]/95 px-3 py-0.5 text-[11px] font-extrabold text-white shadow-lg">
+                      <Hourglass className="h-3 w-3 text-emerald-400" aria-hidden="true" />
                       <span>
                         {snakesAnimLocked
                           ? 'جاري تنفيذ الحركة...'
@@ -1215,7 +1215,7 @@ export function GamePlayArenaOverlay({
                       </span>
                       {!snakesAnimLocked && !isTurnPlayerAuto && snlSecondsLeft !== null && (
                         <span
-                          className={`rounded-full px-2 py-0.5 font-mono-num text-[10px] font-black ${
+                          className={`rounded-full px-1.5 py-0.5 font-mono-num text-[10px] font-black ${
                             snlSecondsLeft <= 4
                               ? 'bg-rose-500/30 text-rose-200'
                               : 'bg-emerald-500/25 text-emerald-200'
@@ -1225,20 +1225,20 @@ export function GamePlayArenaOverlay({
                         </span>
                       )}
                       {isTurnPlayerAuto && (
-                        <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] text-emerald-200">
+                        <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
                           تلقائي
                         </span>
                       )}
                       {snlSt.lastRoll && (
-                        <span className="rounded-full bg-amber-400/20 px-2 py-0.5 font-mono-num text-[10px] text-amber-200">
+                        <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 font-mono-num text-[10px] text-amber-200">
                           نرد {snlSt.lastRoll}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="rounded-3xl border border-emerald-400/50 bg-[#10142f]/92 px-3.5 pt-5 pb-3.5 shadow-[0_0_28px_rgba(16,185,129,0.2),0_10px_32px_rgba(109,40,217,0.34)] backdrop-blur-md">
-                    <div className="flex items-center gap-3">
+                  <div className="rounded-3xl border border-emerald-400/50 bg-[#10142f]/92 px-3 pt-4 pb-2.5 shadow-[0_0_24px_rgba(16,185,129,0.2),0_10px_28px_rgba(109,40,217,0.34)] backdrop-blur-md">
+                    <div className="flex items-center gap-2.5">
                       <button
                         type="button"
                         disabled={!canRollSnakes}
@@ -1247,7 +1247,7 @@ export function GamePlayArenaOverlay({
                         aria-label="اضغط على النرد للرمي"
                         className={`relative shrink-0 rounded-2xl transition-all ${
                           canRollSnakes
-                            ? 'ring-2 ring-emerald-400/85 shadow-[0_0_22px_rgba(16,185,129,0.5)] hover:scale-105 active:scale-95'
+                            ? 'ring-2 ring-emerald-400/90 shadow-[0_0_22px_rgba(16,185,129,0.55)] hover:scale-105 active:scale-95'
                             : 'opacity-75'
                         }`}
                       >
@@ -1257,8 +1257,8 @@ export function GamePlayArenaOverlay({
                         />
                       </button>
 
-                      <div className="flex flex-1 min-w-0 items-center justify-between gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] px-2.5 py-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.05] px-2.5 py-1.5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <div
                             className={`shrink-0 rounded-full p-0.5 ring-2 ${
                               (
@@ -1287,37 +1287,25 @@ export function GamePlayArenaOverlay({
                           </div>
                         </div>
 
-                        {onToggleMic ? (
-                          <button
-                            type="button"
-                            onClick={onToggleMic}
-                            aria-label="التحكم بالمايك"
-                            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
-                              mySeat
-                                ? mySeat.isMuted
-                                  ? 'border-rose-400/45 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                                  : 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                                : 'border-white/15 bg-[#151a38]/90 text-slate-200 hover:bg-white/15'
-                            }`}
-                          >
-                            {mySeat ? (
-                              mySeat.isMuted ? (
-                                <MicOff className="h-4 w-4" aria-hidden="true" />
-                              ) : (
-                                <Mic className="h-4 w-4" aria-hidden="true" />
-                              )
-                            ) : (
-                              <Headphones className="h-4 w-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        ) : (
-                          <span
-                            aria-hidden="true"
-                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-400"
-                          >
-                            <MicOff className="h-4 w-4" />
-                          </span>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => onToggleMic?.()}
+                          disabled={!onToggleMic}
+                          aria-label="التحكم بالمايك"
+                          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                            !onToggleMic
+                              ? 'border-white/10 bg-white/[0.04] text-slate-400'
+                              : mySeat && !mySeat.isMuted
+                                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                                : 'border-rose-400/45 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                          }`}
+                        >
+                          {mySeat && !mySeat.isMuted ? (
+                            <Mic className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <MicOff className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
                       </div>
                     </div>
                   </div>

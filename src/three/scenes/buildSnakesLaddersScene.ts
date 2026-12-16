@@ -643,7 +643,7 @@ export function buildSnakesLaddersScene(
 
   // Interactive 3D Die on a centered pedestal directly below the board + slow smooth tumble
   const dieX = 0;
-  const dieZ = 5.75;
+  const dieZ = 5.6;
 
   const dieShadow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.2, 2.2),

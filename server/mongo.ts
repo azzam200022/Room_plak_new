@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import { Readable } from 'node:stream';
-import { GridFSBucket, MongoClient, type AnyBulkWriteOperation, type Db } from 'mongodb';
+import { GridFSBucket, MongoClient, ObjectId, type AnyBulkWriteOperation, type Db } from 'mongodb';
 import type { PersistedStore } from './store.ts';
 import type { RoomMessage } from '../src/types.ts';
 
@@ -54,7 +55,7 @@ export async function initMongo(): Promise<boolean> {
     client = new MongoClient(uri, {
       serverSelectionTimeoutMS: 8000,
       connectTimeoutMS: 8000,
-      maxPoolSize: 10,
+      maxPoolSize: 6,
     });
     await client.connect();
     db = client.db(dbName);
@@ -186,7 +187,8 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
   }
 }
 
-let pendingStoreSnapshot: PersistedStore | null = null;
+let pendingStoreDirty = false;
+let pendingStoreGetter: (() => PersistedStore) | null = null;
 let flushInProgress = false;
 
 function buildSlices(target: PersistedStore): StateSliceDoc[] {
@@ -271,10 +273,9 @@ async function flushPendingToMongo(): Promise<void> {
   flushInProgress = true;
 
   try {
-    while (pendingStoreSnapshot && db && connected) {
-      const snapshot = pendingStoreSnapshot;
-      pendingStoreSnapshot = null;
-
+    while (pendingStoreDirty && pendingStoreGetter && db && connected) {
+      pendingStoreDirty = false;
+      const snapshot = structuredClone(pendingStoreGetter());
       const slices = buildSlices(snapshot);
       const sliceOps: AnyBulkWriteOperation<StateSliceDoc>[] = slices.map((doc) => ({
         replaceOne: {
@@ -302,8 +303,6 @@ async function flushPendingToMongo(): Promise<void> {
         await db
           .collection<RoomMessagesDoc>(ROOM_MESSAGES_COLLECTION)
           .bulkWrite(msgOps, { ordered: false });
-      }
-      if (roomIds.length > 0) {
         await db
           .collection<RoomMessagesDoc>(ROOM_MESSAGES_COLLECTION)
           .deleteMany({ _id: { $nin: roomIds } });
@@ -319,21 +318,23 @@ async function flushPendingToMongo(): Promise<void> {
   }
 }
 
-export function queueSaveStoreToMongo(snapshot: PersistedStore): void {
+export function queueSaveStoreToMongo(getStore: () => PersistedStore): void {
   if (!db || !connected) return;
-  pendingStoreSnapshot = snapshot;
+  pendingStoreGetter = getStore;
+  pendingStoreDirty = true;
   void flushPendingToMongo();
 }
 
-export async function saveStoreToMongoNow(snapshot: PersistedStore): Promise<void> {
+export async function saveStoreToMongoNow(getStore: () => PersistedStore): Promise<void> {
   if (!db || !connected) return;
-  pendingStoreSnapshot = snapshot;
+  pendingStoreGetter = getStore;
+  pendingStoreDirty = true;
   await flushPendingToMongo();
 }
 
 export async function saveMediaToMongo(
   urlPath: string,
-  buffer: Buffer,
+  source: Buffer | string,
   contentType: string
 ): Promise<boolean> {
   if (!db || !mediaBucket || !connected) return false;
@@ -347,10 +348,13 @@ export async function saveMediaToMongo(
       const uploadStream = mediaBucket!.openUploadStream(urlPath, {
         metadata: { contentType },
       });
-      Readable.from(buffer)
+      const inputStream =
+        typeof source === 'string' ? fs.createReadStream(source) : Readable.from(source);
+      inputStream
+        .on('error', (err: unknown) => reject(err))
         .pipe(uploadStream)
         .on('finish', () => resolve())
-        .on('error', (err) => reject(err));
+        .on('error', (err: unknown) => reject(err));
     });
     return true;
   } catch (err) {
@@ -362,9 +366,13 @@ export async function saveMediaToMongo(
   }
 }
 
-export async function readMediaFromMongo(
-  urlPath: string
-): Promise<{ buffer: Buffer; contentType: string } | null> {
+export interface MongoMediaMeta {
+  fileId: ObjectId;
+  length: number;
+  contentType: string;
+}
+
+export async function findMediaMetaFromMongo(urlPath: string): Promise<MongoMediaMeta | null> {
   if (!db || !mediaBucket || !connected) return null;
   try {
     const files = await mediaBucket
@@ -375,32 +383,47 @@ export async function readMediaFromMongo(
     if (files.length === 0) return null;
 
     const fileDoc = files[0];
-    const chunks: Buffer[] = [];
-    await new Promise<void>((resolve, reject) => {
-      mediaBucket!
-        .openDownloadStream(fileDoc._id)
-        .on('data', (chunk: Buffer) => chunks.push(chunk))
-        .on('end', () => resolve())
-        .on('error', (err) => reject(err));
-    });
-
     const contentType =
       typeof fileDoc.metadata?.contentType === 'string'
         ? fileDoc.metadata.contentType
         : 'application/octet-stream';
-    return { buffer: Buffer.concat(chunks), contentType };
+    return {
+      fileId: fileDoc._id,
+      length: typeof fileDoc.length === 'number' ? fileDoc.length : 0,
+      contentType,
+    };
   } catch (err) {
     console.error(
-      '[MongoDB] Failed to read media asset:',
+      '[MongoDB] Failed to inspect media metadata:',
       err instanceof Error ? err.message : String(err)
     );
     return null;
   }
 }
 
+export function openMediaDownloadStream(
+  fileId: ObjectId,
+  range?: { start: number; end: number }
+): Readable | null {
+  if (!db || !mediaBucket || !connected) return null;
+  if (range) {
+    // GridFSBucketReadStream `end` option is exclusive
+    return mediaBucket.openDownloadStream(fileId, {
+      start: range.start,
+      end: range.end + 1,
+    });
+  }
+  return mediaBucket.openDownloadStream(fileId);
+}
+
+export async function hasMediaInMongo(urlPath: string): Promise<boolean> {
+  const meta = await findMediaMetaFromMongo(urlPath);
+  return meta !== null;
+}
+
 export async function closeMongo(): Promise<void> {
   try {
-    if (pendingStoreSnapshot) {
+    if (pendingStoreDirty && pendingStoreGetter) {
       await flushPendingToMongo();
     }
     if (client) {

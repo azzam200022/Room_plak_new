@@ -46,6 +46,7 @@ export interface UserProfile {
   isAdmin?: boolean;
   isPrimaryOwner?: boolean;
   hasUnlimitedCoins?: boolean;
+  isDemoAccount?: boolean;
   email?: string;
   isBanned?: boolean;
   ownedThemes?: string[];

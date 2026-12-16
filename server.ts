@@ -17,8 +17,11 @@ import {
 import { isPracticeBotUid, pickBotAction } from './server/gameBot.ts';
 import {
   closeMongo,
+  findMediaMetaFromMongo,
   getMongoStatus,
-  readMediaFromMongo,
+  hasMediaInMongo,
+  isMongoConnected,
+  openMediaDownloadStream,
   saveMediaToMongo,
 } from './server/mongo.ts';
 
@@ -281,7 +284,7 @@ async function ensureBrowserCompatibleGiftVideo(
         '-select_streams',
         'v:0',
         '-show_entries',
-        'stream=codec_name,pix_fmt,width,height',
+        'stream=codec_name,pix_fmt,width,height,bit_rate:format=bit_rate',
         '-of',
         'json',
         destPath,
@@ -294,7 +297,11 @@ async function ensureBrowserCompatibleGiftVideo(
         pix_fmt?: string;
         width?: number;
         height?: number;
+        bit_rate?: string;
       }>;
+      format?: {
+        bit_rate?: string;
+      };
     };
     const stream = parsed.streams?.[0];
     if (!stream) {
@@ -302,10 +309,14 @@ async function ensureBrowserCompatibleGiftVideo(
     }
     const width = Number(stream.width || 0);
     const height = Number(stream.height || 0);
+    const bitRate = Number(stream.bit_rate || parsed.format?.bit_rate || 0);
+    const maxDim = Math.max(width, height);
     const needsFullTranscode =
       ext === 'mov' ||
       stream.codec_name !== 'h264' ||
       stream.pix_fmt !== 'yuv420p' ||
+      maxDim > 860 ||
+      bitRate > 1_300_000 ||
       width % 2 !== 0 ||
       height % 2 !== 0;
 
@@ -319,29 +330,39 @@ async function ensureBrowserCompatibleGiftVideo(
     const args = needsFullTranscode
       ? [
           '-y',
+          '-threads',
+          '1',
           '-i',
           destPath,
+          '-vf',
+          "scale='if(gte(iw,ih),min(854,iw),-2)':'if(gte(iw,ih),-2,min(854,ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30",
           '-c:v',
           'libx264',
+          '-profile:v',
+          'main',
+          '-level',
+          '3.1',
           '-preset',
           'veryfast',
           '-crf',
-          '20',
+          '26',
+          '-maxrate',
+          '1100k',
+          '-bufsize',
+          '2200k',
           '-pix_fmt',
           'yuv420p',
-          '-vf',
-          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
           '-c:a',
           'aac',
           '-b:a',
-          '128k',
+          '96k',
           '-movflags',
           '+faststart',
           tmpOutPath,
         ]
       : ['-y', '-i', destPath, '-c', 'copy', '-movflags', '+faststart', tmpOutPath];
 
-    await execFileAsync('ffmpeg', args, { timeout: 60000 });
+    await execFileAsync('ffmpeg', args, { timeout: 90000 });
     if (fs.existsSync(tmpOutPath) && fs.statSync(tmpOutPath).size > 0) {
       fs.renameSync(tmpOutPath, targetPath);
       if (targetPath !== destPath && fs.existsSync(destPath)) {
@@ -371,15 +392,21 @@ async function startServer(): Promise<void> {
   app.use(
     '/uploads',
     express.static(uploadsRoot, {
-      maxAge: 0,
+      maxAge: '7d',
       etag: true,
       lastModified: true,
       index: false,
-      setHeaders: (res) => {
-        res.setHeader('Cache-Control', 'no-cache');
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}gifts${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        }
       },
     })
   );
+
+  const cachingMediaUrls = new Set<string>();
 
   app.get('/uploads/:folder/:filename', async (req: Request, res: Response, next: NextFunction) => {
     const folder = String(req.params.folder || '').trim();
@@ -394,24 +421,115 @@ async function startServer(): Promise<void> {
       next();
       return;
     }
+    const cacheHeader =
+      folder === 'gifts' ? 'public, max-age=604800, immutable' : 'public, max-age=86400';
     if (fs.existsSync(destPath)) {
+      res.setHeader('Cache-Control', cacheHeader);
       res.sendFile(destPath);
       return;
     }
     const mediaUrl = `/uploads/${folder}/${filename}`;
-    const asset = await readMediaFromMongo(mediaUrl);
-    if (!asset) {
+    const meta = await findMediaMetaFromMongo(mediaUrl);
+    if (!meta || meta.length <= 0) {
       next();
       return;
     }
-    try {
-      fs.writeFileSync(destPath, asset.buffer);
-    } catch {
-      // Ignore local disk cache failure
+
+    // Cache to local disk once via low-memory stream so future requests hit express.static
+    if (!cachingMediaUrls.has(mediaUrl)) {
+      cachingMediaUrls.add(mediaUrl);
+      const cacheStream = openMediaDownloadStream(meta.fileId);
+      if (cacheStream) {
+        const tmpDiskPath = `${destPath}.dl_${randomUUID().slice(0, 6)}`;
+        const writeStream = fs.createWriteStream(tmpDiskPath);
+        const cleanupCacheStream = () => {
+          cachingMediaUrls.delete(mediaUrl);
+          cacheStream.destroy();
+          writeStream.destroy();
+          try {
+            if (fs.existsSync(tmpDiskPath)) fs.unlinkSync(tmpDiskPath);
+          } catch {
+            // Ignore temp cleanup failure
+          }
+        };
+        cacheStream.on('error', cleanupCacheStream);
+        writeStream.on('error', cleanupCacheStream);
+        cacheStream.pipe(writeStream).on('finish', () => {
+          try {
+            fs.renameSync(tmpDiskPath, destPath);
+          } catch {
+            try {
+              if (fs.existsSync(tmpDiskPath)) fs.unlinkSync(tmpDiskPath);
+            } catch {
+              // Ignore temp cleanup failure
+            }
+          } finally {
+            cachingMediaUrls.delete(mediaUrl);
+          }
+        });
+      } else {
+        cachingMediaUrls.delete(mediaUrl);
+      }
     }
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Content-Type', asset.contentType);
-    res.send(asset.buffer);
+
+    res.setHeader('Cache-Control', cacheHeader);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', meta.contentType);
+
+    const rangeHeader = String(req.headers.range || '').trim();
+    if (rangeHeader) {
+      const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/);
+      if (!match) {
+        res.status(416).setHeader('Content-Range', `bytes */${meta.length}`).end();
+        return;
+      }
+      const total = meta.length;
+      let start = match[1] ? Number(match[1]) : 0;
+      let end = match[2] ? Number(match[2]) : total - 1;
+      if (!match[1] && match[2]) {
+        const suffixLen = Number(match[2]);
+        start = Math.max(0, total - suffixLen);
+        end = total - 1;
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      end = Math.min(end, total - 1);
+      const chunkLength = end - start + 1;
+      const stream = openMediaDownloadStream(meta.fileId, { start, end });
+      if (!stream) {
+        next();
+        return;
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(chunkLength));
+      res.on('close', () => {
+        stream.destroy();
+      });
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+        else res.end();
+      });
+      stream.pipe(res);
+      return;
+    }
+
+    const fullStream = openMediaDownloadStream(meta.fileId);
+    if (!fullStream) {
+      next();
+      return;
+    }
+    res.setHeader('Content-Length', String(meta.length));
+    res.on('close', () => {
+      fullStream.destroy();
+    });
+    fullStream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    fullStream.pipe(res);
   });
 
   app.use(express.json({ limit: '1mb' }));
@@ -1150,11 +1268,14 @@ async function startServer(): Promise<void> {
       );
       const mediaUrl = `/uploads/gifts/${finalFilename}`;
       try {
-        const finalBuffer = fs.existsSync(finalPath) ? fs.readFileSync(finalPath) : req.body;
         const storedContentType = finalFilename.toLowerCase().endsWith('.mp4')
           ? 'video/mp4'
           : contentType;
-        await saveMediaToMongo(mediaUrl, finalBuffer, storedContentType);
+        await saveMediaToMongo(
+          mediaUrl,
+          fs.existsSync(finalPath) ? finalPath : req.body,
+          storedContentType
+        );
       } catch {
         // Local disk remains available if MongoDB media save fails
       }
@@ -1229,7 +1350,7 @@ async function startServer(): Promise<void> {
 
   /* ==================== PERSISTENT STORAGE HYDRATION ROUTES ==================== */
 
-  app.post('/api/persistence/hydrate', (req: Request, res: Response) => {
+  app.post('/api/persistence/hydrate', async (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const beforeRoomIds = new Set(sawtnaStore.getBootstrap(uid).rooms.map((r) => r.id));
     const body = (req.body || {}) as {
@@ -1239,6 +1360,15 @@ async function startServer(): Promise<void> {
       deletedGiftIds?: string[];
     };
     const result = sawtnaStore.hydratePersistentSnapshot(body, giftUploadsDir);
+    if (result.missingMediaUrls.length > 0 && isMongoConnected()) {
+      const checks = await Promise.all(
+        result.missingMediaUrls.map(async (url) => ({
+          url,
+          exists: await hasMediaInMongo(url),
+        }))
+      );
+      result.missingMediaUrls = checks.filter((c) => !c.exists).map((c) => c.url);
+    }
     if (result.changedRooms) {
       for (const room of result.rooms) {
         if (!beforeRoomIds.has(room.id)) {
@@ -1301,10 +1431,13 @@ async function startServer(): Promise<void> {
         fs.writeFileSync(destPath, req.body);
         if (giftMatch) {
           const { finalPath } = await ensureBrowserCompatibleGiftVideo(destPath, spec.ext, false);
-          const finalBuffer = fs.existsSync(finalPath) ? fs.readFileSync(finalPath) : req.body;
-          await saveMediaToMongo(mediaUrl, finalBuffer, contentType);
+          await saveMediaToMongo(
+            mediaUrl,
+            fs.existsSync(finalPath) ? finalPath : req.body,
+            contentType
+          );
         } else {
-          await saveMediaToMongo(mediaUrl, req.body, contentType);
+          await saveMediaToMongo(mediaUrl, destPath, contentType);
         }
       }
       res.json({ ok: true, url: mediaUrl });
@@ -1314,10 +1447,30 @@ async function startServer(): Promise<void> {
   /* ==================== WEBSOCKET REAL-TIME + WEBRTC SIGNALING ==================== */
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 1024 });
+  const aliveSockets = new WeakSet<WebSocket>();
+
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const client of wss.clients) {
+      if (!aliveSockets.has(client)) {
+        client.terminate();
+        continue;
+      }
+      aliveSockets.delete(client);
+      if (client.readyState === WebSocket.OPEN) {
+        client.ping();
+      }
+    }
+  }, 30_000);
+  wsHeartbeatTimer.unref();
 
   wss.on('connection', (ws: WebSocket) => {
+    aliveSockets.add(ws);
+    ws.on('pong', () => {
+      aliveSockets.add(ws);
+    });
     ws.on('message', (raw) => {
+      aliveSockets.add(ws);
       try {
         const msg = JSON.parse(String(raw)) as Record<string, unknown>;
         const eventType = String(msg.type || '');
@@ -1380,8 +1533,22 @@ async function startServer(): Promise<void> {
 
         if (eventType === 'audio:status') {
           const roomId = String(msg.roomId || peer.roomId || '');
-          const audioStatus = String(msg.audioStatus || 'disconnected') as AudioConnectionStatus;
+          const requestedStatus = String(msg.audioStatus || 'disconnected') as AudioConnectionStatus;
           if (!roomId) return;
+          if (sawtnaStore.isTrialDemoUser(peer.user.uid) && requestedStatus !== 'disconnected') {
+            peer.audioStatus = 'disconnected';
+            sawtnaStore.updateAudioStatus(roomId, peer.user.uid, 'disconnected');
+            ws.send(
+              JSON.stringify({
+                type: 'room:error',
+                roomId,
+                error: 'تشغيل المايكات والقناة الصوتية غير متاح للحسابات التجريبية حالياً.',
+              })
+            );
+            emitRoomState(roomId);
+            return;
+          }
+          const audioStatus = requestedStatus;
           peer.audioStatus = audioStatus;
           sawtnaStore.updateAudioStatus(roomId, peer.user.uid, audioStatus);
 
@@ -1514,7 +1681,12 @@ async function startServer(): Promise<void> {
     });
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distPath = path.resolve(__dirname, 'dist');
+  const hasBuiltDist = fs.existsSync(path.join(distPath, 'index.html'));
+  const useProdStatic =
+    process.env.NODE_ENV === 'production' || (Boolean(process.env.RENDER) && hasBuiltDist);
+
+  if (!useProdStatic) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1522,7 +1694,6 @@ async function startServer(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
@@ -1542,6 +1713,7 @@ async function startServer(): Promise<void> {
   });
 
   const shutdown = async () => {
+    clearInterval(wsHeartbeatTimer);
     await sawtnaStore.flushPersistence();
     await closeMongo();
     server.close(() => process.exit(0));
