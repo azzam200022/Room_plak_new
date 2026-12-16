@@ -26,9 +26,20 @@ async function apiFetch<T>(url: string, uid: string, init?: RequestInit): Promis
       ...(init?.headers ?? {}),
     },
   });
-  const data = (await res.json()) as T & { ok?: boolean; error?: string };
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.error || 'تعذر تنفيذ العملية على الخادم.');
+  const rawText = await res.text();
+  let data: (T & { ok?: boolean; error?: string }) | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as T & { ok?: boolean; error?: string };
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok || !data || data.ok === false) {
+    if (res.status >= 502 && res.status <= 504) {
+      throw new Error('الخادم غير متاح مؤقتاً أو قيد إعادة التشغيل، يرجى المحاولة بعد لحظات.');
+    }
+    throw new Error(data?.error || 'تعذر تنفيذ العملية على الخادم.');
   }
   return data;
 }

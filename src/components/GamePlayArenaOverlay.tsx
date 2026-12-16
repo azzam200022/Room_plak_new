@@ -1237,14 +1237,19 @@ export function GamePlayArenaOverlay({
                     </div>
                   </div>
 
-                  <div className="rounded-3xl border border-emerald-400/50 bg-[#10142f]/92 px-4 pt-5 pb-3.5 shadow-[0_0_28px_rgba(16,185,129,0.2),0_10px_32px_rgba(109,40,217,0.34)] backdrop-blur-md">
-                    <div className="flex items-center gap-3.5">
+                  <div className="rounded-3xl border border-emerald-400/50 bg-[#10142f]/92 px-3.5 pt-5 pb-3.5 shadow-[0_0_28px_rgba(16,185,129,0.2),0_10px_32px_rgba(109,40,217,0.34)] backdrop-blur-md">
+                    <div className="flex items-center gap-3">
                       <button
                         type="button"
                         disabled={!canRollSnakes}
+                        data-testid="snakes-roll-btn"
                         onClick={() => void runAction({ type: 'roll' })}
-                        aria-label="رمي النرد"
-                        className="disabled:opacity-75"
+                        aria-label="اضغط على النرد للرمي"
+                        className={`relative shrink-0 rounded-2xl transition-all ${
+                          canRollSnakes
+                            ? 'ring-2 ring-emerald-400/85 shadow-[0_0_22px_rgba(16,185,129,0.5)] hover:scale-105 active:scale-95'
+                            : 'opacity-75'
+                        }`}
                       >
                         <DieFaceGraphic
                           value={snlSt.lastRoll ?? 6}
@@ -1252,35 +1257,67 @@ export function GamePlayArenaOverlay({
                         />
                       </button>
 
-                      <div className="flex-1 min-w-0">
-                        <button
-                          type="button"
-                          disabled={!canRollSnakes}
-                          data-testid="snakes-roll-btn"
-                          onClick={() => void runAction({ type: 'roll' })}
-                          className={`inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-base font-black shadow-lg transition-all ${
-                            canRollSnakes
-                              ? 'bg-gradient-to-l from-cyan-400 via-violet-500 to-amber-400 text-white hover:brightness-110 active:scale-[0.98]'
-                              : 'border border-white/15 bg-white/10 text-slate-300'
-                          } disabled:opacity-55`}
-                        >
-                          <Dices className="h-5 w-5" aria-hidden="true" />
-                          <span>
-                            {busy
-                              ? 'جاري الرمي...'
-                              : snakesAnimLocked
-                                ? 'انتظر توقف الحركة...'
-                                : isMyTurn
-                                  ? 'ارمِ النرد'
-                                  : `دور ${currentTurnPlayer?.displayName ?? 'المنافس'}`}
+                      <div className="flex flex-1 min-w-0 items-center justify-between gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] px-2.5 py-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`shrink-0 rounded-full p-0.5 ring-2 ${
+                              (
+                                SNL_PLAYER_STYLES[
+                                  game.players.find((p) => p.uid === currentUser.uid)?.color ?? 'red'
+                                ] ?? SNL_PLAYER_STYLES.red
+                              ).ring
+                            }`}
+                          >
+                            <Avatar
+                              src={currentUser.avatarUrl}
+                              name={currentUser.displayName}
+                              size="sm"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-black text-white">
+                              {currentUser.displayName}
+                            </p>
+                            <p className="truncate text-[10px] font-medium text-indigo-200/80">
+                              {snlSt.lastEvent ||
+                                ((snlSt.positions?.[currentUser.uid] ?? 0) === 0
+                                  ? 'تحتاج 6 للبدء — اضغط على النرد'
+                                  : 'اضغط على النرد للتحرك')}
+                            </p>
+                          </div>
+                        </div>
+
+                        {onToggleMic ? (
+                          <button
+                            type="button"
+                            onClick={onToggleMic}
+                            aria-label="التحكم بالمايك"
+                            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                              mySeat
+                                ? mySeat.isMuted
+                                  ? 'border-rose-400/45 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                                  : 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                                : 'border-white/15 bg-[#151a38]/90 text-slate-200 hover:bg-white/15'
+                            }`}
+                          >
+                            {mySeat ? (
+                              mySeat.isMuted ? (
+                                <MicOff className="h-4 w-4" aria-hidden="true" />
+                              ) : (
+                                <Mic className="h-4 w-4" aria-hidden="true" />
+                              )
+                            ) : (
+                              <Headphones className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </button>
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-400"
+                          >
+                            <MicOff className="h-4 w-4" />
                           </span>
-                        </button>
-                        <p className="mt-1.5 truncate text-center text-[10px] font-medium text-indigo-200/80">
-                          {snlSt.lastEvent ||
-                            ((snlSt.positions?.[currentUser.uid] ?? 0) === 0
-                              ? 'ارمِ النرد — تحتاج إلى 6 لدخول خانة البداية'
-                              : 'ارمِ النرد للتقدم نحو الخانة 100')}
-                        </p>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1303,30 +1340,6 @@ export function GamePlayArenaOverlay({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    {game.scope === 'room' && onToggleMic && (
-                      <button
-                        type="button"
-                        onClick={onToggleMic}
-                        aria-label="التحكم بمايك الغرفة"
-                        className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border ${
-                          mySeat
-                            ? mySeat.isMuted
-                              ? 'border-rose-400/40 bg-rose-500/20 text-rose-200'
-                              : 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                            : 'border-white/15 bg-[#151a38]/90 text-slate-200'
-                        }`}
-                      >
-                        {mySeat ? (
-                          mySeat.isMuted ? (
-                            <MicOff className="h-4 w-4" aria-hidden="true" />
-                          ) : (
-                            <Mic className="h-4 w-4" aria-hidden="true" />
-                          )
-                        ) : (
-                          <Headphones className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </button>
-                    )}
 
                     <button
                       type="button"

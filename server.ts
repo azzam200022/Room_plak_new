@@ -1529,6 +1529,13 @@ async function startServer(): Promise<void> {
     });
   }
 
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[Server Error]', err);
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, error: 'حدث خطأ داخلي في الخادم.' });
+    }
+  });
+
   const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Sawtna Voice Server listening on http://0.0.0.0:${PORT}`);
