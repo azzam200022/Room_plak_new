@@ -288,6 +288,17 @@ export function GiftDrawerModal({
         onClick={(e) => e.stopPropagation()}
         className="relative w-full rounded-t-[28px] border-t border-purple-400/35 bg-gradient-to-b from-[#1A0D36]/96 via-[#100822]/98 to-[#090413] px-3 pt-3 pb-3.5 shadow-[0_-18px_46px_rgba(88,28,135,0.42)] backdrop-blur-xl"
       >
+        {selectedGift.videoUrl && (
+          <video
+            key={selectedGift.videoUrl}
+            src={selectedGift.videoUrl}
+            preload="auto"
+            muted
+            playsInline
+            aria-hidden="true"
+            className="hidden"
+          />
+        )}
         {/* Curved Top Collapse Notch */}
         <button
           type="button"

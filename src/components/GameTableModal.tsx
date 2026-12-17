@@ -1,6 +1,16 @@
 import { useState } from 'react';
-import { Crown, Dices, Gamepad2, Layers, Loader2, Sparkles, X } from 'lucide-react';
-import type { RoomGameState, RoomGameType, RoomSeat, UserProfile } from '../types';
+import { Gamepad2, Loader2, Users, X } from 'lucide-react';
+import { gameSoundFx } from '../three/soundFx';
+import type {
+  FriendshipRecord,
+  GameChatMessage,
+  GiftItem,
+  RoomGameState,
+  RoomGameType,
+  RoomSeat,
+  UserProfile,
+} from '../types';
+import { GameEmblemSvg } from './GameEmblemSvg';
 import { GamePlayArenaOverlay } from './GamePlayArenaOverlay';
 
 interface GameTableModalProps {
@@ -12,8 +22,16 @@ interface GameTableModalProps {
   mySeat: RoomSeat | null;
   onToggleMute: () => void;
   activeGame: RoomGameState | null;
+  communityUsers?: UserProfile[];
+  friendships?: FriendshipRecord[];
+  giftCatalog?: GiftItem[];
+  matchChatMessages?: GameChatMessage[];
+  spectatorCount?: number;
   wsReady?: boolean;
-  onCreateGame: (gameType: RoomGameType) => Promise<{ ok: boolean; error?: string }>;
+  onCreateGame: (
+    gameType: RoomGameType,
+    maxPlayers?: 2 | 4
+  ) => Promise<{ ok: boolean; error?: string }>;
   onJoinGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
   onStartGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
   onStartPractice?: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -22,6 +40,27 @@ interface GameTableModalProps {
     action: Record<string, unknown>
   ) => Promise<{ ok: boolean; error?: string }>;
   onCloseGame: (gameId: string) => Promise<void>;
+  onPlayAgain?: (finishedGame: RoomGameState) => Promise<void> | void;
+  onSendMatchChat?: (gameId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  onSendFriendRequest?: (user: UserProfile) => Promise<void> | void;
+  onRespondFriendRequest?: (
+    friendshipId: string,
+    decision: 'accepted' | 'declined'
+  ) => Promise<void> | void;
+  onSendMatchGift?: (
+    gameId: string,
+    gift: GiftItem,
+    recipientUid: string,
+    recipientName: string,
+    quantity: number
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onReportUser?: (payload: {
+    targetType: 'user';
+    targetId: string;
+    targetLabel?: string;
+    roomId?: string;
+    reason: string;
+  }) => Promise<void> | void;
 }
 
 const ROOM_3D_GAMES: Array<{
@@ -64,6 +103,11 @@ export function GameTableModal({
   mySeat,
   onToggleMute,
   activeGame,
+  communityUsers = [],
+  friendships = [],
+  giftCatalog = [],
+  matchChatMessages = [],
+  spectatorCount = 0,
   wsReady = true,
   onCreateGame,
   onJoinGame,
@@ -71,9 +115,16 @@ export function GameTableModal({
   onStartPractice,
   onPerformAction,
   onCloseGame,
+  onPlayAgain,
+  onSendMatchChat,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onSendMatchGift,
+  onReportUser,
 }: GameTableModalProps) {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [selectedMaxPlayers, setSelectedMaxPlayers] = useState<2 | 4>(2);
 
   if (!isOpen) return null;
 
@@ -84,6 +135,11 @@ export function GameTableModal({
         currentUser={currentUser}
         contextTitle={roomTitle}
         mySeat={mySeat}
+        communityUsers={communityUsers}
+        friendships={friendships}
+        giftCatalog={giftCatalog}
+        matchChatMessages={matchChatMessages}
+        spectatorCount={spectatorCount}
         wsReady={wsReady}
         onToggleMic={onToggleMute}
         onCloseView={onClose}
@@ -92,6 +148,12 @@ export function GameTableModal({
         onStartPractice={onStartPractice}
         onPerformAction={onPerformAction}
         onCloseGame={onCloseGame}
+        onPlayAgain={onPlayAgain}
+        onSendMatchChat={onSendMatchChat}
+        onSendFriendRequest={onSendFriendRequest}
+        onRespondFriendRequest={onRespondFriendRequest}
+        onSendMatchGift={onSendMatchGift}
+        onReportUser={onReportUser}
       />
     );
   }
@@ -135,51 +197,77 @@ export function GameTableModal({
           </p>
         )}
 
-        <div className="mt-4 grid grid-cols-1 gap-2.5">
-          {ROOM_3D_GAMES.map((card) => (
-            <button
-              key={card.type}
-              type="button"
-              disabled={busy}
-              data-testid={`room-launch-game-${card.type}`}
-              onClick={() =>
-                void (async () => {
-                  setBusy(true);
-                  setErrorMsg('');
-                  const res = await onCreateGame(card.type);
-                  setBusy(false);
-                  if (!res.ok && res.error) setErrorMsg(res.error);
-                })()
-              }
-              className="studio-card flex items-center justify-between gap-3 rounded-2xl p-3.5 text-right transition-all hover:border-amber-300/45 disabled:opacity-50"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400/25 to-violet-500/25 text-amber-300 border border-amber-300/25">
-                  {card.type === 'chess' ? (
-                    <Crown className="h-5 w-5" />
-                  ) : card.type === 'snakes_ladders' ? (
-                    <Dices className="h-5 w-5" />
-                  ) : card.type === 'uno' ? (
-                    <Layers className="h-5 w-5" />
-                  ) : (
-                    <Sparkles className="h-5 w-5" />
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <p className="font-display text-sm font-extrabold text-white">{card.title}</p>
-                  <p className="mt-0.5 truncate text-[11px] text-slate-300">{card.subtitle}</p>
+        <div className="mt-3.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/25 bg-[#150d2d]/90 px-3 py-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+            <Users className="h-4 w-4 text-amber-300" aria-hidden="true" />
+            <span>سعة الطاولة</span>
+          </span>
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+            {([2, 4] as const).map((cnt) => (
+              <button
+                key={cnt}
+                type="button"
+                data-testid={`room-select-players-${cnt}`}
+                onClick={() => {
+                  gameSoundFx.unlock();
+                  gameSoundFx.playUiTap();
+                  setSelectedMaxPlayers(cnt);
+                }}
+                className={`min-h-[32px] rounded-lg px-3 text-xs font-black transition-all ${
+                  selectedMaxPlayers === cnt
+                    ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-[#190934] shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {cnt === 2 ? 'لاعبان (2)' : '4 لاعبين'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-2.5">
+          {ROOM_3D_GAMES.map((card) => {
+            const effectiveMax: 2 | 4 = card.type === 'chess' ? 2 : selectedMaxPlayers;
+            return (
+              <button
+                key={card.type}
+                type="button"
+                disabled={busy}
+                data-testid={`room-launch-game-${card.type}`}
+                onClick={() =>
+                  void (async () => {
+                    gameSoundFx.unlock();
+                    gameSoundFx.playUiTap();
+                    setBusy(true);
+                    setErrorMsg('');
+                    const res = await onCreateGame(card.type, effectiveMax);
+                    setBusy(false);
+                    if (!res.ok && res.error) setErrorMsg(res.error);
+                  })()
+                }
+                className="studio-card flex items-center justify-between gap-3 rounded-2xl p-3.5 text-right transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-300/45 disabled:opacity-50"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <GameEmblemSvg
+                    type={card.type}
+                    className="h-12 w-12 shrink-0 drop-shadow-[0_6px_12px_rgba(4,4,16,0.65)]"
+                  />
+                  <div className="min-w-0">
+                    <p className="font-display text-sm font-black text-white">{card.title}</p>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-300">{card.subtitle}</p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex flex-col items-end gap-1 shrink-0">
-                <span className="rounded-lg bg-white/10 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                  {card.playersRange}
-                </span>
-                <span className="text-[11px] font-extrabold text-violet-300">
-                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'فتح الطاولة'}
-                </span>
-              </div>
-            </button>
-          ))}
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <span className="whitespace-nowrap text-[10px] font-bold text-amber-300/90">
+                    {card.type === 'chess' ? 'لاعبان (2)' : effectiveMax === 4 ? '4 لاعبين' : 'لاعبان (2)'}
+                  </span>
+                  <span className="whitespace-nowrap text-[11px] font-extrabold text-violet-300">
+                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'فتح الطاولة'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

@@ -804,6 +804,7 @@ export function GiftCelebrationOverlay({
   vipQueueCount = 0,
   preferences,
   drawerOpen: _drawerOpen = false,
+  overGameArena = false,
   onSkipVip,
   onSyncVipDuration,
 }: {
@@ -812,13 +813,13 @@ export function GiftCelebrationOverlay({
   vipQueueCount?: number;
   preferences: GiftPreferences;
   drawerOpen?: boolean;
+  overGameArena?: boolean;
   onSkipVip?: () => void;
   onSyncVipDuration?: (startedAt: number, actualDurationMs: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const layerARef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const videoCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [videoDims, setVideoDims] = useState<{ width: number; height: number } | null>(null);
   const [videoDecodeFailed, setVideoDecodeFailed] = useState(false);
   const [imageDims, setImageDims] = useState<{ width: number; height: number } | null>(null);
@@ -868,18 +869,13 @@ export function GiftCelebrationOverlay({
       if (el && el.readyState >= 2 && el.videoWidth === 0 && (el.currentTime > 0.25 || el.ended)) {
         setVideoDecodeFailed(true);
       }
-    }, 2500);
+    }, 3000);
     return () => window.clearTimeout(timer);
   }, [activeVip?.videoUrl, activeVip?.startedAt, videoDims]);
 
-  // Sync VIP video mute/volume, autoplay fallback & smooth video-frame canvas blitting
+  // Sync VIP video mute/volume & smooth hardware-accelerated autoplay fallback
   useEffect(() => {
-    const el = videoRef.current as
-      | (HTMLVideoElement & {
-          requestVideoFrameCallback?: (cb: () => void) => number;
-          cancelVideoFrameCallback?: (handle: number) => void;
-        })
-      | null;
+    const el = videoRef.current;
     if (!el || !activeVip?.videoUrl) return;
     el.muted = preferences.sfxMuted;
     el.volume = Math.max(0, Math.min(1, preferences.sfxVolume));
@@ -892,88 +888,6 @@ export function GiftCelebrationOverlay({
         }
       });
     }
-
-    let cancelled = false;
-    let rafId = 0;
-    let vfcId = 0;
-    let reportedDims = false;
-    let lastDrawnTime = -1;
-    let cachedCanvas: HTMLCanvasElement | null = null;
-    let cachedCtx: CanvasRenderingContext2D | null = null;
-    const hasVfc = typeof el.requestVideoFrameCallback === 'function';
-
-    const drawFrame = (force = false) => {
-      const targetCanvas = videoCanvasRef.current;
-      if (!targetCanvas || el.readyState < 2 || el.videoWidth <= 0 || el.videoHeight <= 0) {
-        return;
-      }
-      if (!reportedDims) {
-        reportedDims = true;
-        setVideoDims((prev) =>
-          prev && prev.width === el.videoWidth && prev.height === el.videoHeight
-            ? prev
-            : { width: el.videoWidth, height: el.videoHeight }
-        );
-      }
-      if (!force && lastDrawnTime === el.currentTime) {
-        return;
-      }
-      lastDrawnTime = el.currentTime;
-
-      const maxSide = 720;
-      const scale = Math.min(1, maxSide / Math.max(el.videoWidth, el.videoHeight));
-      const targetW = Math.max(2, Math.round(el.videoWidth * scale));
-      const targetH = Math.max(2, Math.round(el.videoHeight * scale));
-      if (targetCanvas.width !== targetW || targetCanvas.height !== targetH) {
-        targetCanvas.width = targetW;
-        targetCanvas.height = targetH;
-        cachedCanvas = null;
-        cachedCtx = null;
-      }
-      if (cachedCanvas !== targetCanvas || !cachedCtx) {
-        cachedCanvas = targetCanvas;
-        cachedCtx = targetCanvas.getContext('2d', { desynchronized: true });
-      }
-      if (cachedCtx) {
-        cachedCtx.imageSmoothingEnabled = true;
-        cachedCtx.imageSmoothingQuality = 'medium';
-        cachedCtx.clearRect(0, 0, targetW, targetH);
-        cachedCtx.drawImage(el, 0, 0, targetW, targetH);
-      }
-    };
-
-    const scheduleNext = () => {
-      if (cancelled || el.ended) return;
-      if (hasVfc && el.requestVideoFrameCallback) {
-        vfcId = el.requestVideoFrameCallback(() => {
-          if (cancelled) return;
-          drawFrame(true);
-          scheduleNext();
-        });
-      } else {
-        rafId = requestAnimationFrame(() => {
-          if (cancelled) return;
-          drawFrame(false);
-          scheduleNext();
-        });
-      }
-    };
-
-    const handleCanPlay = () => {
-      drawFrame(true);
-    };
-    el.addEventListener('loadeddata', handleCanPlay);
-    drawFrame(true);
-    scheduleNext();
-
-    return () => {
-      cancelled = true;
-      el.removeEventListener('loadeddata', handleCanPlay);
-      if (rafId) cancelAnimationFrame(rafId);
-      if (vfcId && el.cancelVideoFrameCallback) {
-        el.cancelVideoFrameCallback(vfcId);
-      }
-    };
   }, [
     activeVip?.event.id,
     activeVip?.startedAt,
@@ -1178,10 +1092,12 @@ export function GiftCelebrationOverlay({
         />
       ))}
 
-      {/* Layer A (z-[43]): Translucent gift & particles layered OVER mics (z-[40]) and chat (z-[42]) while remaining pointer-events-none */}
+      {/* Layer A (z-[43] or z-[92] over 3D game): Translucent gift & particles layered OVER mics/game while remaining pointer-events-none */}
       <div
         ref={layerARef}
-        className="pointer-events-none fixed inset-0 m-auto z-[43] h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
+        className={`pointer-events-none fixed inset-0 m-auto ${
+          overGameArena ? 'z-[92]' : 'z-[43]'
+        } h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]`}
         style={edgeFeatherMaskStyle}
         data-testid="gift-stage-edge-wrapper"
         aria-hidden="true"
@@ -1218,27 +1134,12 @@ export function GiftCelebrationOverlay({
 
               {showVideoShowcase && activeVip.videoUrl ? (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <canvas
-                    ref={videoCanvasRef}
-                    data-testid="vip-gift-video"
-                    data-orientation={videoOrientation}
-                    aria-hidden="true"
-                    style={{
-                      ...(videoFrame
-                        ? { width: `${videoFrame.width}px`, height: `${videoFrame.height}px` }
-                        : {}),
-                      ...getGiftShowcaseMaskStyle(videoOrientation),
-                    }}
-                    className={
-                      videoFrame
-                        ? 'pointer-events-none block opacity-100 transition-opacity duration-200 saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
-                        : 'pointer-events-none max-h-full max-w-full w-auto h-auto opacity-0 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
-                    }
-                  />
                   <video
                     ref={videoRef}
                     key={`${activeVip.videoUrl}_${activeVip.startedAt}`}
                     src={activeVip.videoUrl}
+                    data-testid="vip-gift-video"
+                    data-orientation={videoOrientation}
                     autoPlay
                     playsInline
                     disablePictureInPicture
@@ -1246,8 +1147,16 @@ export function GiftCelebrationOverlay({
                     controls={false}
                     tabIndex={-1}
                     aria-hidden="true"
-                    muted={preferences.sfxMuted}
                     preload="auto"
+                    style={{
+                      ...(videoFrame
+                        ? { width: `${videoFrame.width}px`, height: `${videoFrame.height}px` }
+                        : {}),
+                      ...getGiftShowcaseMaskStyle(videoOrientation),
+                      transform: 'translateZ(0)',
+                      willChange: 'transform, opacity',
+                      backfaceVisibility: 'hidden',
+                    }}
                     onLoadedMetadata={(e) => {
                       const el = e.currentTarget;
                       if (el.videoWidth > 0 && el.videoHeight > 0) {
@@ -1277,7 +1186,11 @@ export function GiftCelebrationOverlay({
                     }}
                     onError={() => setVideoDecodeFailed(true)}
                     onEnded={() => onSkipVip?.()}
-                    className="pointer-events-none fixed bottom-0 right-0 h-12 w-12 opacity-[0.001]"
+                    className={
+                      videoFrame
+                        ? 'pointer-events-none block opacity-100 transition-opacity duration-200 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                        : 'pointer-events-none max-h-full max-w-full w-auto h-auto opacity-0 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                    }
                   />
                 </div>
               ) : showCustomImageShowcase && safeCustomImageUrl ? (
@@ -1399,9 +1312,11 @@ export function GiftCelebrationOverlay({
         </AnimatePresence>
       </div>
 
-      {/* Layer B (z-[45]): Non-blocking Bottom Gift Title Badge & Skip Controls (above mics, below z-50 modals) */}
+      {/* Layer B (z-[45] or z-[94] over 3D game): Non-blocking Bottom Gift Title Badge & Skip Controls */}
       <div
-        className="pointer-events-none fixed inset-0 m-auto z-[45] h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
+        className={`pointer-events-none fixed inset-0 m-auto ${
+          overGameArena ? 'z-[94]' : 'z-[45]'
+        } h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]`}
         aria-live="polite"
       >
         <AnimatePresence>

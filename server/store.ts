@@ -7,8 +7,10 @@ import type {
   AudioConnectionStatus,
   DirectMessage,
   FriendshipRecord,
+  GameChatMessage,
   GiftEvent,
   GiftItem,
+  MatchSummaryResult,
   MicRequestItem,
   ModerationReport,
   ModeratorPermission,
@@ -54,14 +56,17 @@ import {
 } from '../src/utils/giftCatalogUtils.ts';
 import {
   applyGameAction,
+  buildMatchSummaryResult,
   createGameSession,
   createRoomGame,
+  getEffectiveMaxPlayers,
   getGameArabicTitle,
   joinRoomGame,
+  normalizeMaxPlayers,
   sanitizeGameForViewer,
   startRoomGame,
 } from './gameEngines.ts';
-import { isPracticeBotUid, PRACTICE_BOT_PLAYER } from './gameBot.ts';
+import { isPracticeBotUid, PRACTICE_BOT_PLAYERS } from './gameBot.ts';
 import {
   collectGiftUploadUrls,
   collectRoomUploadUrls,
@@ -135,6 +140,7 @@ export interface PersistedStore {
   auditLogs: AuditLogEntry[];
   gamesById: Record<string, RoomGameState>;
   activeGameIdByRoom: Record<string, string>;
+  gameChatByGameId?: Record<string, GameChatMessage[]>;
   onlineInvites?: OnlineGameInvite[];
   idempotencyKeys: string[];
   unlockedRoomsByUser: Record<string, string[]>;
@@ -271,6 +277,7 @@ function createSeedStore(): PersistedStore {
     ],
     gamesById: {},
     activeGameIdByRoom: {},
+    gameChatByGameId: {},
     onlineInvites: [],
     idempotencyKeys: [],
     unlockedRoomsByUser: {},
@@ -414,6 +421,7 @@ class SawtnaStore {
     parsed.idempotencyKeys = parsed.idempotencyKeys ?? [];
     parsed.userCredentials = parsed.userCredentials ?? {};
     parsed.onlineInvites = parsed.onlineInvites ?? [];
+    parsed.gameChatByGameId = parsed.gameChatByGameId ?? {};
 
     const validGameTypes = new Set<string>(['domino', 'snakes_ladders', 'chess', 'uno']);
     const cleanedGames: Record<string, RoomGameState> = {};
@@ -1112,6 +1120,7 @@ class SawtnaStore {
       activeGamesByRoom,
       onlineGames: onlineSnap.myGames,
       openOnlineGames: onlineSnap.openTables,
+      friendOnlineGames: onlineSnap.friendGames,
       onlineInvites: onlineSnap.invites,
       deletedRoomIds: this.data.deletedRoomIds ?? [],
       deletedGiftIds: this.data.deletedGiftIds ?? [],
@@ -2163,7 +2172,8 @@ class SawtnaStore {
 
   sendGift(payload: {
     senderUid: string;
-    roomId: string;
+    roomId?: string;
+    gameId?: string;
     giftId: string;
     recipientUid: string; // uid or 'all_speakers'
     quantity: number;
@@ -2175,6 +2185,8 @@ class SawtnaStore {
     room?: VoiceRoom;
     events?: GiftEvent[];
     messages?: RoomMessage[];
+    gameChatMessages?: GameChatMessage[];
+    targetGameId?: string;
     walletTransactions?: WalletTransaction[];
     notifications?: AppNotification[];
     creditedUsers?: UserProfile[];
@@ -2183,13 +2195,14 @@ class SawtnaStore {
       return { ok: false, error: 'تمت معالجة هذه الهدية مسبقاً.' };
     }
     const sender = this.data.users[payload.senderUid];
-    const room = this.data.rooms[payload.roomId];
+    const room = payload.roomId ? this.data.rooms[payload.roomId] : undefined;
+    const game = payload.gameId ? this.data.gamesById[payload.gameId] : undefined;
     const gift = this.data.giftCatalog.find((g) => g.id === payload.giftId && g.enabled !== false);
-    if (!sender || !room || !gift) {
+    if (!sender || !gift || (!room && !game)) {
       return { ok: false, error: 'بيانات الإهداء غير صالحة.' };
     }
-    if (sender.isBanned || (room.bans ?? []).some((b) => b.uid === sender.uid)) {
-      return { ok: false, error: 'غير مصرح لك بإرسال الهدايا داخل هذه الغرفة.' };
+    if (sender.isBanned || (room && (room.bans ?? []).some((b) => b.uid === sender.uid))) {
+      return { ok: false, error: 'غير مصرح لك بإرسال الهدايا حالياً.' };
     }
     const qty = Number(payload.quantity);
     if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
@@ -2197,14 +2210,14 @@ class SawtnaStore {
     }
 
     let targets: Array<{ uid: string; name: string; avatarUrl: string }> = [];
-    if (payload.recipientUid === 'all_speakers') {
+    if (room && payload.recipientUid === 'all_speakers') {
       targets = room.seats
         .filter((s) => Boolean(s.occupiedByUid) && s.occupiedByUid !== sender.uid)
         .map((s) => ({ uid: s.occupiedByUid, name: s.displayName, avatarUrl: s.avatarUrl }));
       if (targets.length === 0) {
         return { ok: false, error: 'لا يوجد متحدثون متواجدون داخل الغرفة حالياً لاستلام الهدية.' };
       }
-    } else {
+    } else if (room) {
       const recUser = this.data.users[payload.recipientUid];
       const recSeat = room.seats.find((s) => s.occupiedByUid === payload.recipientUid);
       const recListener = room.listeners.find((l) => l.uid === payload.recipientUid);
@@ -2223,6 +2236,22 @@ class SawtnaStore {
           avatarUrl: recUser?.avatarUrl || recSeat?.avatarUrl || recListener?.avatarUrl || '',
         },
       ];
+    } else if (game) {
+      if (isPracticeBotUid(payload.recipientUid)) {
+        return { ok: false, error: 'لا يمكن إرسال هدية للبوت التجريبي.' };
+      }
+      const playerTarget = game.players.find((p) => p.uid === payload.recipientUid);
+      const recUser = this.data.users[payload.recipientUid];
+      if (!playerTarget && !recUser) {
+        return { ok: false, error: 'المستلم غير متواجد في هذه المباراة.' };
+      }
+      targets = [
+        {
+          uid: payload.recipientUid,
+          name: recUser?.displayName || playerTarget?.displayName || 'مشارك',
+          avatarUrl: recUser?.avatarUrl || playerTarget?.avatarUrl || '',
+        },
+      ];
     }
 
     const perRecipientCost = gift.price * qty;
@@ -2237,20 +2266,26 @@ class SawtnaStore {
     }
     sender.totalGiftsSent += totalCost;
     sender.level = Math.max(sender.level, 1 + Math.floor(sender.totalGiftsSent / 1000));
-    room.giftCoinsTotal += totalCost;
+    if (room) {
+      room.giftCoinsTotal += totalCost;
+    }
 
-    const ownerUser = this.data.users[room.hostId];
-    const isRoomOwnerPresent =
-      room.listeners.some((l) => l.uid === room.hostId) ||
-      room.seats.some((s) => s.occupiedByUid === room.hostId) ||
-      ownerUser?.currentRoomId === room.id;
+    const ownerUser = room ? this.data.users[room.hostId] : undefined;
+    const isRoomOwnerPresent = room
+      ? room.listeners.some((l) => l.uid === room.hostId) ||
+        room.seats.some((s) => s.occupiedByUid === room.hostId) ||
+        ownerUser?.currentRoomId === room.id
+      : false;
     const appAdminUid = this.resolveAppAdminUid();
 
     const createdEvents: GiftEvent[] = [];
     const createdMsgs: RoomMessage[] = [];
+    const createdGameChatMsgs: GameChatMessage[] = [];
     const senderTxs: WalletTransaction[] = [];
     const notifications: AppNotification[] = [];
     const creditedUidSet = new Set<string>();
+    const activeRoomGameId = room ? this.data.activeGameIdByRoom[room.id] : undefined;
+    const effectiveGameId = game?.id || activeRoomGameId;
 
     const ROLE_LABEL_MAP = {
       recipient: 'مستلم',
@@ -2262,14 +2297,14 @@ class SawtnaStore {
       const split = calculateGiftSplit({
         totalAmount: perRecipientCost,
         recipientUid: target.uid,
-        roomOwnerUid: room.hostId,
+        roomOwnerUid: room ? room.hostId : appAdminUid,
         isRoomOwnerPresent,
         appAdminUid,
       });
 
       const ev: GiftEvent = {
         id: `gift_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        roomId: room.id,
+        roomId: room ? room.id : effectiveGameId || 'online_game',
         senderId: sender.uid,
         senderName: sender.displayName,
         senderAvatar: sender.avatarUrl,
@@ -2304,32 +2339,51 @@ class SawtnaStore {
         }
       }
 
-      room.seats = room.seats.map((s) => {
-        if (!s.occupiedByUid) return s;
-        const seatCredit = split.creditsByUid[s.occupiedByUid];
-        if (!seatCredit) return s;
-        return { ...s, charmCoins: (s.charmCoins ?? 0) + seatCredit.totalCoins };
-      });
+      if (room) {
+        room.seats = room.seats.map((s) => {
+          if (!s.occupiedByUid) return s;
+          const seatCredit = split.creditsByUid[s.occupiedByUid];
+          if (!seatCredit) return s;
+          return { ...s, charmCoins: (s.charmCoins ?? 0) + seatCredit.totalCoins };
+        });
 
-      const splitSummary = isRoomOwnerPresent
-        ? `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
-        : `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')}) (صاحب الغرفة غير متواجد)`;
+        const splitSummary = isRoomOwnerPresent
+          ? `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
+          : `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')}) (صاحب الغرفة غير متواجد)`;
 
-      const gmsg = this.appendRoomMessage(room.id, {
-        senderId: sender.uid,
-        senderName: sender.displayName,
-        senderAvatar: sender.avatarUrl,
-        text: `أرسل ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} · ${splitSummary}`,
-        type: 'gift',
-        giftId: gift.id,
-        giftName: gift.name,
-        giftCoins: perRecipientCost,
-        giftQuantity: qty,
-        recipientId: target.uid,
-        recipientName: target.name,
-        recipientAvatar: target.avatarUrl,
-      });
-      createdMsgs.push(gmsg);
+        const gmsg = this.appendRoomMessage(room.id, {
+          senderId: sender.uid,
+          senderName: sender.displayName,
+          senderAvatar: sender.avatarUrl,
+          text: `أرسل ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} · ${splitSummary}`,
+          type: 'gift',
+          giftId: gift.id,
+          giftName: gift.name,
+          giftCoins: perRecipientCost,
+          giftQuantity: qty,
+          recipientId: target.uid,
+          recipientName: target.name,
+          recipientAvatar: target.avatarUrl,
+        });
+        createdMsgs.push(gmsg);
+      }
+
+      if (effectiveGameId && this.data.gamesById[effectiveGameId]) {
+        const chatEntry: GameChatMessage = {
+          id: `gchat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          gameId: effectiveGameId,
+          senderUid: sender.uid,
+          senderName: sender.displayName,
+          senderAvatar: sender.avatarUrl,
+          text: `أرسل هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} 🎁`,
+          type: 'gift',
+          createdAt: Date.now(),
+        };
+        if (!this.data.gameChatByGameId) this.data.gameChatByGameId = {};
+        const prevChat = this.data.gameChatByGameId[effectiveGameId] ?? [];
+        this.data.gameChatByGameId[effectiveGameId] = [...prevChat, chatEntry].slice(-80);
+        createdGameChatMsgs.push(chatEntry);
+      }
 
       senderTxs.push(
         this.appendWalletTx(sender.uid, {
@@ -2348,15 +2402,17 @@ class SawtnaStore {
           this.pushNotification(target.uid, {
             type: 'gift',
             title: `هدية جديدة من ${sender.displayName}`,
-            body: `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (33%)`,
-            roomId: room.id,
+            body: room
+              ? `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (33%)`
+              : `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} داخل المباراة وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة`,
+            roomId: room?.id,
             fromUid: sender.uid,
             fromName: sender.displayName,
           })
         );
       }
 
-      if (isRoomOwnerPresent && room.hostId !== sender.uid && room.hostId !== target.uid) {
+      if (room && isRoomOwnerPresent && room.hostId !== sender.uid && room.hostId !== target.uid) {
         notifications.push(
           this.pushNotification(room.hostId, {
             type: 'gift',
@@ -2370,9 +2426,11 @@ class SawtnaStore {
       }
     }
 
-    const levelUpMsg = this.awardRoomXp(room.id, totalCost);
-    if (levelUpMsg) {
-      createdMsgs.push(levelUpMsg);
+    if (room) {
+      const levelUpMsg = this.awardRoomXp(room.id, totalCost);
+      if (levelUpMsg) {
+        createdMsgs.push(levelUpMsg);
+      }
     }
 
     const creditedUsers = Array.from(creditedUidSet)
@@ -2385,9 +2443,11 @@ class SawtnaStore {
     return {
       ok: true,
       sender: this.decorateUser(sender),
-      room: this.decorateRoom(room),
+      room: room ? this.decorateRoom(room) : undefined,
       events: createdEvents,
       messages: createdMsgs,
+      gameChatMessages: createdGameChatMsgs,
+      targetGameId: effectiveGameId,
       walletTransactions: this.data.walletTransactionsByUser[sender.uid] ?? senderTxs,
       notifications,
       creditedUsers,
@@ -2612,7 +2672,12 @@ class SawtnaStore {
     return gt === 'domino' || gt === 'snakes_ladders' || gt === 'chess' || gt === 'uno';
   }
 
-  createGame(roomId: string, hostUid: string, gameType: RoomGameType): { ok: boolean; game?: RoomGameState; error?: string } {
+  createGame(
+    roomId: string,
+    hostUid: string,
+    gameType: RoomGameType,
+    maxPlayers?: 2 | 4
+  ): { ok: boolean; game?: RoomGameState; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
     }
@@ -2633,14 +2698,15 @@ class SawtnaStore {
       avatarUrl: user.avatarUrl,
       seat: 0,
     };
-    const game = createRoomGame(id, roomId, gameType, player);
+    const normalizedMax = normalizeMaxPlayers(gameType, maxPlayers);
+    const game = createRoomGame(id, roomId, gameType, player, normalizedMax);
     this.data.gamesById[id] = game;
     this.data.activeGameIdByRoom[roomId] = id;
 
     this.appendRoomMessage(roomId, {
       senderId: 'system',
       senderName: 'صَوتنا',
-      text: `فتح ${user.displayName} طاولة ${getGameArabicTitle(gameType)} ثلاثية الأبعاد داخل الغرفة!`,
+      text: `فتح ${user.displayName} طاولة ${getGameArabicTitle(gameType)} ثلاثية الأبعاد (${normalizedMax} لاعبين) داخل الغرفة!`,
       type: 'system',
     });
 
@@ -2651,13 +2717,15 @@ class SawtnaStore {
   matchmakeOnlineGame(
     uid: string,
     gameType: RoomGameType,
-    mode: 'matchmake' | 'create_public' = 'matchmake'
+    mode: 'matchmake' | 'create_public' = 'matchmake',
+    maxPlayers?: 2 | 4
   ): { ok: boolean; game?: RoomGameState; matched?: boolean; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
     }
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    const targetMax = normalizeMaxPlayers(gameType, maxPlayers);
 
     // Return existing active online match (excluding solo bot practice tables) if player is already seated
     const existingMine = Object.values(this.data.gamesById).find(
@@ -2667,7 +2735,8 @@ class SawtnaStore {
         g.status !== 'finished' &&
         (g.visibility ?? 'public') !== 'private' &&
         !g.players.some((p) => isPracticeBotUid(p.uid)) &&
-        g.players.some((p) => p.uid === uid)
+        g.players.some((p) => p.uid === uid) &&
+        getEffectiveMaxPlayers(g) === targetMax
     );
     if (existingMine) {
       return { ok: true, game: existingMine, matched: existingMine.players.length >= 2 };
@@ -2682,7 +2751,8 @@ class SawtnaStore {
             g.status === 'waiting' &&
             (g.visibility ?? 'public') === 'public' &&
             !g.players.some((p) => p.uid === uid) &&
-            g.players.length < (g.gameType === 'chess' ? 2 : 4)
+            getEffectiveMaxPlayers(g) === targetMax &&
+            g.players.length < getEffectiveMaxPlayers(g)
         )
         .sort((a, b) => a.createdAt - b.createdAt)[0];
 
@@ -2695,8 +2765,8 @@ class SawtnaStore {
         });
         if (joined.ok && joined.game) {
           let nextGame = joined.game;
-          // Auto-start 2-player Chess immediately upon match!
-          if (nextGame.gameType === 'chess' && nextGame.players.length >= 2) {
+          // Auto-start when table reaches its target capacity (2 for 2-player, 4 for 4-player)
+          if (nextGame.players.length >= getEffectiveMaxPlayers(nextGame)) {
             const started = startRoomGame(nextGame, nextGame.hostUid);
             if (started.ok && started.game) nextGame = started.game;
           }
@@ -2717,6 +2787,7 @@ class SawtnaStore {
     const created = createGameSession(id, gameType, hostPlayer, {
       scope: 'online',
       visibility: 'public',
+      maxPlayers: targetMax,
     });
     this.data.gamesById[id] = created;
     this.scheduleSave();
@@ -2725,13 +2796,15 @@ class SawtnaStore {
 
   startOnlinePracticeGame(
     uid: string,
-    gameType: RoomGameType
+    gameType: RoomGameType,
+    maxPlayers?: 2 | 4
   ): { ok: boolean; game?: RoomGameState; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
     }
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    const targetMax = normalizeMaxPlayers(gameType, maxPlayers ?? 2);
 
     // Close any previous unfinished practice game of this type for this user so they get a clean board
     for (const g of Object.values(this.data.gamesById)) {
@@ -2754,18 +2827,26 @@ class SawtnaStore {
       avatarUrl: user.avatarUrl,
       seat: 0,
     };
-    const created = createGameSession(id, gameType, hostPlayer, {
+    let nextGame = createGameSession(id, gameType, hostPlayer, {
       scope: 'online',
       visibility: 'private',
+      maxPlayers: targetMax,
     });
-    const joined = joinRoomGame(created, {
-      ...PRACTICE_BOT_PLAYER,
-      seat: 1,
-    });
-    if (!joined.ok || !joined.game) {
-      return { ok: false, error: joined.error ?? 'تعذر تجهيز اللعب التجريبي.' };
+
+    for (let i = 0; i < targetMax - 1; i++) {
+      const botTemplate = PRACTICE_BOT_PLAYERS[i];
+      if (!botTemplate) break;
+      const joined = joinRoomGame(nextGame, {
+        ...botTemplate,
+        seat: nextGame.players.length,
+      });
+      if (!joined.ok || !joined.game) {
+        return { ok: false, error: joined.error ?? 'تعذر تجهيز اللعب التجريبي.' };
+      }
+      nextGame = joined.game;
     }
-    const started = startRoomGame(joined.game, uid);
+
+    const started = startRoomGame(nextGame, uid);
     if (!started.ok || !started.game) {
       return { ok: false, error: started.error ?? 'تعذر بدء اللعب التجريبي.' };
     }
@@ -2792,9 +2873,12 @@ class SawtnaStore {
       ...(game.scope === 'online' ? { visibility: 'private' as const } : {}),
     };
 
-    if (nextGame.players.length < 2 && !nextGame.players.some((p) => isPracticeBotUid(p.uid))) {
+    const targetMax = getEffectiveMaxPlayers(nextGame);
+    for (const botTemplate of PRACTICE_BOT_PLAYERS) {
+      if (nextGame.players.length >= targetMax) break;
+      if (nextGame.players.some((p) => p.uid === botTemplate.uid)) continue;
       const joined = joinRoomGame(nextGame, {
-        ...PRACTICE_BOT_PLAYER,
+        ...botTemplate,
         seat: nextGame.players.length,
       });
       if (!joined.ok || !joined.game) {
@@ -2823,7 +2907,8 @@ class SawtnaStore {
   createOnlineFriendChallenge(
     hostUid: string,
     gameType: RoomGameType,
-    targetFriendUid: string
+    targetFriendUid: string,
+    maxPlayers?: 2 | 4
   ): { ok: boolean; game?: RoomGameState; invite?: OnlineGameInvite; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -2842,10 +2927,12 @@ class SawtnaStore {
       avatarUrl: host.avatarUrl,
       seat: 0,
     };
+    const normalizedMax = normalizeMaxPlayers(gameType, maxPlayers ?? 2);
     const game = createGameSession(id, gameType, hostPlayer, {
       scope: 'online',
       visibility: 'friends',
       invitedUids: [targetFriendUid],
+      maxPlayers: normalizedMax,
     });
     this.data.gamesById[id] = game;
 
@@ -2953,6 +3040,7 @@ class SawtnaStore {
   getOnlineGamesSnapshot(viewerUid: string): {
     myGames: RoomGameState[];
     openTables: RoomGameState[];
+    friendGames: RoomGameState[];
     invites: OnlineGameInvite[];
   } {
     const allOnline = Object.values(this.data.gamesById)
@@ -2969,8 +3057,33 @@ class SawtnaStore {
           g.status === 'waiting' &&
           (g.visibility ?? 'public') === 'public' &&
           !g.players.some((p) => p.uid === viewerUid) &&
-          g.players.length < (g.gameType === 'chess' ? 2 : 4)
+          g.players.length < getEffectiveMaxPlayers(g)
       )
+      .map((g) => sanitizeGameForViewer(g, viewerUid));
+
+    const friendUids = new Set(
+      this.data.friendships
+        .filter((f) => f.status === 'accepted' && f.participants.includes(viewerUid))
+        .map((f) => (f.requesterId === viewerUid ? f.recipientId : f.requesterId))
+    );
+    const unlockedSet = new Set(this.data.unlockedRoomsByUser[viewerUid] ?? []);
+
+    const friendGames = Object.values(this.data.gamesById)
+      .filter((g) => {
+        if (g.status === 'finished') return false;
+        if ((g.visibility ?? 'public') === 'private') return false;
+        if (g.players.some((p) => p.uid === viewerUid)) return false;
+        if (!g.players.some((p) => friendUids.has(p.uid))) return false;
+        if (g.scope === 'room' && g.roomId) {
+          const room = this.data.rooms[g.roomId];
+          if (!room) return false;
+          if (room.privacy === 'private' && room.hostId !== viewerUid && !unlockedSet.has(room.id)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((g) => sanitizeGameForViewer(g, viewerUid));
 
     const invites = (this.data.onlineInvites ?? []).filter(
@@ -2981,7 +3094,7 @@ class SawtnaStore {
         this.data.gamesById[i.gameId].status === 'waiting'
     );
 
-    return { myGames, openTables, invites };
+    return { myGames, openTables, friendGames, invites };
   }
 
   getRawGame(gameId: string): RoomGameState | undefined {
@@ -3022,13 +3135,63 @@ class SawtnaStore {
     return { ok: true, game: res.game };
   }
 
+  private awardMatchOutcomeRewards(
+    game: RoomGameState,
+    reasonText?: string
+  ): { matchResult: MatchSummaryResult; affectedUids: string[] } {
+    const now = Date.now();
+    const matchResult = buildMatchSummaryResult(game, reasonText, now);
+    const affectedUids: string[] = [];
+    const gameLabel = getGameArabicTitle(game.gameType);
+
+    for (const outcome of matchResult.outcomes) {
+      if (outcome.uid.startsWith('bot_practice_') || outcome.coinsDelta <= 0) continue;
+      const u = this.data.users[outcome.uid];
+      if (u) {
+        u.coins += outcome.coinsDelta;
+        const prevTx = this.data.walletTransactionsByUser[outcome.uid] ?? [];
+        const txTitle =
+          outcome.result === 'winner'
+            ? `جائزة الفوز في ${gameLabel}`
+            : outcome.result === 'draw'
+              ? `مكافأة التعادل في ${gameLabel}`
+              : `مكافأة المشاركة في ${gameLabel}`;
+        this.data.walletTransactionsByUser[outcome.uid] = [
+          {
+            id: `wt_game_${game.id}_${outcome.uid}`,
+            uid: outcome.uid,
+            kind: 'game_reward' as const,
+            title: txTitle,
+            amount: outcome.coinsDelta,
+            createdAt: now,
+          },
+          ...prevTx,
+        ].slice(0, 60);
+        affectedUids.push(outcome.uid);
+      }
+    }
+
+    return { matchResult, affectedUids };
+  }
+
   performGameAction(gameId: string, actorUid: string, action: Record<string, unknown>): { ok: boolean; game?: RoomGameState; error?: string } {
     const game = this.data.gamesById[gameId];
     if (!game) return { ok: false, error: 'اللعبة غير موجودة.' };
+    const prevStatus = game.status;
     const res = applyGameAction(game, actorUid, action);
     if (!res.ok || !res.game) return { ok: false, error: res.error };
-    this.data.gamesById[gameId] = res.game;
-    if (res.eventText && res.game.status === 'finished' && game.scope === 'room' && game.roomId) {
+
+    let finalGame = res.game;
+    if (prevStatus !== 'finished' && finalGame.status === 'finished' && !finalGame.matchResult) {
+      const { matchResult } = this.awardMatchOutcomeRewards(finalGame, res.eventText);
+      finalGame = {
+        ...finalGame,
+        matchResult,
+      };
+    }
+
+    this.data.gamesById[gameId] = finalGame;
+    if (res.eventText && finalGame.status === 'finished' && game.scope === 'room' && game.roomId) {
       this.appendRoomMessage(game.roomId, {
         senderId: 'system',
         senderName: 'طاولة الألعاب',
@@ -3038,7 +3201,7 @@ class SawtnaStore {
       this.awardRoomXp(game.roomId, 120);
     }
     this.scheduleSave();
-    return { ok: true, game: res.game };
+    return { ok: true, game: finalGame };
   }
 
   closeGame(
@@ -3078,6 +3241,77 @@ class SawtnaStore {
   getGameForViewer(gameId: string, viewerUid: string): RoomGameState | undefined {
     const g = this.data.gamesById[gameId];
     return g ? sanitizeGameForViewer(g, viewerUid) : undefined;
+  }
+
+  getGameChat(gameId: string): GameChatMessage[] {
+    return this.data.gameChatByGameId?.[gameId] ?? [];
+  }
+
+  getGameView(
+    gameId: string,
+    viewerUid: string
+  ): { ok: boolean; game?: RoomGameState; chatMessages?: GameChatMessage[]; error?: string } {
+    const g = this.data.gamesById[gameId];
+    if (!g) {
+      return { ok: false, error: 'المباراة غير موجودة أو انتهت.' };
+    }
+    const isPlayer = g.players.some((p) => p.uid === viewerUid);
+    if ((g.visibility ?? 'public') === 'private' && !isPlayer && !this.isAppAdmin(viewerUid)) {
+      return { ok: false, error: 'هذه المباراة خاصة.' };
+    }
+    if (g.scope === 'room' && g.roomId) {
+      const room = this.data.rooms[g.roomId];
+      const unlockedSet = new Set(this.data.unlockedRoomsByUser[viewerUid] ?? []);
+      if (
+        room &&
+        room.privacy === 'private' &&
+        room.hostId !== viewerUid &&
+        !isPlayer &&
+        !unlockedSet.has(room.id) &&
+        !this.isAppAdmin(viewerUid)
+      ) {
+        return { ok: false, error: 'هذه الغرفة خاصة.' };
+      }
+    }
+    return {
+      ok: true,
+      game: sanitizeGameForViewer(g, viewerUid),
+      chatMessages: this.getGameChat(gameId),
+    };
+  }
+
+  addGameChatMessage(
+    gameId: string,
+    senderUid: string,
+    rawText: string
+  ): { ok: boolean; message?: GameChatMessage; error?: string } {
+    const g = this.data.gamesById[gameId];
+    const user = this.data.users[senderUid];
+    if (!g || !user) {
+      return { ok: false, error: 'المباراة أو الحساب غير موجود.' };
+    }
+    if (user.isBanned) {
+      return { ok: false, error: 'غير مصرح لك بإرسال رسائل حالياً.' };
+    }
+    const text = String(rawText || '').trim().slice(0, 300);
+    if (!text) {
+      return { ok: false, error: 'اكتب رسالة أولاً.' };
+    }
+    const msg: GameChatMessage = {
+      id: `gchat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      gameId,
+      senderUid: user.uid,
+      senderName: user.displayName,
+      senderAvatar: user.avatarUrl,
+      text,
+      type: 'chat',
+      createdAt: Date.now(),
+    };
+    if (!this.data.gameChatByGameId) this.data.gameChatByGameId = {};
+    const list = this.data.gameChatByGameId[gameId] ?? [];
+    this.data.gameChatByGameId[gameId] = [...list, msg].slice(-80);
+    this.scheduleSave();
+    return { ok: true, message: msg };
   }
 
   getActiveGameForRoomViewer(roomId: string, viewerUid: string): RoomGameState | undefined {

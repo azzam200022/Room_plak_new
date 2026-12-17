@@ -36,6 +36,7 @@ import type {
   AppTab,
   DirectMessage,
   FriendshipRecord,
+  GameChatMessage,
   GiftEvent,
   GiftItem,
   GiftPreferences,
@@ -76,6 +77,7 @@ import {
   deleteMessageApi,
   deleteRoomApi,
   fetchBootstrap,
+  fetchGameViewApi,
   fetchOnlineGamesApi,
   hydrateGiftMediaApi,
   hydratePersistenceApi,
@@ -94,6 +96,7 @@ import {
   respondOnlineGameInviteApi,
   sendDirectMessageApi,
   sendFriendRequestApi,
+  sendGameChatApi,
   sendGiftApi,
   startGameApi,
   startOnlinePracticeGameApi,
@@ -221,8 +224,12 @@ function AppShell() {
   const [activeGamesByRoom, setActiveGamesByRoom] = useState<Record<string, RoomGameState>>({});
   const [onlineGames, setOnlineGames] = useState<RoomGameState[]>([]);
   const [openOnlineGames, setOpenOnlineGames] = useState<RoomGameState[]>([]);
+  const [friendOnlineGames, setFriendOnlineGames] = useState<RoomGameState[]>([]);
   const [onlineInvites, setOnlineInvites] = useState<OnlineGameInvite[]>([]);
   const [activeOnlineGameId, setActiveOnlineGameId] = useState<string | null>(null);
+  const [spectatingGame, setSpectatingGame] = useState<RoomGameState | null>(null);
+  const [gameChatByGameId, setGameChatByGameId] = useState<Record<string, GameChatMessage[]>>({});
+  const [spectatorCountByGameId, setSpectatorCountByGameId] = useState<Record<string, number>>({});
 
   const [activeTab, setActiveTab] = useState<AppTab>('rooms');
   const [selectedCategory, setSelectedCategory] = useState<RoomCategory>('الكل');
@@ -265,6 +272,16 @@ function AppShell() {
   currentUserRef.current = currentUser;
   const activeRoomIdRef = useRef(activeRoomId);
   activeRoomIdRef.current = activeRoomId;
+  const activeOnlineGameIdRef = useRef<string | null>(null);
+  activeOnlineGameIdRef.current = activeOnlineGameId;
+  const onlineGamesRef = useRef<RoomGameState[]>([]);
+  onlineGamesRef.current = onlineGames;
+  const watchedGameId =
+    spectatingGame?.id ??
+    activeOnlineGameId ??
+    (showGameModal && activeRoomId ? activeGamesByRoom[activeRoomId]?.id ?? null : null);
+  const watchedGameIdRef = useRef<string | null>(null);
+  watchedGameIdRef.current = watchedGameId;
 
   const showToast = useCallback((msg: string) => {
     setToastNotice(msg);
@@ -454,6 +471,7 @@ function AppShell() {
         setActiveGamesByRoom(data.activeGamesByRoom);
         setOnlineGames(data.onlineGames ?? []);
         setOpenOnlineGames(data.openOnlineGames ?? []);
+        setFriendOnlineGames(data.friendOnlineGames ?? []);
         setOnlineInvites(data.onlineInvites ?? []);
 
         await hydrateAllPersistence(uid, data);
@@ -584,6 +602,9 @@ function AppShell() {
         if (activeRoomIdRef.current) {
           ws.send(JSON.stringify({ type: 'room:join', roomId: activeRoomIdRef.current }));
         }
+        if (watchedGameIdRef.current) {
+          ws.send(JSON.stringify({ type: 'game:watch', gameId: watchedGameIdRef.current }));
+        }
         if (reconnected) {
           void loadBootstrap(activeUid);
         }
@@ -658,6 +679,10 @@ function AppShell() {
             const rid = String(data.roomId);
             const game = data.game as RoomGameState;
             setActiveGamesByRoom((prev) => ({ ...prev, [rid]: game }));
+            if (typeof data.spectatorCount === 'number') {
+              const countVal = data.spectatorCount;
+              setSpectatorCountByGameId((prev) => ({ ...prev, [game.id]: countVal }));
+            }
           } else if (type === 'game:closed' && data.roomId) {
             const rid = String(data.roomId);
             setActiveGamesByRoom((prev) => {
@@ -673,10 +698,63 @@ function AppShell() {
               return prev.map((x) => (x.id === g.id ? g : x));
             });
             setOpenOnlineGames((prev) => prev.filter((x) => x.id !== g.id));
+            if (typeof data.spectatorCount === 'number') {
+              const countVal = data.spectatorCount;
+              setSpectatorCountByGameId((prev) => ({ ...prev, [g.id]: countVal }));
+            }
           } else if (type === 'online-game:closed' && data.gameId) {
             const gid = String(data.gameId);
-            setOnlineGames((prev) => prev.filter((x) => x.id !== gid));
-            setActiveOnlineGameId((prev) => (prev === gid ? null : prev));
+            const openFinished =
+              activeOnlineGameIdRef.current === gid &&
+              onlineGamesRef.current.some((x) => x.id === gid && x.status === 'finished');
+            if (!openFinished) {
+              setOnlineGames((prev) => prev.filter((x) => x.id !== gid));
+              setActiveOnlineGameId((prev) => (prev === gid ? null : prev));
+            }
+          } else if (type === 'game:chat' && data.gameId && data.message) {
+            const gid = String(data.gameId);
+            const chatMsg = data.message as GameChatMessage;
+            setGameChatByGameId((prev) => {
+              const existing = prev[gid] ?? [];
+              if (existing.some((m) => m.id === chatMsg.id)) return prev;
+              return { ...prev, [gid]: [...existing, chatMsg].slice(-120) };
+            });
+          } else if (type === 'spectate:sync' && data.game) {
+            const g = data.game as RoomGameState;
+            setSpectatingGame((prev) => (prev && prev.id === g.id ? g : prev));
+            if (Array.isArray(data.chatMessages)) {
+              setGameChatByGameId((prev) => ({
+                ...prev,
+                [g.id]: (data.chatMessages as GameChatMessage[]).slice(-120),
+              }));
+            }
+            if (typeof data.spectatorCount === 'number') {
+              const countVal = data.spectatorCount;
+              setSpectatorCountByGameId((prev) => ({ ...prev, [g.id]: countVal }));
+            }
+          } else if (type === 'spectate:state' && data.game) {
+            const g = data.game as RoomGameState;
+            setSpectatingGame((prev) => (prev && prev.id === g.id ? g : prev));
+            if (typeof data.spectatorCount === 'number') {
+              const countVal = data.spectatorCount;
+              setSpectatorCountByGameId((prev) => ({ ...prev, [g.id]: countVal }));
+            }
+          } else if (type === 'spectate:count' && data.gameId && typeof data.spectatorCount === 'number') {
+            const gid = String(data.gameId);
+            const countVal = data.spectatorCount;
+            setSpectatorCountByGameId((prev) => ({ ...prev, [gid]: countVal }));
+          } else if (type === 'spectate:closed' && data.gameId) {
+            const gid = String(data.gameId);
+            setSpectatingGame((prev) => {
+              if (prev && prev.id === gid) {
+                if (prev.status === 'finished') {
+                  return prev;
+                }
+                showToastRef.current('انتهت المباراة التي كنت تشاهدها.');
+                return null;
+              }
+              return prev;
+            });
           } else if (type === 'online-game:invite' && data.invite) {
             const inv = data.invite as OnlineGameInvite;
             setOnlineInvites((prev) =>
@@ -691,11 +769,25 @@ function AppShell() {
             } else {
               showToastRef.current('تم رفض دعوة التحدي.');
             }
+          } else if (type === 'wallet:sync' && typeof data.coins === 'number') {
+            const nextCoins = data.coins;
+            setCurrentUser((prev) => ({ ...prev, coins: nextCoins }));
+            if (Array.isArray(data.transactions)) {
+              setWalletTransactions(data.transactions as WalletTransaction[]);
+            }
           } else if (type === 'online-game:lobby-refresh') {
             void fetchOnlineGamesApi(currentUserRef.current.uid)
               .then((snap) => {
-                setOnlineGames(snap.myGames);
+                setOnlineGames((prev) => {
+                  const openId = activeOnlineGameIdRef.current;
+                  if (!openId || snap.myGames.some((g) => g.id === openId)) {
+                    return snap.myGames;
+                  }
+                  const openGame = prev.find((g) => g.id === openId);
+                  return openGame ? [openGame, ...snap.myGames] : snap.myGames;
+                });
                 setOpenOnlineGames(snap.openTables);
+                setFriendOnlineGames(snap.friendGames ?? []);
                 setOnlineInvites(snap.invites);
               })
               .catch(() => {});
@@ -757,14 +849,66 @@ function AppShell() {
   // Fallback reconciliation while a game view is open and WebSocket is temporarily offline
   useEffect(() => {
     const hasOpenGame = Boolean(
-      activeOnlineGameId || (showGameModal && activeRoomId && activeGamesByRoom[activeRoomId])
+      spectatingGame ||
+        activeOnlineGameId ||
+        (showGameModal && activeRoomId && activeGamesByRoom[activeRoomId])
     );
     if (wsReady || !hasOpenGame) return;
     const timer = window.setInterval(() => {
       void loadBootstrap(activeUid);
+      if (watchedGameId) {
+        void fetchGameViewApi(activeUid, watchedGameId)
+          .then((view) => {
+            setGameChatByGameId((prev) => ({ ...prev, [watchedGameId]: view.chatMessages }));
+            setSpectatorCountByGameId((prev) => ({
+              ...prev,
+              [watchedGameId]: view.spectatorCount,
+            }));
+            setSpectatingGame((prev) =>
+              prev && prev.id === watchedGameId ? view.game : prev
+            );
+          })
+          .catch(() => {});
+      }
     }, 4000);
     return () => clearInterval(timer);
-  }, [wsReady, activeOnlineGameId, showGameModal, activeRoomId, activeGamesByRoom, activeUid, loadBootstrap]);
+  }, [
+    wsReady,
+    spectatingGame,
+    activeOnlineGameId,
+    showGameModal,
+    activeRoomId,
+    activeGamesByRoom,
+    activeUid,
+    watchedGameId,
+    loadBootstrap,
+  ]);
+
+  // Subscribe & hydrate live chat + spectator count for whichever game arena is currently open
+  useEffect(() => {
+    if (!watchedGameId) return;
+    let cancelled = false;
+    void fetchGameViewApi(activeUid, watchedGameId)
+      .then((view) => {
+        if (cancelled) return;
+        setGameChatByGameId((prev) => ({ ...prev, [watchedGameId]: view.chatMessages }));
+        setSpectatorCountByGameId((prev) => ({
+          ...prev,
+          [watchedGameId]: view.spectatorCount,
+        }));
+      })
+      .catch(() => {});
+
+    if (wsReady && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'game:watch', gameId: watchedGameId }));
+    }
+    return () => {
+      cancelled = true;
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'game:unwatch' }));
+      }
+    };
+  }, [watchedGameId, activeUid, wsReady]);
 
   // Re-identify socket metadata if user profile changes without recreating WS
   useEffect(() => {
@@ -1340,7 +1484,9 @@ function AppShell() {
         idempotencyKey,
       });
       setCurrentUser(res.sender);
-      setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      if (res.room) {
+        setRooms((prev) => prev.map((r) => (r.id === res.room!.id ? res.room! : r)));
+      }
       setWalletTransactions(res.walletTransactions);
       for (const ev of res.events as GiftEvent[]) {
         launchCelebration(ev);
@@ -1349,6 +1495,86 @@ function AppShell() {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الهدية.' };
     }
+  };
+
+  const handleSendMatchChat = async (
+    gameId: string,
+    text: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await sendGameChatApi(currentUser.uid, gameId, text);
+      setGameChatByGameId((prev) => {
+        const existing = prev[gameId] ?? [];
+        if (existing.some((m) => m.id === res.message.id)) return prev;
+        return { ...prev, [gameId]: [...existing, res.message].slice(-120) };
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الرسالة.' };
+    }
+  };
+
+  const handleSendMatchGift = async (
+    gameId: string,
+    gift: GiftItem,
+    recipientUid: string,
+    _recipientName: string,
+    quantity: number
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const idempotencyKey = `mgift_${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const matchedGame =
+        spectatingGame?.id === gameId
+          ? spectatingGame
+          : onlineGames.find((g) => g.id === gameId) ??
+            Object.values(activeGamesByRoom).find((g) => g.id === gameId);
+      const res = await sendGiftApi(currentUser.uid, {
+        roomId: matchedGame?.roomId,
+        gameId,
+        giftId: gift.id,
+        recipientUid,
+        quantity,
+        idempotencyKey,
+      });
+      setCurrentUser(res.sender);
+      if (res.room) {
+        setRooms((prev) => prev.map((r) => (r.id === res.room!.id ? res.room! : r)));
+      }
+      setWalletTransactions(res.walletTransactions);
+      if (res.gameChatMessages) {
+        setGameChatByGameId((prev) => ({
+          ...prev,
+          [gameId]: res.gameChatMessages!.slice(-120),
+        }));
+      }
+      for (const ev of res.events as GiftEvent[]) {
+        launchCelebration(ev);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الهدية.' };
+    }
+  };
+
+  const handleSpectateGame = async (gameId: string) => {
+    try {
+      const view = await fetchGameViewApi(currentUser.uid, gameId);
+      setSpectatingGame(view.game);
+      setGameChatByGameId((prev) => ({ ...prev, [gameId]: view.chatMessages }));
+      setSpectatorCountByGameId((prev) => ({ ...prev, [gameId]: view.spectatorCount }));
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'game:watch', gameId }));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر فتح مشاهدة المباراة');
+    }
+  };
+
+  const handleCloseSpectate = () => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'game:unwatch' }));
+    }
+    setSpectatingGame(null);
   };
 
   const handlePreviewGift = (
@@ -1551,17 +1777,25 @@ function AppShell() {
   const refreshOnlineLobby = useCallback(async () => {
     try {
       const snap = await fetchOnlineGamesApi(currentUser.uid);
-      setOnlineGames(snap.myGames);
+      setOnlineGames((prev) => {
+        const openId = activeOnlineGameIdRef.current;
+        if (!openId || snap.myGames.some((g) => g.id === openId)) {
+          return snap.myGames;
+        }
+        const openGame = prev.find((g) => g.id === openId);
+        return openGame ? [openGame, ...snap.myGames] : snap.myGames;
+      });
       setOpenOnlineGames(snap.openTables);
+      setFriendOnlineGames(snap.friendGames ?? []);
       setOnlineInvites(snap.invites);
     } catch {
       // Ignore refresh error
     }
   }, [currentUser.uid]);
 
-  const handleMatchmakeOnlineGame = async (gameType: RoomGameType) => {
+  const handleMatchmakeOnlineGame = async (gameType: RoomGameType, maxPlayers?: 2 | 4) => {
     try {
-      const res = await matchmakeOnlineGameApi(currentUser.uid, gameType, 'matchmake');
+      const res = await matchmakeOnlineGameApi(currentUser.uid, gameType, 'matchmake', maxPlayers);
       setOnlineGames((prev) => {
         const exists = prev.some((g) => g.id === res.game.id);
         return exists ? prev.map((g) => (g.id === res.game.id ? res.game : g)) : [res.game, ...prev];
@@ -1578,9 +1812,9 @@ function AppShell() {
     }
   };
 
-  const handlePracticeOnlineGame = async (gameType: RoomGameType) => {
+  const handlePracticeOnlineGame = async (gameType: RoomGameType, maxPlayers?: 2 | 4) => {
     try {
-      const res = await startOnlinePracticeGameApi(currentUser.uid, gameType);
+      const res = await startOnlinePracticeGameApi(currentUser.uid, gameType, maxPlayers);
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
       setActiveOnlineGameId(res.game.id);
       showToast('بدأت جولة تجريبية 3D ضد البوت الآن!');
@@ -1590,9 +1824,13 @@ function AppShell() {
     }
   };
 
-  const handleChallengeFriendGame = async (gameType: RoomGameType, friendUid: string) => {
+  const handleChallengeFriendGame = async (
+    gameType: RoomGameType,
+    friendUid: string,
+    maxPlayers?: 2 | 4
+  ) => {
     try {
-      const res = await challengeFriendGameApi(currentUser.uid, gameType, friendUid);
+      const res = await challengeFriendGameApi(currentUser.uid, gameType, friendUid, maxPlayers);
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
       setActiveOnlineGameId(res.game.id);
       showToast('تم إرسال دعوة التحدي بنجاح');
@@ -1931,11 +2169,13 @@ function AppShell() {
                   friendships={friendships}
                   directMessages={directMessages}
                   rooms={rooms}
+                  friendGames={friendOnlineGames}
                   onAcceptRequest={(id) => void handleRespondFriendRequest(id, 'accepted')}
                   onDeclineRequest={(id) => void handleRespondFriendRequest(id, 'declined')}
                   onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
                   onOpenFriendChat={(friendUid) => setActiveChatFriendUid(friendUid)}
                   onJoinRoom={handleRequestEnterRoom}
+                  onSpectateGame={(gameId) => void handleSpectateGame(gameId)}
                 />
               ) : activeTab === 'games' ? (
                 <GamesHubView
@@ -1943,12 +2183,14 @@ function AppShell() {
                   friends={friendsList}
                   myOnlineGames={onlineGames.filter((g) => g.status !== 'finished')}
                   openOnlineGames={openOnlineGames}
+                  friendGames={friendOnlineGames}
                   onlineInvites={onlineInvites}
                   onMatchmake={handleMatchmakeOnlineGame}
                   onStartPractice={handlePracticeOnlineGame}
                   onChallengeFriend={handleChallengeFriendGame}
                   onJoinOnlineGame={handleJoinOnlineGame}
                   onOpenOnlineGame={(gid) => setActiveOnlineGameId(gid)}
+                  onSpectateGame={(gameId) => handleSpectateGame(gameId)}
                   onRespondInvite={handleRespondOnlineInvite}
                 />
               ) : activeTab === 'store' ? (
@@ -1964,6 +2206,7 @@ function AppShell() {
                   onAdminTokenChange={setAdminToken}
                   onRefreshBootstrap={() => loadBootstrap(activeUid)}
                   onCatalogSynced={(nextCatalog) => setGiftCatalog(nextCatalog)}
+                  onPreviewGift={(gift) => handlePreviewGift(gift)}
                 />
               ) : (
                 <ProfileView
@@ -2083,6 +2326,12 @@ function AppShell() {
         vipQueueCount={giftQueue.vipQueue.length}
         preferences={giftPreferences}
         drawerOpen={giftDrawerState.open}
+        overGameArena={Boolean(
+          activeOnlineGameId ||
+            spectatingGame ||
+            (showGameModal && activeRoomId && activeGamesByRoom[activeRoomId]) ||
+            giftQueue.activeVip?.event.id.startsWith('preview_')
+        )}
         onSkipVip={() => setGiftQueue((prev) => completeActiveVip(prev, Date.now()))}
         onSyncVipDuration={(startedAt, actualDurationMs) =>
           setGiftQueue((prev) => syncActiveVipDuration(prev, startedAt, actualDurationMs, Date.now()))
@@ -2127,10 +2376,23 @@ function AppShell() {
             mySeat={myActiveSeat}
             onToggleMute={handleToggleMute}
             activeGame={activeGamesByRoom[activeRoom.id] ?? null}
+            communityUsers={communityUsers}
+            friendships={friendships}
+            giftCatalog={giftCatalog}
+            matchChatMessages={
+              activeGamesByRoom[activeRoom.id]?.id
+                ? gameChatByGameId[activeGamesByRoom[activeRoom.id].id] ?? []
+                : []
+            }
+            spectatorCount={
+              activeGamesByRoom[activeRoom.id]?.id
+                ? spectatorCountByGameId[activeGamesByRoom[activeRoom.id].id] ?? 0
+                : 0
+            }
             wsReady={wsReady}
-            onCreateGame={async (gameType) => {
+            onCreateGame={async (gameType, maxPlayers) => {
               try {
-                const res = await createGameApi(currentUser.uid, activeRoom.id, gameType);
+                const res = await createGameApi(currentUser.uid, activeRoom.id, gameType, maxPlayers);
                 setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
                 return { ok: true };
               } catch (err) {
@@ -2168,6 +2430,9 @@ function AppShell() {
               try {
                 const res = await performGameActionApi(currentUser.uid, gameId, action);
                 setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                if (typeof res.userCoins === 'number') {
+                  setCurrentUser((prev) => ({ ...prev, coins: res.userCoins as number }));
+                }
                 return { ok: true };
               } catch (err) {
                 return { ok: false, error: err instanceof Error ? err.message : 'حركة غير صالحة.' };
@@ -2185,6 +2450,33 @@ function AppShell() {
                 showToast(err instanceof Error ? err.message : 'تعذر إنهاء اللعبة');
               }
             }}
+            onPlayAgain={async (finishedGame) => {
+              try {
+                const wasPractice = finishedGame.players.some((p) =>
+                  p.uid.startsWith('bot_practice_')
+                );
+                await closeGameApi(currentUser.uid, finishedGame.id).catch(() => undefined);
+                const created = await createGameApi(
+                  currentUser.uid,
+                  activeRoom.id,
+                  finishedGame.gameType,
+                  finishedGame.maxPlayers
+                );
+                let nextGame = created.game;
+                if (wasPractice) {
+                  const started = await startPracticeForTableApi(currentUser.uid, nextGame.id);
+                  nextGame = started.game;
+                }
+                setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: nextGame }));
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'تعذر بدء جولة جديدة');
+              }
+            }}
+            onSendMatchChat={handleSendMatchChat}
+            onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
+            onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
+            onSendMatchGift={handleSendMatchGift}
+            onReportUser={(payload) => void handleSubmitReport(payload)}
           />
         </>
       )}
@@ -2200,8 +2492,20 @@ function AppShell() {
             currentUser={currentUser}
             contextTitle="ساحة الألعاب الأونلاين"
             friends={friendsList}
+            communityUsers={communityUsers}
+            friendships={friendships}
+            giftCatalog={giftCatalog}
+            matchChatMessages={gameChatByGameId[activeOnlineGame.id] ?? []}
+            spectatorCount={spectatorCountByGameId[activeOnlineGame.id] ?? 0}
             wsReady={wsReady}
-            onCloseView={() => setActiveOnlineGameId(null)}
+            onCloseView={() => {
+              const closingId = activeOnlineGame.id;
+              const wasFinished = activeOnlineGame.status === 'finished';
+              setActiveOnlineGameId(null);
+              if (wasFinished) {
+                setOnlineGames((prev) => prev.filter((g) => g.id !== closingId));
+              }
+            }}
             onJoinGame={async (gameId) => {
               try {
                 const res = await joinGameApi(currentUser.uid, gameId);
@@ -2233,6 +2537,9 @@ function AppShell() {
               try {
                 const res = await performGameActionApi(currentUser.uid, gameId, action);
                 setOnlineGames((prev) => prev.map((g) => (g.id === res.game.id ? res.game : g)));
+                if (typeof res.userCoins === 'number') {
+                  setCurrentUser((prev) => ({ ...prev, coins: res.userCoins as number }));
+                }
                 return { ok: true };
               } catch (err) {
                 return { ok: false, error: err instanceof Error ? err.message : 'حركة غير صالحة.' };
@@ -2248,10 +2555,53 @@ function AppShell() {
                 showToast(err instanceof Error ? err.message : 'تعذر إنهاء اللعبة');
               }
             }}
+            onPlayAgain={async (finishedGame) => {
+              const wasPractice = finishedGame.players.some((p) =>
+                p.uid.startsWith('bot_practice_')
+              );
+              const targetMax = finishedGame.maxPlayers ?? (finishedGame.gameType === 'chess' ? 2 : 4);
+              setOnlineGames((prev) => prev.filter((g) => g.id !== finishedGame.id));
+              if (wasPractice) {
+                await handlePracticeOnlineGame(finishedGame.gameType, targetMax);
+              } else {
+                await handleMatchmakeOnlineGame(finishedGame.gameType, targetMax);
+              }
+            }}
             onInviteFriendToMatch={handleInviteFriendToOnlineGame}
+            onSendMatchChat={handleSendMatchChat}
+            onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
+            onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
+            onSendMatchGift={handleSendMatchGift}
+            onReportUser={(payload) => void handleSubmitReport(payload)}
           />
         );
       })()}
+
+      {spectatingGame && (
+        <GamePlayArenaOverlay
+          game={spectatingGame}
+          currentUser={currentUser}
+          contextTitle="مشاهدة مباراة صديق"
+          friends={friendsList}
+          communityUsers={communityUsers}
+          friendships={friendships}
+          giftCatalog={giftCatalog}
+          matchChatMessages={gameChatByGameId[spectatingGame.id] ?? []}
+          spectatorCount={spectatorCountByGameId[spectatingGame.id] ?? 0}
+          isSpectating
+          wsReady={wsReady}
+          onCloseView={handleCloseSpectate}
+          onJoinGame={async () => ({ ok: false, error: 'أنت تشاهد المباراة حالياً.' })}
+          onStartGame={async () => ({ ok: false, error: 'أنت تشاهد المباراة حالياً.' })}
+          onPerformAction={async () => ({ ok: false, error: 'أنت تشاهد المباراة حالياً.' })}
+          onCloseGame={async () => handleCloseSpectate()}
+          onSendMatchChat={handleSendMatchChat}
+          onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
+          onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
+          onSendMatchGift={handleSendMatchGift}
+          onReportUser={(payload) => void handleSubmitReport(payload)}
+        />
+      )}
 
       <CreateRoomModal
         isOpen={showCreateRoomModal}

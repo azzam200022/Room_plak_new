@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   KeyRound,
   Lock,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -62,6 +63,7 @@ interface AdminDashboardViewProps {
   onAdminTokenChange: (token: string) => void;
   onRefreshBootstrap: () => Promise<void>;
   onCatalogSynced?: (catalog: GiftItem[]) => void;
+  onPreviewGift?: (gift: GiftItem) => void;
 }
 
 type AdminTab = 'stats' | 'users' | 'rooms' | 'gifts' | 'reports' | 'games';
@@ -87,6 +89,7 @@ export function AdminDashboardView({
   onAdminTokenChange,
   onRefreshBootstrap,
   onCatalogSynced,
+  onPreviewGift,
 }: AdminDashboardViewProps) {
   const [tab, setTab] = useState<AdminTab>('stats');
   const [dash, setDash] = useState<AdminDashboardPayload | null>(null);
@@ -312,19 +315,34 @@ export function AdminDashboardView({
     setError('');
     setUploadingMediaTarget(targetKey);
     try {
-      const [res, bytes] = await Promise.all([
+      const [res, originalBytes] = await Promise.all([
         uploadAdminMediaApi(currentUser.uid, adminToken, file),
         file.arrayBuffer(),
       ]);
-      const mimeType = file.type || 'application/octet-stream';
-      await saveMediaBlobBackup(res.url, mimeType, bytes);
+      let finalMimeType = res.url.toLowerCase().endsWith('.mp4')
+        ? 'video/mp4'
+        : file.type || 'application/octet-stream';
+      let finalBytes = originalBytes;
+      if (res.url.toLowerCase().endsWith('.mp4')) {
+        try {
+          const syncedRes = await fetch(res.url);
+          if (syncedRes.ok) {
+            finalBytes = await syncedRes.arrayBuffer();
+            const hdrType = syncedRes.headers.get('content-type');
+            if (hdrType) finalMimeType = hdrType.split(';')[0].trim();
+          }
+        } catch {
+          // Fall back to original uploaded bytes
+        }
+      }
+      await saveMediaBlobBackup(res.url, finalMimeType, finalBytes);
       if (auth.currentUser?.emailVerified) {
-        void uploadGiftMediaToFirestore(res.url, mimeType, bytes).catch((err) =>
+        void uploadGiftMediaToFirestore(res.url, finalMimeType, finalBytes).catch((err) =>
           console.error('Firestore media backup failed:', err)
         );
       }
       onUrl(res.url);
-      setNotice('تم رفع وحفظ الملف بنجاح');
+      setNotice('تم رفع وحفظ الملف بنجاح في قاعدة البيانات');
       window.setTimeout(() => setNotice(''), 2500);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر رفع الملف.';
@@ -1180,13 +1198,40 @@ export function AdminDashboardView({
               </div>
             </div>
 
-            <button
-              type="submit"
-              data-testid="admin-add-gift-submit"
-              className="luxe-gold-btn min-h-[38px] w-full rounded-xl px-4 text-xs font-extrabold"
-            >
-              إضافة الهدية إلى الكتالوج
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                data-testid="admin-add-gift-submit"
+                className="luxe-gold-btn min-h-[38px] flex-1 rounded-xl px-4 text-xs font-extrabold"
+              >
+                إضافة الهدية إلى الكتالوج
+              </button>
+              {onPreviewGift && (newGiftVideoUrl.trim() || newGiftImageUrl.trim() || newGiftName.trim()) && (
+                <button
+                  type="button"
+                  data-testid="admin-new-gift-preview-btn"
+                  onClick={() => {
+                    const priceNum = Math.max(1, Math.floor(Number(newGiftPrice) || 100));
+                    onPreviewGift({
+                      id: `gift_draft_${Date.now()}`,
+                      name: newGiftName.trim() || 'معاينة هدية جديدة',
+                      subtitle: newGiftSubtitle.trim() || 'هدية مضافة من الإدارة',
+                      price: priceNum,
+                      tier: resolveGiftSectionByValue(priceNum),
+                      accentHex: '#F59E0B',
+                      displayMode: 'cinematic_vip',
+                      imageUrl: newGiftImageUrl.trim() || undefined,
+                      videoUrl: newGiftVideoUrl.trim() || undefined,
+                      enabled: true,
+                    });
+                  }}
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/20 px-3.5 text-xs font-bold text-violet-100 hover:bg-violet-500/30"
+                >
+                  <Play className="h-3.5 w-3.5 text-amber-300" />
+                  <span>معاينة العرض</span>
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="grid grid-cols-4 gap-1 rounded-2xl border border-white/10 bg-[#0E0B1D] p-1">
@@ -1240,6 +1285,18 @@ export function AdminDashboardView({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {onPreviewGift && (
+                      <button
+                        type="button"
+                        data-testid={`admin-preview-gift-${g.id}`}
+                        onClick={() => onPreviewGift(g)}
+                        title="معاينة العرض الفعلي للهدية"
+                        className="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/30"
+                      >
+                        <Play className="h-3 w-3 text-amber-300" />
+                        <span>معاينة</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid={`admin-edit-gift-${g.id}`}
@@ -1367,29 +1424,50 @@ export function AdminDashboardView({
                         />
                       </label>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingGiftId(null);
-                        void runAction(
-                          {
-                            action: 'update_gift',
-                            targetId: g.id,
-                            gift: {
-                              name: editGiftName,
-                              subtitle: editGiftSubtitle,
-                              price: Number(editGiftPrice),
-                              imageUrl: editGiftImageUrl.trim(),
-                              videoUrl: editGiftVideoUrl.trim(),
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingGiftId(null);
+                          void runAction(
+                            {
+                              action: 'update_gift',
+                              targetId: g.id,
+                              gift: {
+                                name: editGiftName,
+                                subtitle: editGiftSubtitle,
+                                price: Number(editGiftPrice),
+                                imageUrl: editGiftImageUrl.trim(),
+                                videoUrl: editGiftVideoUrl.trim(),
+                              },
                             },
-                          },
-                          'تم تحديث بيانات ووسائط الهدية'
-                        );
-                      }}
-                      className="luxe-gold-btn min-h-[34px] w-full rounded-lg px-3 text-[11px] font-extrabold"
-                    >
-                      حفظ التعديلات
-                    </button>
+                            'تم تحديث بيانات ووسائط الهدية وحفظها في قاعدة البيانات'
+                          );
+                        }}
+                        className="luxe-gold-btn min-h-[34px] flex-1 rounded-lg px-3 text-[11px] font-extrabold"
+                      >
+                        حفظ التعديلات
+                      </button>
+                      {onPreviewGift && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPreviewGift({
+                              ...g,
+                              name: editGiftName.trim() || g.name,
+                              subtitle: editGiftSubtitle.trim() || g.subtitle,
+                              price: Math.max(1, Math.floor(Number(editGiftPrice) || g.price)),
+                              imageUrl: editGiftImageUrl.trim() || undefined,
+                              videoUrl: editGiftVideoUrl.trim() || undefined,
+                            })
+                          }
+                          className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/20 px-3 text-[11px] font-bold text-violet-100 hover:bg-violet-500/30"
+                        >
+                          <Play className="h-3 w-3 text-amber-300" />
+                          <span>معاينة</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

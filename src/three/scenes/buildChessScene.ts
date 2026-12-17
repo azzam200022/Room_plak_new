@@ -541,34 +541,34 @@ export function buildChessScene(
     roughness: 0.36,
   });
 
-  // Burnished Dark Antique Gold (White side) & Deep Obsidian Ebony (Black side) materials
+  // Warm Luminous Satin Ivory-Gold (White side) & Deep Obsidian Ebony (Black side) for comfortable figure-ground contrast
   const whitePieceMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc4912e,
-    roughness: 0.28,
-    metalness: 0.52,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.18,
-    envMapIntensity: 1.0,
+    color: 0xeed9b0,
+    roughness: 0.24,
+    metalness: 0.16,
+    clearcoat: 0.58,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 0.92,
   });
   const blackPieceMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0c0a09,
-    roughness: 0.34,
-    metalness: 0.08,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.24,
-    envMapIntensity: 0.58,
+    color: 0x151319,
+    roughness: 0.28,
+    metalness: 0.14,
+    clearcoat: 0.56,
+    clearcoatRoughness: 0.2,
+    envMapIntensity: 0.72,
   });
   const whiteAccentMat = new THREE.MeshStandardMaterial({
-    color: 0x52330f,
-    roughness: 0.28,
-    metalness: 0.72,
-    envMapIntensity: 0.8,
+    color: 0xb6842c,
+    roughness: 0.24,
+    metalness: 0.78,
+    envMapIntensity: 0.85,
   });
   const blackAccentMat = new THREE.MeshStandardMaterial({
-    color: 0xa38038,
-    roughness: 0.32,
-    metalness: 0.78,
-    envMapIntensity: 0.75,
+    color: 0xd4af37,
+    roughness: 0.28,
+    metalness: 0.82,
+    envMapIntensity: 0.82,
   });
   const feltBaseMat = new THREE.MeshStandardMaterial({
     color: 0x163829,
@@ -610,8 +610,9 @@ export function buildChessScene(
   const squareMeshes: THREE.Mesh[][] = Array.from({ length: 8 }, () => []);
   const legalDots: THREE.Mesh[][] = Array.from({ length: 8 }, () => []);
   const captureRings: THREE.Mesh[][] = Array.from({ length: 8 }, () => []);
+  let activeCheckHalo: THREE.Mesh | null = null;
 
-  // Track short horizontal slide animation ONLY when a move actually executes
+  // Track short graceful 3D arc slide animation ONLY when a move actually executes
   let slidingPiece: {
     obj: THREE.Group;
     fromPos: THREE.Vector3;
@@ -691,6 +692,7 @@ export function buildChessScene(
           checkHalo.rotation.x = Math.PI / 2;
           checkHalo.position.set(x, 0.095, z);
           group.add(checkHalo);
+          activeCheckHalo = checkHalo;
         }
       }
     }
@@ -903,15 +905,37 @@ export function buildChessScene(
         payload.chessLegalTargets ?? []
       );
     },
-    update: (dt) => {
+    update: (dt, elapsed) => {
       if (slidingPiece && slidingPiece.progress < 1) {
-        slidingPiece.progress = Math.min(1, slidingPiece.progress + dt * 5.0);
+        slidingPiece.progress = Math.min(1, slidingPiece.progress + dt * 4.8);
         const t = 1 - Math.pow(1 - slidingPiece.progress, 3);
         slidingPiece.obj.position.lerpVectors(slidingPiece.fromPos, slidingPiece.toPos, t);
-        slidingPiece.obj.position.y = 0.05;
+        slidingPiece.obj.position.y = 0.05 + Math.sin(t * Math.PI) * 0.24;
         if (slidingPiece.progress >= 1) {
           slidingPiece.obj.position.copy(slidingPiece.toPos);
           slidingPiece = null;
+        }
+      }
+
+      if (selectedHalo.visible) {
+        const pulse = 1 + Math.sin(elapsed * 4.5) * 0.06;
+        selectedHalo.scale.set(pulse, pulse, 1);
+      }
+
+      if (activeCheckHalo) {
+        const cp = 1 + Math.sin(elapsed * 6.5) * 0.09;
+        activeCheckHalo.scale.set(cp, cp, 1);
+      }
+
+      const beaconScale = 1 + Math.sin(elapsed * 3.8) * 0.1;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (legalDots[r][c].visible) {
+            legalDots[r][c].scale.set(beaconScale, 1, beaconScale);
+          }
+          if (captureRings[r][c].visible) {
+            captureRings[r][c].scale.set(beaconScale, beaconScale, 1);
+          }
         }
       }
     },

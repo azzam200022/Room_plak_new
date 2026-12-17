@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RoomGameState } from '../../types';
 import {
+  createContactShadowTexture,
   createFeltTexture,
   createNameplateTexture,
   createRoundedBoxGeometry,
@@ -38,26 +39,41 @@ function createUnoCardMesh(
 ): THREE.Group {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
-    createRoundedBoxGeometry(1.18, 0.032, 1.72, 0.08, 2),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.34 })
+    createRoundedBoxGeometry(1.18, 0.034, 1.72, 0.085, 2),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xf8fafc,
+      roughness: 0.24,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.16,
+    })
   );
   body.castShadow = castShadow;
   g.add(body);
 
   const topFace = new THREE.Mesh(
     new THREE.PlaneGeometry(1.12, 1.66),
-    new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.28, metalness: 0.04 })
+    new THREE.MeshPhysicalMaterial({
+      map: frontTex,
+      roughness: 0.18,
+      metalness: 0.04,
+      clearcoat: 0.68,
+      clearcoatRoughness: 0.12,
+    })
   );
   topFace.rotation.x = -Math.PI / 2;
-  topFace.position.y = 0.022;
+  topFace.position.y = 0.023;
   g.add(topFace);
 
   const bottomFace = new THREE.Mesh(
     new THREE.PlaneGeometry(1.12, 1.66),
-    new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.38 })
+    new THREE.MeshPhysicalMaterial({
+      map: backTex,
+      roughness: 0.28,
+      clearcoat: 0.5,
+    })
   );
   bottomFace.rotation.x = Math.PI / 2;
-  bottomFace.position.y = -0.022;
+  bottomFace.position.y = -0.023;
   g.add(bottomFace);
 
   return g;
@@ -77,32 +93,57 @@ export function buildUnoScene(
   const activeHex = UNO_HEX[st.activeColor] ?? UNO_HEX.red;
 
   const woodTex = createWalnutWoodTexture(options.maxAnisotropy);
-  const feltTex = createFeltTexture('#1a1438', '#2a1f5c', options.maxAnisotropy);
+  const feltTex = createFeltTexture('#171238', '#2a2064', options.maxAnisotropy);
+  const shadowTex = createContactShadowTexture();
 
+  // Grounding contact shadow beneath the round lounge arena
+  const tableShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(13.6, 13.6),
+    new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.72,
+    })
+  );
+  tableShadow.rotation.x = -Math.PI / 2;
+  tableShadow.position.y = -0.445;
+  group.add(tableShadow);
+
+  // Sculpted walnut outer cabinet + brushed brass inner trim + midnight velvet felt
   const outerRim = new THREE.Mesh(
-    new THREE.CylinderGeometry(5.85, 6.05, 0.42, 48),
-    new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.4, metalness: 0.14 })
+    new THREE.CylinderGeometry(5.95, 6.22, 0.44, 56),
+    new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.36, metalness: 0.14 })
   );
   outerRim.position.y = -0.25;
+  outerRim.castShadow = true;
   outerRim.receiveShadow = true;
   group.add(outerRim);
 
-  const feltTop = new THREE.Mesh(
-    new THREE.CylinderGeometry(5.35, 5.35, 0.12, 48),
-    new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.85 })
+  const brassTrim = new THREE.Mesh(
+    new THREE.TorusGeometry(5.4, 0.075, 14, 64),
+    new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.24, metalness: 0.86 })
   );
-  feltTop.position.y = -0.03;
+  brassTrim.rotation.x = Math.PI / 2;
+  brassTrim.position.y = 0.02;
+  group.add(brassTrim);
+
+  const feltTop = new THREE.Mesh(
+    new THREE.CylinderGeometry(5.36, 5.36, 0.12, 56),
+    new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.82 })
+  );
+  feltTop.position.y = -0.025;
   feltTop.receiveShadow = true;
   group.add(feltTop);
 
-  // Active color glowing ring
+  // Active color glowing ring + secondary halo
   const colorRing = new THREE.Mesh(
-    new THREE.TorusGeometry(2.42, 0.068, 14, 52),
+    new THREE.TorusGeometry(2.44, 0.07, 14, 60),
     new THREE.MeshStandardMaterial({
       color: activeHex,
       emissive: activeHex,
       emissiveIntensity: 0.95,
-      roughness: 0.2,
+      roughness: 0.18,
     })
   );
   colorRing.rotation.x = Math.PI / 2;
@@ -113,43 +154,63 @@ export function buildUnoScene(
   const arrowMat = new THREE.MeshStandardMaterial({
     color: activeHex,
     emissive: activeHex,
-    emissiveIntensity: 0.85,
+    emissiveIntensity: 0.9,
   });
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 8), arrowMat);
-    cone.position.set(Math.cos(ang) * 2.42, 0.12, Math.sin(ang) * 2.42);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.3, 10), arrowMat);
+    cone.position.set(Math.cos(ang) * 2.44, 0.13, Math.sin(ang) * 2.44);
     cone.rotation.z = Math.PI / 2;
     cone.rotation.y = -ang + (st.direction === 1 ? 0 : Math.PI);
     orbitGroup.add(cone);
   }
   group.add(orbitGroup);
 
+  // Sleek metallic gold card-shoe bases for Draw Pile & Discard Pile
+  const trayMat = new THREE.MeshStandardMaterial({
+    color: 0x1e183b,
+    roughness: 0.35,
+    metalness: 0.45,
+  });
+  const trayRimMat = new THREE.MeshStandardMaterial({
+    color: 0xd4af37,
+    roughness: 0.25,
+    metalness: 0.84,
+  });
+  for (const px of [-1.08, 1.08]) {
+    const base = new THREE.Mesh(createRoundedBoxGeometry(1.42, 0.06, 1.96, 0.1, 2), trayMat);
+    base.position.set(px, 0.055, 0);
+    base.receiveShadow = true;
+    const rim = new THREE.Mesh(createRoundedBoxGeometry(1.48, 0.03, 2.02, 0.11, 2), trayRimMat);
+    rim.position.set(px, 0.04, 0);
+    group.add(base, rim);
+  }
+
   const backTex = createUnoCardTexture('back', '', options.maxAnisotropy);
 
-  // 3D Draw Pile stack (clickable)
+  // 3D Draw Pile stack (clickable) + glowing invite border
   const drawCount = Math.min(8, Math.max(2, Math.ceil((st.drawPileCount ?? 20) / 10)));
   const drawGroup = new THREE.Group();
   for (let i = 0; i < drawCount; i++) {
     const card = createUnoCardMesh(backTex, backTex, i === drawCount - 1);
-    card.position.set((i % 2) * 0.02, 0.06 + i * 0.036, 0);
-    card.rotation.y = (i - drawCount / 2) * 0.025;
+    card.position.set((i % 2) * 0.018, 0.095 + i * 0.038, 0);
+    card.rotation.y = (i - drawCount / 2) * 0.022;
     card.traverse((c) => {
       c.userData.gameAction = { kind: 'uno_draw' };
     });
     drawGroup.add(card);
   }
-  drawGroup.position.set(-1.05, 0, 0);
+  drawGroup.position.set(-1.08, 0, 0);
   group.add(drawGroup);
   clickables.push(drawGroup);
 
-  // Multi-layered Discard Pile + animated top card
+  // Multi-layered Discard Pile + damped top card arrival
   let animatedTopCard: THREE.Group | null = null;
   if (st.topCard) {
     for (let i = 0; i < 3; i++) {
       const baseCard = createUnoCardMesh(backTex, backTex, false);
-      baseCard.position.set(1.05 + (i - 1) * 0.03, 0.06 + i * 0.028, (i - 1) * 0.02);
-      baseCard.rotation.y = -0.35 + i * 0.14;
+      baseCard.position.set(1.08 + (i - 1) * 0.03, 0.095 + i * 0.03, (i - 1) * 0.025);
+      baseCard.rotation.y = -0.35 + i * 0.15;
       group.add(baseCard);
     }
 
@@ -159,13 +220,13 @@ export function buildUnoScene(
       options.maxAnisotropy
     );
     const discardCard = createUnoCardMesh(topTex, backTex, true);
-    discardCard.position.set(1.05, 0.45, 0);
+    discardCard.position.set(1.08, 0.65, 0);
     discardCard.rotation.y = -0.14;
     group.add(discardCard);
     animatedTopCard = discardCard;
   }
 
-  // Opponent card fans + nameplates seated around perimeter
+  // Opponent card fans + nameplates seated cleanly around table
   const opponents = game.players.filter((p) => p.uid !== viewerUid);
   const fanAnchors: Array<{ x: number; z: number; rotY: number }> = [
     { x: 0, z: -3.75, rotY: Math.PI },
@@ -191,7 +252,7 @@ export function buildUnoScene(
     const isUnoDanger = rawCount === 1;
     if (isTurn || isUnoDanger) {
       const turnPad = new THREE.Mesh(
-        new THREE.TorusGeometry(0.95, 0.055, 8, 28),
+        new THREE.TorusGeometry(0.95, 0.055, 10, 32),
         new THREE.MeshStandardMaterial({
           color: isUnoDanger ? 0xf43f5e : 0xfbbf24,
           emissive: isUnoDanger ? 0xe11d48 : 0xd97706,
@@ -199,7 +260,7 @@ export function buildUnoScene(
         })
       );
       turnPad.rotation.x = Math.PI / 2;
-      turnPad.position.y = 0.05;
+      turnPad.position.y = 0.055;
       fan.add(turnPad);
     }
 
@@ -218,7 +279,7 @@ export function buildUnoScene(
     );
     plate.rotation.x = -Math.PI / 2;
     plate.rotation.z = Math.PI;
-    plate.position.set(0, 0.06, -0.82);
+    plate.position.set(0, 0.065, -0.82);
     fan.add(plate);
 
     fan.position.set(anchor.x, 0, anchor.z);
@@ -226,33 +287,46 @@ export function buildUnoScene(
     group.add(fan);
   });
 
+  // Floating Active-Color Energy Gyroscope above the center
+  const gyroGroup = new THREE.Group();
+  gyroGroup.position.set(0, 1.44, -0.88);
   const crystal = new THREE.Mesh(
     new THREE.OctahedronGeometry(0.24),
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: activeHex,
       emissive: activeHex,
-      emissiveIntensity: 0.8,
-      roughness: 0.15,
-      metalness: 0.38,
+      emissiveIntensity: 0.85,
+      roughness: 0.12,
+      metalness: 0.3,
+      clearcoat: 0.85,
     })
   );
-  crystal.position.set(0, 1.38, -0.85);
-  group.add(crystal);
+  const gyroRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.36, 0.024, 10, 32),
+    trayRimMat
+  );
+  gyroRing.rotation.x = Math.PI / 3;
+  gyroGroup.add(crystal, gyroRing);
+  group.add(gyroGroup);
 
-  let cardDrop = 0;
+  let cardSettled = false;
 
   return {
     group,
     clickables,
     update: (dt, elapsed) => {
-      orbitGroup.rotation.y += dt * 0.48 * st.direction;
-      crystal.rotation.y += dt * 1.1;
-      crystal.position.y = 1.38 + Math.sin(elapsed * 2.5) * 0.1;
+      orbitGroup.rotation.y += dt * 0.55 * st.direction;
+      crystal.rotation.y += dt * 1.3 * st.direction;
+      gyroRing.rotation.y -= dt * 1.6 * st.direction;
+      gyroRing.rotation.z += dt * 0.7;
+      gyroGroup.position.y = 1.44 + Math.sin(elapsed * 2.5) * 0.1;
 
-      if (animatedTopCard && cardDrop < 1) {
-        cardDrop = Math.min(1, cardDrop + dt * 5);
-        const ease = 1 - Math.pow(1 - cardDrop, 3);
-        animatedTopCard.position.y = 0.45 - ease * 0.28;
+      if (animatedTopCard && !cardSettled) {
+        animatedTopCard.position.y = THREE.MathUtils.damp(animatedTopCard.position.y, 0.21, 13, dt);
+        if (Math.abs(animatedTopCard.position.y - 0.21) < 0.004) {
+          animatedTopCard.position.y = 0.21;
+          cardSettled = true;
+        }
       }
     },
   };

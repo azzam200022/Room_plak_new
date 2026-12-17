@@ -4,10 +4,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { RoomGameState } from '../types';
 import {
+  createStageGlowTexture,
   createTabletopWoodTexture,
   detectSoftwareWebGL,
   disposeSceneObjects,
 } from '../three/proceduralAssets';
+import { gameSoundFx } from '../three/soundFx';
 import { buildChessScene, type GameSceneHandle } from '../three/scenes/buildChessScene';
 import { buildDominoScene } from '../three/scenes/buildDominoScene';
 import { buildSnakesLaddersScene } from '../three/scenes/buildSnakesLaddersScene';
@@ -36,6 +38,8 @@ interface ThreeGameStageProps {
   dominoCanPlayRight: boolean;
   onSceneAction: (action: SceneClickAction) => void;
   onSnakesAnimationComplete?: () => void;
+  onSnakesPawnHop?: () => void;
+  onSnakesSpecialTransition?: (kind: 'ladder' | 'snake') => void;
 }
 
 const _controlsDefaultTarget = new THREE.Vector3(0, 0.14, 0);
@@ -160,11 +164,11 @@ function computeSnakesFramedCameraPosition(
   const minY = -0.45;
   const maxY = 0.65;
 
-  const marginX = preset === 'close' ? 1.18 : 0.99;
+  const marginX = preset === 'close' ? 1.18 : 1.01;
   const marginY =
-    preset === 'close' ? Math.max(0.48, freeRatio * 1.14) : Math.max(0.4, freeRatio * 0.96);
+    preset === 'close' ? Math.max(0.5, freeRatio * 1.16) : Math.max(0.42, freeRatio * 0.985);
 
-  let requiredDist = preset === 'close' ? 6.8 : 7.8;
+  let requiredDist = preset === 'close' ? 6.8 : 7.6;
   const corner = new THREE.Vector3();
   const rel = new THREE.Vector3();
 
@@ -247,6 +251,8 @@ export function ThreeGameStage({
   dominoCanPlayRight,
   onSceneAction,
   onSnakesAnimationComplete,
+  onSnakesPawnHop,
+  onSnakesSpecialTransition,
 }: ThreeGameStageProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -270,6 +276,12 @@ export function ThreeGameStage({
 
   const onSnakesAnimCompleteRef = useRef(onSnakesAnimationComplete);
   onSnakesAnimCompleteRef.current = onSnakesAnimationComplete;
+
+  const onSnakesPawnHopRef = useRef(onSnakesPawnHop);
+  onSnakesPawnHopRef.current = onSnakesPawnHop;
+
+  const onSnakesSpecialRef = useRef(onSnakesSpecialTransition);
+  onSnakesSpecialRef.current = onSnakesSpecialTransition;
 
   const selectionRef = useRef({
     selectedChessSquare,
@@ -341,9 +353,9 @@ export function ThreeGameStage({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const scene = new THREE.Scene();
-    const bgHex = isSnakesGame ? 0x04050c : 0x3a2615;
+    const bgHex = isSnakesGame ? 0x110626 : 0x2a1b10;
     scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.FogExp2(bgHex, isLockedChess ? 0.01 : isSnakesGame ? 0.015 : 0.012);
+    scene.fog = new THREE.FogExp2(bgHex, isLockedChess ? 0.0095 : isSnakesGame ? 0.011 : 0.0115);
     sceneRef.current = scene;
 
     // Studio reflection environment
@@ -353,23 +365,23 @@ export function ThreeGameStage({
     scene.environment = envRT.texture;
     roomEnv.dispose();
 
-    // Tabletop stage surface (deep dark obsidian beneath Snakes & Ladders, warm desert sandstone for Chess/others)
+    // Tabletop stage surface (deep royal plum-violet beneath Snakes & Ladders, warm desert lounge wood for others)
     const tabletopTex = isSnakesGame ? null : createTabletopWoodTexture(maxAnisoRef.current);
     const parlorTable = new THREE.Mesh(
       new THREE.PlaneGeometry(110, 110),
       isSnakesGame
         ? new THREE.MeshStandardMaterial({
-            color: 0x05060f,
-            roughness: 0.96,
-            metalness: 0.02,
-            envMapIntensity: 0.06,
+            color: 0x15082e,
+            roughness: 0.9,
+            metalness: 0.08,
+            envMapIntensity: 0.16,
           })
         : new THREE.MeshStandardMaterial({
             map: tabletopTex,
             color: 0xf8e9d2,
-            roughness: 0.78,
+            roughness: 0.76,
             metalness: 0.02,
-            envMapIntensity: 0.24,
+            envMapIntensity: 0.26,
           })
     );
     parlorTable.rotation.x = -Math.PI / 2;
@@ -377,11 +389,27 @@ export function ThreeGameStage({
     parlorTable.receiveShadow = true;
     scene.add(parlorTable);
 
+    // Soft radial studio spotlight aura grounding the game cabinet onto the lounge surface
+    const stageGlowTex = isSnakesGame
+      ? createStageGlowTexture('rgba(251, 191, 36, 0.22)', 'rgba(139, 92, 246, 0.14)')
+      : createStageGlowTexture('rgba(251, 191, 36, 0.18)', 'rgba(180, 115, 45, 0.08)');
+    const stageHalo = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshBasicMaterial({
+        map: stageGlowTex,
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    stageHalo.rotation.x = -Math.PI / 2;
+    stageHalo.position.y = (isLockedChess ? -0.82 : -0.45) + 0.002;
+    scene.add(stageHalo);
+
     // Calibrated 3-point studio lighting rig
     const hemi = new THREE.HemisphereLight(
-      isSnakesGame ? 0xdbeafe : 0xfff1d6,
-      isSnakesGame ? 0x060714 : 0x3b2614,
-      isSnakesGame ? 0.56 : 0.5
+      isSnakesGame ? 0xf3e8ff : 0xfff1d6,
+      isSnakesGame ? 0x120628 : 0x3b2614,
+      isSnakesGame ? 0.62 : 0.5
     );
     scene.add(hemi);
 
@@ -669,6 +697,7 @@ export function ThreeGameStage({
         sceneHandleRef.current = null;
       }
       disposeSceneObjects(parlorTable);
+      disposeSceneObjects(stageHalo);
       envRT.dispose();
       pmrem.dispose();
       controls.dispose();
@@ -785,6 +814,19 @@ export function ThreeGameStage({
           maxAnisotropy: maxAniso,
           skipMoveAnimation,
           onAnimationComplete: () => onSnakesAnimCompleteRef.current?.(),
+          onPawnHop: () => {
+            if (onSnakesPawnHopRef.current) onSnakesPawnHopRef.current();
+            else gameSoundFx.playPawnHop();
+          },
+          onSpecialTransition: (kind) => {
+            if (onSnakesSpecialRef.current) {
+              onSnakesSpecialRef.current(kind);
+            } else if (kind === 'ladder') {
+              gameSoundFx.playLadderBoost();
+            } else {
+              gameSoundFx.playSnakeSlide();
+            }
+          },
         });
         break;
       }

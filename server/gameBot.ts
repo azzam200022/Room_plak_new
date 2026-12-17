@@ -20,6 +20,22 @@ export const PRACTICE_BOT_PLAYER: RoomGamePlayer = {
   seat: 1,
 };
 
+export const PRACTICE_BOT_PLAYERS: RoomGamePlayer[] = [
+  PRACTICE_BOT_PLAYER,
+  {
+    uid: 'bot_practice_2',
+    displayName: 'بوت التحدي 🎯',
+    avatarUrl: '',
+    seat: 2,
+  },
+  {
+    uid: 'bot_practice_3',
+    displayName: 'بوت المحترف 👑',
+    avatarUrl: '',
+    seat: 3,
+  },
+];
+
 export function isPracticeBotUid(uid: string | undefined | null): boolean {
   return Boolean(uid && uid.startsWith('bot_practice_'));
 }

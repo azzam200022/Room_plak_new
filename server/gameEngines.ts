@@ -1,6 +1,8 @@
 import { randomInt } from 'node:crypto';
 import type {
   GameScope,
+  MatchPlayerOutcome,
+  MatchSummaryResult,
   RoomGamePlayer,
   RoomGameState,
   RoomGameType,
@@ -1590,6 +1592,20 @@ export function applyUnoAction(
  * UNIFIED MATCH LIFECYCLE HELPERS
  * ========================================================================== */
 
+export function normalizeMaxPlayers(
+  gameType: RoomGameType,
+  requested?: unknown
+): 2 | 4 {
+  if (gameType === 'chess') return 2;
+  if (requested === 2 || requested === '2') return 2;
+  return 4;
+}
+
+export function getEffectiveMaxPlayers(game: Pick<RoomGameState, 'gameType' | 'maxPlayers'>): 2 | 4 {
+  if (game.gameType === 'chess') return 2;
+  return game.maxPlayers === 2 ? 2 : 4;
+}
+
 export function createGameSession(
   id: string,
   gameType: RoomGameType,
@@ -1599,9 +1615,11 @@ export function createGameSession(
     roomId?: string;
     visibility?: 'public' | 'friends' | 'private';
     invitedUids?: string[];
+    maxPlayers?: 2 | 4;
   }
 ): RoomGameState {
   const scope: GameScope = options?.scope ?? (options?.roomId ? 'room' : 'online');
+  const maxPlayers = normalizeMaxPlayers(gameType, options?.maxPlayers);
   let base: RoomGameState;
   switch (gameType) {
     case 'domino':
@@ -1619,6 +1637,7 @@ export function createGameSession(
   }
   return {
     ...base,
+    maxPlayers,
     visibility: options?.visibility,
     invitedUids: options?.invitedUids,
   };
@@ -1628,9 +1647,10 @@ export function createRoomGame(
   id: string,
   roomId: string,
   gameType: RoomGameType,
-  host: RoomGamePlayer
+  host: RoomGamePlayer,
+  maxPlayers?: 2 | 4
 ): RoomGameState {
-  return createGameSession(id, gameType, host, { scope: 'room', roomId });
+  return createGameSession(id, gameType, host, { scope: 'room', roomId, maxPlayers });
 }
 
 export function joinRoomGame(
@@ -1643,7 +1663,7 @@ export function joinRoomGame(
   if (game.players.some((p) => p.uid === player.uid)) {
     return { ok: true, game };
   }
-  const maxPlayers = game.gameType === 'chess' ? 2 : 4;
+  const maxPlayers = getEffectiveMaxPlayers(game);
   if (game.players.length >= maxPlayers) {
     return { ok: false, error: 'طاولة اللعب مكتملة العدد.' };
   }
@@ -1851,4 +1871,113 @@ export function sanitizeGameForViewer(game: RoomGameState, viewerUid: string): R
   }
 
   return game;
+}
+
+function scorePlayerProgressForRanking(game: RoomGameState, player: RoomGamePlayer): number {
+  if (game.winnerUid && player.uid === game.winnerUid) {
+    return 1_000_000;
+  }
+  if (game.gameType === 'snakes_ladders') {
+    const st = game.state as unknown as SnakesLaddersState;
+    return st.positions?.[player.uid] ?? 0;
+  }
+  if (game.gameType === 'domino') {
+    const st = game.state as unknown as DominoState;
+    const count = st.hands?.[player.uid]?.length ?? st.handCounts?.[player.uid] ?? 7;
+    const pips =
+      st.pipTotals?.[player.uid] ??
+      (st.hands?.[player.uid] ?? []).reduce((sum, t) => sum + t.a + t.b, 0);
+    return 10_000 - count * 200 - pips;
+  }
+  if (game.gameType === 'uno') {
+    const st = game.state as unknown as UnoState;
+    const count = st.hands?.[player.uid]?.length ?? st.handCounts?.[player.uid] ?? 7;
+    return 10_000 - count * 100;
+  }
+  return 100 - player.seat;
+}
+
+export function buildMatchSummaryResult(
+  game: RoomGameState,
+  reasonText?: string,
+  now = Date.now()
+): MatchSummaryResult {
+  const isPractice = game.players.some((p) => p.uid.startsWith('bot_practice_'));
+  const isDraw = !game.winnerUid;
+
+  const baseWinCoins = isPractice ? 60 : game.gameType === 'chess' ? 300 : 250;
+  const baseLoseCoins = isPractice ? 10 : game.gameType === 'chess' ? 30 : 25;
+  const baseDrawCoins = isPractice ? 25 : game.gameType === 'chess' ? 120 : 100;
+
+  const winnerMessage = isDraw
+    ? 'تعادل متكافئ وممتع — أحسنتما الأداء!'
+    : isPractice
+      ? 'مبروك الفوز في الجولة التدريبية! استعد للتحديات الأونلاين.'
+      : 'مبروك الفوز المستحق! لقد حسمت المباراة ببراعة.';
+  const loserMessage = isDraw
+    ? 'انتهت المواجهة بالتعادل، والفرصة مفتوحة لجولة حاسمة!'
+    : isPractice
+      ? 'حاول مجدداً! كل جولة تقرّبك أكثر من إتقان اللعب.'
+      : 'حظاً أوفر في الجولة القادمة — قدّمت منافسة قوية!';
+
+  const orderedPlayers = [...game.players].sort((a, b) => {
+    const diff = scorePlayerProgressForRanking(game, b) - scorePlayerProgressForRanking(game, a);
+    return diff !== 0 ? diff : a.seat - b.seat;
+  });
+
+  const isMultiTable = game.players.length > 2;
+  const outcomes: MatchPlayerOutcome[] = orderedPlayers.map((player, idx) => {
+    const rank = idx + 1;
+    const isBot = player.uid.startsWith('bot_practice_');
+    const result: MatchPlayerOutcome['result'] = isDraw
+      ? 'draw'
+      : player.uid === game.winnerUid
+        ? 'winner'
+        : 'loser';
+
+    let coinsDelta = 0;
+    if (!isBot) {
+      if (result === 'winner') {
+        coinsDelta = baseWinCoins;
+      } else if (result === 'draw') {
+        coinsDelta = baseDrawCoins;
+      } else if (isMultiTable) {
+        if (rank === 2) coinsDelta = isPractice ? 25 : 75;
+        else if (rank === 3) coinsDelta = isPractice ? 15 : 45;
+        else coinsDelta = isPractice ? 10 : 25;
+      } else {
+        coinsDelta = baseLoseCoins;
+      }
+    }
+
+    const message =
+      result === 'winner' || result === 'draw'
+        ? winnerMessage
+        : rank === 2 && isMultiTable
+          ? 'مركز وصافة مميز — كنت قريباً جداً من القمة!'
+          : loserMessage;
+
+    return {
+      uid: player.uid,
+      displayName: player.displayName,
+      avatarUrl: player.avatarUrl,
+      result,
+      rank,
+      coinsDelta,
+      message,
+    };
+  });
+
+  const prizePoolCoins = outcomes.reduce((sum, o) => sum + o.coinsDelta, 0);
+  return {
+    prizePoolCoins,
+    winnerCoins: isDraw ? baseDrawCoins : baseWinCoins,
+    loserCoins: isDraw ? baseDrawCoins : baseLoseCoins,
+    winnerMessage,
+    loserMessage,
+    reasonText,
+    isPractice,
+    outcomes,
+    awardedAt: now,
+  };
 }

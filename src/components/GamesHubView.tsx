@@ -2,32 +2,37 @@ import { useState } from 'react';
 import {
   Bot,
   Check,
-  Crown,
-  Dices,
+  Eye,
   Gamepad2,
-  Layers,
   Loader2,
   Play,
-  Sparkles,
   Swords,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import { gameSoundFx } from '../three/soundFx';
 import type { OnlineGameInvite, RoomGameState, RoomGameType, UserProfile } from '../types';
 import { Avatar } from './Avatar';
+import { GameEmblemSvg } from './GameEmblemSvg';
 
 interface GamesHubViewProps {
   currentUser: UserProfile;
   friends: UserProfile[];
   myOnlineGames: RoomGameState[];
   openOnlineGames: RoomGameState[];
+  friendGames?: RoomGameState[];
   onlineInvites: OnlineGameInvite[];
-  onMatchmake: (gameType: RoomGameType) => Promise<void>;
-  onStartPractice: (gameType: RoomGameType) => Promise<void>;
-  onChallengeFriend: (gameType: RoomGameType, friendUid: string) => Promise<void>;
+  onMatchmake: (gameType: RoomGameType, maxPlayers?: 2 | 4) => Promise<void>;
+  onStartPractice: (gameType: RoomGameType, maxPlayers?: 2 | 4) => Promise<void>;
+  onChallengeFriend: (
+    gameType: RoomGameType,
+    friendUid: string,
+    maxPlayers?: 2 | 4
+  ) => Promise<void>;
   onJoinOnlineGame: (gameId: string) => Promise<void>;
   onOpenOnlineGame: (gameId: string) => void;
+  onSpectateGame?: (gameId: string) => Promise<void> | void;
   onRespondInvite: (inviteId: string, decision: 'accepted' | 'declined') => Promise<void>;
 }
 
@@ -36,35 +41,40 @@ const HUB_GAMES: Array<{
   title: string;
   desc: string;
   players: string;
-  accent: string;
+  cardBorder: string;
+  glowBg: string;
 }> = [
   {
     type: 'domino',
     title: 'الدومينو 3D',
     desc: 'طقم 28 حجر دبل ستة كامل على طاولة لباد ثلاثية الأبعاد مع سحب تلقائي من الساحة.',
-    players: '2 إلى 4 لاعبين',
-    accent: 'from-emerald-400/20 to-amber-500/20 border-emerald-300/25',
+    players: '2 – 4 لاعبين',
+    cardBorder: 'border-emerald-400/25 hover:border-emerald-300/45',
+    glowBg: 'radial-gradient(circle at 12% 18%, rgba(16,185,129,0.16), transparent 56%)',
   },
   {
     type: 'snakes_ladders',
     title: 'الحية والدرج 3D',
     desc: 'رقعة 100 خانة بسلالم خشبية وثعابين منحوتة ثلاثية الأبعاد ونرد تفاعلي.',
-    players: '2 إلى 4 لاعبين',
-    accent: 'from-amber-400/25 to-rose-500/20 border-amber-300/25',
+    players: '2 – 4 لاعبين',
+    cardBorder: 'border-amber-400/25 hover:border-amber-300/45',
+    glowBg: 'radial-gradient(circle at 12% 18%, rgba(245,158,11,0.16), transparent 56%)',
   },
   {
     type: 'chess',
     title: 'الشطرنج 3D',
     desc: 'قطع منحوتة فاخرة مع تحقق كامل من النقلات، التبييت، الترقية وكش الملك.',
     players: 'لاعبان',
-    accent: 'from-violet-400/25 to-amber-400/20 border-violet-300/25',
+    cardBorder: 'border-violet-400/25 hover:border-violet-300/45',
+    glowBg: 'radial-gradient(circle at 12% 18%, rgba(168,85,247,0.18), transparent 56%)',
   },
   {
     type: 'uno',
     title: 'أونو 3D',
     desc: 'مجموعة 108 بطاقات كاملة مع عكس الاتجاه، المنع، +2، الجوكر +4 وصيحة أونو.',
-    players: '2 إلى 4 لاعبين',
-    accent: 'from-rose-500/20 to-sky-500/20 border-sky-300/25',
+    players: '2 – 4 لاعبين',
+    cardBorder: 'border-sky-400/25 hover:border-sky-300/45',
+    glowBg: 'radial-gradient(circle at 12% 18%, rgba(56,189,248,0.16), transparent 56%)',
   },
 ];
 
@@ -77,31 +87,28 @@ export function GamesHubView({
   friends,
   myOnlineGames,
   openOnlineGames,
+  friendGames = [],
   onlineInvites,
   onMatchmake,
   onStartPractice,
   onChallengeFriend,
   onJoinOnlineGame,
   onOpenOnlineGame,
+  onSpectateGame,
   onRespondInvite,
 }: GamesHubViewProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [challengePickerGame, setChallengePickerGame] = useState<RoomGameType | null>(null);
+  const [playerCountByGame, setPlayerCountByGame] = useState<Record<RoomGameType, 2 | 4>>({
+    domino: 2,
+    snakes_ladders: 2,
+    chess: 2,
+    uno: 2,
+  });
+
+  const friendUidSet = new Set(friends.map((f) => f.uid));
 
   const incomingInvites = onlineInvites.filter((inv) => inv.toUid === currentUser.uid);
-
-  const renderGameIcon = (type: RoomGameType) => {
-    switch (type) {
-      case 'chess':
-        return <Crown className="h-5 w-5" aria-hidden="true" />;
-      case 'snakes_ladders':
-        return <Dices className="h-5 w-5" aria-hidden="true" />;
-      case 'uno':
-        return <Layers className="h-5 w-5" aria-hidden="true" />;
-      case 'domino':
-        return <Sparkles className="h-5 w-5" aria-hidden="true" />;
-    }
-  };
 
   return (
     <div className="space-y-4" data-testid="games-hub-view">
@@ -237,7 +244,7 @@ export function GamesHubView({
                 <p className="mt-0.5 text-[11px] text-slate-400">
                   <Users className="inline h-3 w-3 ml-1 text-amber-300" aria-hidden="true" />
                   <span className="font-mono-num">
-                    {game.players.length}/{game.gameType === 'chess' ? 2 : 4}
+                    {game.players.length}/{game.gameType === 'chess' ? 2 : (game.maxPlayers ?? 4)}
                   </span>{' '}
                   لاعبين · انضمام فوري أونلاين
                 </p>
@@ -261,42 +268,151 @@ export function GamesHubView({
         </section>
       )}
 
+      {/* Friends' Active Matches (Spectator Mode) */}
+      {friendGames.length > 0 && onSpectateGame && (
+        <section className="space-y-2" data-testid="friend-live-matches-section">
+          <h2 className="flex items-center gap-1.5 text-xs font-extrabold text-sky-300">
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>مباريات الأصدقاء المباشرة ({friendGames.length})</span>
+          </h2>
+          {friendGames.map((game) => {
+            const friendPlayer =
+              game.players.find((p) => friendUidSet.has(p.uid)) ?? game.players[0];
+            return (
+              <div
+                key={game.id}
+                className="studio-card flex items-center justify-between gap-3 rounded-2xl border border-sky-400/30 p-3.5"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {friendPlayer && (
+                    <Avatar
+                      src={friendPlayer.avatarUrl}
+                      name={friendPlayer.displayName}
+                      size="sm"
+                      isOnline
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-extrabold text-white">
+                      {getGameTitle(game.gameType)} · {friendPlayer?.displayName || 'صديق'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-300">
+                      <span className="font-mono-num">{game.players.length}</span> لاعبين ·{' '}
+                      {game.status === 'playing' ? 'تُلعب الآن مباشرة' : 'في صالة الانتظار'}
+                      {game.scope === 'room' ? ' · داخل غرفة' : ''}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyKey === `watch_${game.id}`}
+                  data-testid={`watch-friend-game-${game.id}`}
+                  onClick={() =>
+                    void (async () => {
+                      setBusyKey(`watch_${game.id}`);
+                      await onSpectateGame(game.id);
+                      setBusyKey(null);
+                    })()
+                  }
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-sky-300/45 bg-sky-500/20 px-3.5 text-xs font-extrabold text-sky-100 transition-colors hover:bg-sky-500/30 disabled:opacity-50"
+                >
+                  {busyKey === `watch_${game.id}` ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                  )}
+                  <span>مشاهدة</span>
+                </button>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
       {/* The 4 Standalone 3D Games */}
-      <div className="grid grid-cols-1 gap-3">
+      <div className="grid grid-cols-1 gap-3.5">
         {HUB_GAMES.map((g) => {
           const isMatchmaking = busyKey === `mm_${g.type}`;
+          const supportsFour = g.type !== 'chess';
+          const selectedCount: 2 | 4 = supportsFour ? playerCountByGame[g.type] : 2;
           return (
-            <div key={g.type} className="studio-panel rounded-3xl p-4">
-              <div className="flex items-start gap-3">
-                <span
-                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${g.accent} text-amber-300 border`}
-                >
-                  {renderGameIcon(g.type)}
-                </span>
+            <div
+              key={g.type}
+              className={`studio-panel relative overflow-hidden rounded-3xl border p-4 transition-all duration-200 hover:-translate-y-0.5 ${g.cardBorder}`}
+            >
+              <div
+                aria-hidden="true"
+                style={{ background: g.glowBg }}
+                className="pointer-events-none absolute inset-0"
+              />
+              <div className="relative flex items-start gap-3.5">
+                <GameEmblemSvg
+                  type={g.type}
+                  className="h-14 w-14 shrink-0 drop-shadow-[0_8px_16px_rgba(4,4,18,0.65)]"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-sm font-extrabold text-white">{g.title}</h3>
-                    <span className="rounded-lg bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      {g.players}
+                    <h3 className="font-display text-[15px] font-black text-white">{g.title}</h3>
+                    <span className="whitespace-nowrap text-[11px] font-bold text-amber-300/90">
+                      {g.players} · 3D
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-300">{g.desc}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-300">{g.desc}</p>
                 </div>
               </div>
 
-              <div className="mt-3.5 grid grid-cols-2 gap-2">
+              {supportsFour && (
+                <div
+                  className="relative mt-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/20 bg-[#140d2b]/85 px-3 py-1.5"
+                  role="group"
+                  aria-label={`عدد اللاعبين في ${g.title}`}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-200">
+                    <Users className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    <span>عدد اللاعبين</span>
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+                    {([2, 4] as const).map((cnt) => {
+                      const active = selectedCount === cnt;
+                      return (
+                        <button
+                          key={cnt}
+                          type="button"
+                          data-testid={`select-players-${g.type}-${cnt}`}
+                          onClick={() => {
+                            gameSoundFx.unlock();
+                            gameSoundFx.playUiTap();
+                            setPlayerCountByGame((prev) => ({ ...prev, [g.type]: cnt }));
+                          }}
+                          className={`min-h-[30px] rounded-lg px-2.5 text-[11px] font-black transition-all ${
+                            active
+                              ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-[#190934] shadow'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {cnt === 2 ? 'لاعبان (2)' : '4 لاعبين'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="relative mt-3 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   disabled={Boolean(busyKey)}
                   data-testid={`online-matchmake-${g.type}`}
                   onClick={() =>
                     void (async () => {
+                      gameSoundFx.unlock();
+                      gameSoundFx.playUiTap();
                       setBusyKey(`mm_${g.type}`);
-                      await onMatchmake(g.type);
+                      await onMatchmake(g.type, selectedCount);
                       setBusyKey(null);
                     })()
                   }
-                  className="luxe-gold-btn inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50"
+                  className="luxe-gold-btn inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
                 >
                   {isMatchmaking ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -310,8 +426,12 @@ export function GamesHubView({
                   type="button"
                   disabled={Boolean(busyKey)}
                   data-testid={`challenge-friend-${g.type}`}
-                  onClick={() => setChallengePickerGame(g.type)}
-                  className="luxe-violet-btn inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold text-white disabled:opacity-50"
+                  onClick={() => {
+                    gameSoundFx.unlock();
+                    gameSoundFx.playUiTap();
+                    setChallengePickerGame(g.type);
+                  }}
+                  className="luxe-violet-btn inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold text-white whitespace-nowrap disabled:opacity-50"
                 >
                   <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>تحدي صديق</span>
@@ -324,19 +444,25 @@ export function GamesHubView({
                 data-testid={`practice-game-${g.type}`}
                 onClick={() =>
                   void (async () => {
+                    gameSoundFx.unlock();
+                    gameSoundFx.playUiTap();
                     setBusyKey(`pr_${g.type}`);
-                    await onStartPractice(g.type);
+                    await onStartPractice(g.type, selectedCount);
                     setBusyKey(null);
                   })()
                 }
-                className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/18 text-xs font-extrabold text-emerald-100 transition-colors hover:bg-emerald-500/28 disabled:opacity-50"
+                className="relative mt-2 inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/18 text-xs font-extrabold text-emerald-100 whitespace-nowrap transition-colors hover:bg-emerald-500/28 disabled:opacity-50"
               >
                 {busyKey === `pr_${g.type}` ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <Bot className="h-4 w-4 text-emerald-300" aria-hidden="true" />
                 )}
-                <span>لعب تجريبي فوري (ضد البوت)</span>
+                <span>
+                  {supportsFour
+                    ? `لعب تجريبي فوري (${selectedCount === 4 ? '4 لاعبين' : 'لاعبان'})`
+                    : 'لعب تجريبي فوري (ضد البوت)'}
+                </span>
               </button>
             </div>
           );
@@ -399,8 +525,9 @@ export function GamesHubView({
                       onClick={() =>
                         void (async () => {
                           const targetGame = challengePickerGame;
+                          const maxPlayers = targetGame === 'chess' ? 2 : playerCountByGame[targetGame];
                           setBusyKey(`ch_${friend.uid}`);
-                          await onChallengeFriend(targetGame, friend.uid);
+                          await onChallengeFriend(targetGame, friend.uid, maxPlayers);
                           setBusyKey(null);
                           setChallengePickerGame(null);
                         })()

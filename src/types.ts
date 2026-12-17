@@ -274,7 +274,7 @@ export interface DirectMessage {
 export interface WalletTransaction {
   id: string;
   uid?: string;
-  kind: 'gift_sent' | 'gift_received' | 'topup' | 'daily_reward' | 'theme_purchase' | 'vip_purchase';
+  kind: 'gift_sent' | 'gift_received' | 'topup' | 'daily_reward' | 'game_reward' | 'theme_purchase' | 'vip_purchase';
   title: string;
   amount: number;
   counterpartyName?: string;
@@ -340,6 +340,28 @@ export interface RoomGamePlayer {
   color?: 'red' | 'green' | 'yellow' | 'blue' | 'white' | 'black';
 }
 
+export interface MatchPlayerOutcome {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  result: 'winner' | 'loser' | 'draw';
+  rank?: number;
+  coinsDelta: number;
+  message: string;
+}
+
+export interface MatchSummaryResult {
+  prizePoolCoins: number;
+  winnerCoins: number;
+  loserCoins: number;
+  winnerMessage: string;
+  loserMessage: string;
+  reasonText?: string;
+  isPractice: boolean;
+  outcomes: MatchPlayerOutcome[];
+  awardedAt: number;
+}
+
 export interface RoomGameState {
   id: string;
   scope: GameScope;
@@ -347,12 +369,14 @@ export interface RoomGameState {
   visibility?: 'public' | 'friends' | 'private';
   invitedUids?: string[];
   gameType: RoomGameType;
+  maxPlayers?: 2 | 4;
   status: 'waiting' | 'playing' | 'finished';
   hostUid: string;
   players: RoomGamePlayer[];
   currentTurnUid: string;
   winnerUid?: string;
   winnerName?: string;
+  matchResult?: MatchSummaryResult;
   state: Record<string, unknown>;
   createdAt: number;
   updatedAt: number;
@@ -367,5 +391,16 @@ export interface OnlineGameInvite {
   fromAvatar?: string;
   toUid: string;
   status: 'pending' | 'accepted' | 'declined' | 'expired';
+  createdAt: number;
+}
+
+export interface GameChatMessage {
+  id: string;
+  gameId: string;
+  senderUid: string;
+  senderName: string;
+  senderAvatar?: string;
+  text: string;
+  type: 'chat' | 'gift' | 'system';
   createdAt: number;
 }

@@ -2,6 +2,7 @@ import type {
   AppNotification,
   DirectMessage,
   FriendshipRecord,
+  GameChatMessage,
   GiftItem,
   ModerationReport,
   ModeratorPermission,
@@ -60,6 +61,7 @@ export interface BootstrapResponse {
   activeGamesByRoom: Record<string, RoomGameState>;
   onlineGames?: RoomGameState[];
   openOnlineGames?: RoomGameState[];
+  friendOnlineGames?: RoomGameState[];
   onlineInvites?: OnlineGameInvite[];
   deletedRoomIds?: string[];
   deletedGiftIds?: string[];
@@ -201,7 +203,8 @@ export function deleteMessageApi(uid: string, roomId: string, msgId: string): Pr
 export function sendGiftApi(
   uid: string,
   payload: {
-    roomId: string;
+    roomId?: string;
+    gameId?: string;
     giftId: string;
     recipientUid: string;
     quantity: number;
@@ -211,8 +214,9 @@ export function sendGiftApi(
   return apiFetch<{
     ok: true;
     sender: UserProfile;
-    room: VoiceRoom;
+    room?: VoiceRoom;
     events: unknown[];
+    gameChatMessages?: GameChatMessage[];
     walletTransactions: WalletTransaction[];
   }>('/api/gifts/send', uid, {
     method: 'POST',
@@ -284,10 +288,15 @@ export function submitReportApi(
   });
 }
 
-export function createGameApi(uid: string, roomId: string, gameType: RoomGameType) {
+export function createGameApi(
+  uid: string,
+  roomId: string,
+  gameType: RoomGameType,
+  maxPlayers?: 2 | 4
+) {
   return apiFetch<{ ok: true; game: RoomGameState }>(`/api/rooms/${encodeURIComponent(roomId)}/games`, uid, {
     method: 'POST',
-    body: JSON.stringify({ gameType }),
+    body: JSON.stringify({ gameType, maxPlayers }),
   });
 }
 
@@ -304,10 +313,14 @@ export function startGameApi(uid: string, gameId: string) {
 }
 
 export function performGameActionApi(uid: string, gameId: string, action: Record<string, unknown>) {
-  return apiFetch<{ ok: true; game: RoomGameState }>(`/api/games/${encodeURIComponent(gameId)}/action`, uid, {
-    method: 'POST',
-    body: JSON.stringify(action),
-  });
+  return apiFetch<{ ok: true; game: RoomGameState; userCoins?: number }>(
+    `/api/games/${encodeURIComponent(gameId)}/action`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify(action),
+    }
+  );
 }
 
 export function closeGameApi(uid: string, gameId: string) {
@@ -316,11 +329,32 @@ export function closeGameApi(uid: string, gameId: string) {
   });
 }
 
+export function fetchGameViewApi(uid: string, gameId: string) {
+  return apiFetch<{
+    ok: true;
+    game: RoomGameState;
+    chatMessages: GameChatMessage[];
+    spectatorCount: number;
+  }>(`/api/games/${encodeURIComponent(gameId)}/view`, uid);
+}
+
+export function sendGameChatApi(uid: string, gameId: string, text: string) {
+  return apiFetch<{ ok: true; message: GameChatMessage }>(
+    `/api/games/${encodeURIComponent(gameId)}/chat`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }
+  );
+}
+
 export function fetchOnlineGamesApi(uid: string) {
   return apiFetch<{
     ok: true;
     myGames: RoomGameState[];
     openTables: RoomGameState[];
+    friendGames?: RoomGameState[];
     invites: OnlineGameInvite[];
   }>('/api/online-games', uid);
 }
@@ -328,28 +362,30 @@ export function fetchOnlineGamesApi(uid: string) {
 export function matchmakeOnlineGameApi(
   uid: string,
   gameType: RoomGameType,
-  mode: 'matchmake' | 'create_public' = 'matchmake'
+  mode: 'matchmake' | 'create_public' = 'matchmake',
+  maxPlayers?: 2 | 4
 ) {
   return apiFetch<{ ok: true; matched: boolean; game: RoomGameState }>(
     '/api/online-games/matchmake',
     uid,
     {
       method: 'POST',
-      body: JSON.stringify({ gameType, mode }),
+      body: JSON.stringify({ gameType, mode, maxPlayers }),
     }
   );
 }
 
 export function startOnlinePracticeGameApi(
   uid: string,
-  gameType: RoomGameType
+  gameType: RoomGameType,
+  maxPlayers?: 2 | 4
 ) {
   return apiFetch<{ ok: true; game: RoomGameState }>(
     '/api/online-games/practice',
     uid,
     {
       method: 'POST',
-      body: JSON.stringify({ gameType }),
+      body: JSON.stringify({ gameType, maxPlayers }),
     }
   );
 }
@@ -367,14 +403,15 @@ export function startPracticeForTableApi(uid: string, gameId: string) {
 export function challengeFriendGameApi(
   uid: string,
   gameType: RoomGameType,
-  friendUid: string
+  friendUid: string,
+  maxPlayers?: 2 | 4
 ) {
   return apiFetch<{ ok: true; invite: OnlineGameInvite; game: RoomGameState }>(
     '/api/online-games/challenge',
     uid,
     {
       method: 'POST',
-      body: JSON.stringify({ gameType, friendUid }),
+      body: JSON.stringify({ gameType, friendUid, maxPlayers }),
     }
   );
 }
@@ -492,15 +529,34 @@ export function executeAdminActionApi(
   );
 }
 
+function inferUploadMimeType(file: File): string {
+  const raw = (file.type || '').trim().toLowerCase();
+  if (raw && raw !== 'application/octet-stream') return raw;
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  const map: Record<string, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
 export async function uploadAdminMediaApi(
   uid: string,
   adminToken: string,
   file: File
 ): Promise<{ ok: true; url: string }> {
+  const contentType = inferUploadMimeType(file);
   const res = await fetch('/api/admin/upload-media', {
     method: 'POST',
     headers: {
-      'Content-Type': file.type || 'application/octet-stream',
+      'Content-Type': contentType,
       'x-sawtna-uid': uid,
       'x-admin-token': adminToken,
     },

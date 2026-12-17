@@ -361,41 +361,80 @@ export function createRoundedBoxGeometry(
   return geo;
 }
 
+export function createStageGlowTexture(
+  innerRgba = 'rgba(251, 191, 36, 0.24)',
+  midRgba = 'rgba(99, 102, 241, 0.14)'
+): THREE.CanvasTexture {
+  return getOrCreateCachedTexture(`stage_glow:${innerRgba}:${midRgba}`, () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(256, 256, 24, 256, 256, 254);
+    grad.addColorStop(0, innerRgba);
+    grad.addColorStop(0.5, midRgba);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  });
+}
+
 export function createDominoFaceTexture(
   leftVal: number,
   rightVal: number,
   maxAnisotropy = 4
 ): THREE.CanvasTexture {
-  return getOrCreateCachedTexture(`domino:${leftVal}:${rightVal}:${maxAnisotropy}`, () => {
+  return getOrCreateCachedTexture(`domino_v2:${leftVal}:${rightVal}:${maxAnisotropy}`, () => {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 256;
     const ctx = canvas.getContext('2d')!;
 
     const grad = ctx.createLinearGradient(0, 0, 512, 256);
-    grad.addColorStop(0, '#fdfbf4');
-    grad.addColorStop(1, '#ebe2ce');
+    grad.addColorStop(0, '#fffefb');
+    grad.addColorStop(0.55, '#f8f2e4');
+    grad.addColorStop(1, '#e7dcc4');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
 
-    ctx.strokeStyle = '#c89b3c';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(10, 10, 492, 236);
+    // Subtle ivory inlay border
+    ctx.strokeStyle = 'rgba(200, 155, 60, 0.78)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 492, 236, 18);
+    ctx.stroke();
 
-    ctx.fillStyle = '#a57c2a';
-    ctx.fillRect(252, 24, 8, 208);
+    // Inner bevel line
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(15, 15, 482, 226, 15);
+    ctx.stroke();
+
+    // Metallic brass divider bar
+    const barGrad = ctx.createLinearGradient(250, 22, 262, 234);
+    barGrad.addColorStop(0, '#f5d061');
+    barGrad.addColorStop(0.5, '#b88628');
+    barGrad.addColorStop(1, '#8c6216');
+    ctx.fillStyle = barGrad;
+    ctx.beginPath();
+    ctx.roundRect(251, 22, 10, 212, 5);
+    ctx.fill();
 
     const drawHalfPips = (val: number, offsetX: number) => {
       const pipColorMap: Record<number, string> = {
         0: '#1f2937',
-        1: '#b91c1c',
-        2: '#1d4ed8',
-        3: '#047857',
-        4: '#6d28d9',
-        5: '#b45309',
-        6: '#111827',
+        1: '#dc2626',
+        2: '#2563eb',
+        3: '#059669',
+        4: '#7c3aed',
+        5: '#d97706',
+        6: '#0f172a',
       };
-      const fill = pipColorMap[val] ?? '#111827';
+      const fill = pipColorMap[val] ?? '#0f172a';
       const cx = offsetX + 128;
       const cy = 128;
       const dx = 62;
@@ -437,13 +476,22 @@ export function createDominoFaceTexture(
       };
 
       for (const [px, py] of coordsByVal[val] ?? []) {
+        // Recessed shadow ring
+        ctx.beginPath();
+        ctx.arc(px, py + 1.5, 22, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+        ctx.fill();
+
+        // Main colored pip
         ctx.beginPath();
         ctx.arc(px, py, 20, 0, Math.PI * 2);
         ctx.fillStyle = fill;
         ctx.fill();
+
+        // Glossy top catchlight
         ctx.beginPath();
-        ctx.arc(px - 4, py - 4, 5, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.32)';
+        ctx.arc(px - 5, py - 5, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.42)';
         ctx.fill();
       }
     };
@@ -509,33 +557,55 @@ export function createUnoCardTexture(
   value: string,
   maxAnisotropy = 4
 ): THREE.CanvasTexture {
-  return getOrCreateCachedTexture(`uno:${color}:${value}:${maxAnisotropy}`, () => {
+  return getOrCreateCachedTexture(`uno_v2:${color}:${value}:${maxAnisotropy}`, () => {
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 384;
     const ctx = canvas.getContext('2d')!;
 
     if (color === 'back') {
-      ctx.fillStyle = '#0f172a';
+      const bg = ctx.createLinearGradient(0, 0, 256, 384);
+      bg.addColorStop(0, '#1e1b4b');
+      bg.addColorStop(1, '#090d1f');
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, 256, 384);
+
       ctx.strokeStyle = '#f8fafc';
       ctx.lineWidth = 14;
-      ctx.strokeRect(10, 10, 236, 364);
+      ctx.beginPath();
+      ctx.roundRect(10, 10, 236, 364, 22);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(22, 22, 212, 340, 14);
+      ctx.stroke();
 
       ctx.save();
       ctx.translate(128, 192);
       ctx.rotate(-0.35);
-      ctx.fillStyle = '#dc2626';
+      const oval = ctx.createLinearGradient(-90, -50, 90, 50);
+      oval.addColorStop(0, '#ef4444');
+      oval.addColorStop(1, '#b91c1c');
+      ctx.fillStyle = oval;
       ctx.beginPath();
       ctx.ellipse(0, 0, 102, 64, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#fde68a';
+      ctx.stroke();
       ctx.restore();
 
-      ctx.fillStyle = '#fbbf24';
-      ctx.font = 'bold 54px sans-serif';
+      ctx.shadowColor = 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 3;
+      ctx.fillStyle = '#fde047';
+      ctx.font = '900 54px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('UNO', 128, 192);
+      ctx.shadowBlur = 0;
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -543,29 +613,44 @@ export function createUnoCardTexture(
       return tex;
     }
 
-    const bgPalette: Record<string, string> = {
-      red: '#dc2626',
-      yellow: '#eab308',
-      green: '#16a34a',
-      blue: '#2563eb',
-      wild: '#18181b',
+    const bgPalette: Record<string, [string, string]> = {
+      red: ['#ef4444', '#b91c1c'],
+      yellow: ['#facc15', '#ca8a04'],
+      green: ['#22c55e', '#15803d'],
+      blue: ['#3b82f6', '#1d4ed8'],
+      wild: ['#312e81', '#0f172a'],
     };
+    const [topCol, botCol] = bgPalette[color] ?? bgPalette.wild;
+    const cardGrad = ctx.createLinearGradient(0, 0, 256, 384);
+    cardGrad.addColorStop(0, topCol);
+    cardGrad.addColorStop(1, botCol);
+    ctx.fillStyle = cardGrad;
+    ctx.fillRect(0, 0, 256, 384);
 
-    ctx.fillStyle = bgPalette[color] ?? '#18181b';
+    // Subtle sheen highlight
+    const sheen = ctx.createRadialGradient(54, 48, 8, 54, 48, 220);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheen;
     ctx.fillRect(0, 0, 256, 384);
 
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 14;
-    ctx.strokeRect(10, 10, 236, 364);
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 236, 364, 22);
+    ctx.stroke();
 
     ctx.save();
     ctx.translate(128, 192);
     ctx.rotate(-0.38);
-    ctx.fillStyle = 'rgba(255,255,255,0.94)';
+    ctx.shadowColor = 'rgba(0,0,0,0.28)';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = 'rgba(255,255,255,0.96)';
     ctx.beginPath();
     ctx.ellipse(0, 0, 96, 132, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    ctx.shadowBlur = 0;
 
     const label =
       value === 'skip'
@@ -581,7 +666,7 @@ export function createUnoCardTexture(
                 : value;
 
     if (color === 'wild') {
-      const slices = ['#dc2626', '#2563eb', '#eab308', '#16a34a'];
+      const slices = ['#ef4444', '#3b82f6', '#facc15', '#22c55e'];
       slices.forEach((sc, i) => {
         ctx.beginPath();
         ctx.moveTo(128, 192);
@@ -592,20 +677,24 @@ export function createUnoCardTexture(
       });
       ctx.beginPath();
       ctx.arc(128, 192, 42, 0, Math.PI * 2);
-      ctx.fillStyle = '#18181b';
+      ctx.fillStyle = '#0f172a';
       ctx.fill();
       ctx.fillStyle = '#ffffff';
     } else {
-      ctx.fillStyle = bgPalette[color];
+      ctx.fillStyle = botCol;
     }
 
-    ctx.font = 'bold 88px sans-serif';
+    ctx.shadowColor = 'rgba(0,0,0,0.22)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 3;
+    ctx.font = '900 88px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, 128, 194);
+    ctx.shadowBlur = 0;
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 34px sans-serif';
+    ctx.font = '900 34px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(label, 28, 46);
     ctx.textAlign = 'right';

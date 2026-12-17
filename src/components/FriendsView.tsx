@@ -2,13 +2,20 @@ import { useState } from 'react';
 import {
   Check,
   ChevronLeft,
+  Eye,
   Headphones,
   MessageSquare,
   Search,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { DirectMessage, FriendshipRecord, UserProfile, VoiceRoom } from '../types';
+import type {
+  DirectMessage,
+  FriendshipRecord,
+  RoomGameState,
+  UserProfile,
+  VoiceRoom,
+} from '../types';
 import { Avatar } from './Avatar';
 import { OwnerEmblem } from './OwnerEmblem';
 
@@ -18,11 +25,13 @@ interface FriendsViewProps {
   friendships: FriendshipRecord[];
   directMessages: DirectMessage[];
   rooms: VoiceRoom[];
+  friendGames?: RoomGameState[];
   onAcceptRequest: (friendshipId: string) => void;
   onDeclineRequest: (friendshipId: string) => void;
   onSendFriendRequest: (user: UserProfile) => void;
   onOpenFriendChat: (friendUid: string) => void;
   onJoinRoom: (roomId: string) => void;
+  onSpectateGame?: (gameId: string) => void;
 }
 
 type FriendsSubTab = 'friends' | 'requests' | 'discover';
@@ -44,11 +53,13 @@ export function FriendsView({
   friendships,
   directMessages,
   rooms,
+  friendGames = [],
   onAcceptRequest,
   onDeclineRequest,
   onSendFriendRequest,
   onOpenFriendChat,
   onJoinRoom,
+  onSpectateGame,
 }: FriendsViewProps) {
   const [subTab, setSubTab] = useState<FriendsSubTab>('friends');
   const [searchQuery, setSearchQuery] = useState('');
@@ -243,6 +254,9 @@ export function FriendsView({
                 const friendRoom = friend.currentRoomId
                   ? rooms.find((r) => r.id === friend.currentRoomId)
                   : null;
+                const friendMatch = friendGames.find((g) =>
+                  g.players.some((p) => p.uid === friend.uid)
+                );
                 const lastMsg = getLastMessageWith(friend.uid);
                 const previewText = lastMsg
                   ? lastMsg.imageUrl && lastMsg.text === 'صورة'
@@ -252,9 +266,11 @@ export function FriendsView({
                     : lastMsg.senderUid === currentUser.uid
                       ? `أنت: ${lastMsg.text}`
                       : lastMsg.text
-                  : friendRoom
-                    ? `في غرفة: ${friendRoom.title}`
-                    : friend.bio || (friend.isOnline ? 'متصل الآن' : 'غير متصل');
+                  : friendMatch
+                    ? 'يلعب مباراة 3D الآن'
+                    : friendRoom
+                      ? `في غرفة: ${friendRoom.title}`
+                      : friend.bio || (friend.isOnline ? 'متصل الآن' : 'غير متصل');
 
                 return (
                   <div
@@ -305,6 +321,20 @@ export function FriendsView({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {friendMatch && onSpectateGame && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSpectateGame(friendMatch.id);
+                          }}
+                          aria-label={`مشاهدة مباراة ${friend.displayName}`}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/15 px-2.5 text-[10.5px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
+                        >
+                          <Eye className="h-3 w-3" aria-hidden="true" />
+                          <span>مشاهدة</span>
+                        </button>
+                      )}
                       {friendRoom && (
                         <button
                           type="button"

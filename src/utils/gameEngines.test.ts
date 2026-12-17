@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyGameAction,
+  buildMatchSummaryResult,
   createGameSession,
   createRoomGame,
   getDominoPlayableSides,
@@ -16,6 +17,7 @@ import {
 } from '../../server/gameEngines.ts';
 import {
   PRACTICE_BOT_PLAYER,
+  PRACTICE_BOT_PLAYERS,
   PRACTICE_BOT_UID,
   pickBotAction,
 } from '../../server/gameBot.ts';
@@ -221,4 +223,87 @@ test('Practice bot picks legal actions for Chess, Domino, Snakes & Ladders, and 
   const unoMove = pickBotAction(uno, PRACTICE_BOT_UID);
   assert.ok(unoMove);
   assert.equal(applyGameAction(uno, PRACTICE_BOT_UID, unoMove).ok, true);
+});
+
+test('buildMatchSummaryResult awards winner & loser messages and coin prizes accurately', () => {
+  let chess = createRoomGame('g_sum_chess', 'room_1', 'chess', p1);
+  chess = joinRoomGame(chess, p2).game!;
+  chess = startRoomGame(chess, 'u1').game!;
+  chess = { ...chess, status: 'finished', winnerUid: 'u1', winnerName: p1.displayName };
+
+  const summary = buildMatchSummaryResult(chess, 'كش ملك!');
+  assert.equal(summary.winnerCoins, 300);
+  assert.equal(summary.loserCoins, 30);
+  assert.equal(summary.prizePoolCoins, 330);
+  assert.equal(summary.isPractice, false);
+  const winOutcome = summary.outcomes.find((o) => o.uid === 'u1');
+  const loseOutcome = summary.outcomes.find((o) => o.uid === 'u2');
+  assert.equal(winOutcome?.result, 'winner');
+  assert.equal(winOutcome?.coinsDelta, 300);
+  assert.ok(winOutcome?.message.includes('مبروك'));
+  assert.equal(loseOutcome?.result, 'loser');
+  assert.equal(loseOutcome?.coinsDelta, 30);
+  assert.ok(loseOutcome?.message.includes('حظاً أوفر'));
+
+  // Practice match excludes bot coins
+  let practice = createGameSession('g_sum_bot', 'snakes_ladders', p1, {
+    scope: 'online',
+    visibility: 'private',
+  });
+  practice = joinRoomGame(practice, PRACTICE_BOT_PLAYER).game!;
+  practice = { ...practice, status: 'finished', winnerUid: PRACTICE_BOT_UID, winnerName: PRACTICE_BOT_PLAYER.displayName };
+  const botWinSummary = buildMatchSummaryResult(practice);
+  assert.equal(botWinSummary.isPractice, true);
+  assert.equal(botWinSummary.outcomes.find((o) => o.uid === PRACTICE_BOT_UID)?.coinsDelta, 0);
+  assert.equal(botWinSummary.outcomes.find((o) => o.uid === 'u1')?.coinsDelta, 10);
+});
+
+test('maxPlayers (2 or 4) enforces table capacity and ranks 4-player podium outcomes accurately', () => {
+  const p3 = { uid: 'u3', displayName: 'فاطمة', avatarUrl: '', seat: 2 };
+  const p4 = { uid: 'u4', displayName: 'أحمد', avatarUrl: '', seat: 3 };
+
+  // 2-player Snakes & Ladders table rejects a 3rd player
+  let twoPlayer = createGameSession('g_2p', 'snakes_ladders', p1, { scope: 'online', maxPlayers: 2 });
+  assert.equal(twoPlayer.maxPlayers, 2);
+  twoPlayer = joinRoomGame(twoPlayer, p2).game!;
+  const thirdJoin = joinRoomGame(twoPlayer, p3);
+  assert.equal(thirdJoin.ok, false);
+
+  // Chess always clamps maxPlayers to 2 even if 4 requested
+  const chessFourAttempt = createGameSession('g_ch2', 'chess', p1, { scope: 'online', maxPlayers: 4 });
+  assert.equal(chessFourAttempt.maxPlayers, 2);
+
+  // 4-player Snakes & Ladders joins 4 players and ranks 1st..4th by board progress
+  let fourPlayer = createGameSession('g_4p', 'snakes_ladders', p1, { scope: 'online', maxPlayers: 4 });
+  assert.equal(fourPlayer.maxPlayers, 4);
+  fourPlayer = joinRoomGame(fourPlayer, p2).game!;
+  fourPlayer = joinRoomGame(fourPlayer, p3).game!;
+  fourPlayer = joinRoomGame(fourPlayer, p4).game!;
+  fourPlayer = startRoomGame(fourPlayer, 'u1').game!;
+
+  const st = fourPlayer.state as unknown as SnakesLaddersState;
+  fourPlayer = {
+    ...fourPlayer,
+    status: 'finished',
+    winnerUid: 'u3',
+    winnerName: p3.displayName,
+    state: {
+      ...st,
+      positions: { u1: 42, u2: 88, u3: 100, u4: 19 },
+    } as unknown as Record<string, unknown>,
+  };
+
+  const podium = buildMatchSummaryResult(fourPlayer);
+  assert.deepEqual(
+    podium.outcomes.map((o) => ({ uid: o.uid, rank: o.rank, coinsDelta: o.coinsDelta })),
+    [
+      { uid: 'u3', rank: 1, coinsDelta: 250 },
+      { uid: 'u2', rank: 2, coinsDelta: 75 },
+      { uid: 'u1', rank: 3, coinsDelta: 45 },
+      { uid: 'u4', rank: 4, coinsDelta: 25 },
+    ]
+  );
+
+  // All 3 practice bot slots have unique bot_practice_ UIDs
+  assert.equal(new Set(PRACTICE_BOT_PLAYERS.map((b) => b.uid)).size, 3);
 });
