@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Gamepad2, Loader2, Users, X } from 'lucide-react';
 import { gameSoundFx } from '../three/soundFx';
 import type {
+  DominoMatchMode,
   FriendshipRecord,
   GameChatMessage,
   GiftItem,
@@ -30,7 +31,8 @@ interface GameTableModalProps {
   wsReady?: boolean;
   onCreateGame: (
     gameType: RoomGameType,
-    maxPlayers?: 2 | 4
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
   ) => Promise<{ ok: boolean; error?: string }>;
   onJoinGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
   onStartGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -125,6 +127,8 @@ export function GameTableModal({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [selectedMaxPlayers, setSelectedMaxPlayers] = useState<2 | 4>(2);
+  const [dominoMatchMode, setDominoMatchMode] = useState<DominoMatchMode>('points');
+  const [dominoTargetPoints, setDominoTargetPoints] = useState<101 | 201>(101);
 
   if (!isOpen) return null;
 
@@ -225,6 +229,61 @@ export function GameTableModal({
           </div>
         </div>
 
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e3b94b]/20 bg-[#150d2d]/90 px-3 py-2">
+          <span className="text-[11px] font-extrabold text-amber-200">نظام الدومينو</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+              {(
+                [
+                  ['points', 'نقاط'],
+                  ['single_round', 'جولة واحدة'],
+                ] as const
+              ).map(([mVal, label]) => (
+                <button
+                  key={mVal}
+                  type="button"
+                  data-testid={`room-domino-mode-${mVal}`}
+                  onClick={() => {
+                    gameSoundFx.unlock();
+                    gameSoundFx.playUiTap();
+                    setDominoMatchMode(mVal);
+                  }}
+                  className={`min-h-[28px] rounded-lg px-2.5 text-[10.5px] font-black transition-all ${
+                    dominoMatchMode === mVal
+                      ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-[#190934] shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {dominoMatchMode === 'points' && (
+              <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+                {([101, 201] as const).map((pts) => (
+                  <button
+                    key={pts}
+                    type="button"
+                    data-testid={`room-domino-target-${pts}`}
+                    onClick={() => {
+                      gameSoundFx.unlock();
+                      gameSoundFx.playUiTap();
+                      setDominoTargetPoints(pts);
+                    }}
+                    className={`min-h-[28px] rounded-lg px-2 font-mono-num text-[10.5px] font-black transition-all ${
+                      dominoTargetPoints === pts
+                        ? 'bg-gradient-to-b from-[#a855f7] to-[#6d28d9] text-white shadow'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {pts}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
         <div className="mt-3 grid grid-cols-1 gap-2.5">
           {ROOM_3D_GAMES.map((card) => {
             const effectiveMax: 2 | 4 = card.type === 'chess' ? 2 : selectedMaxPlayers;
@@ -240,7 +299,13 @@ export function GameTableModal({
                     gameSoundFx.playUiTap();
                     setBusy(true);
                     setErrorMsg('');
-                    const res = await onCreateGame(card.type, effectiveMax);
+                    const res = await onCreateGame(
+                      card.type,
+                      effectiveMax,
+                      card.type === 'domino'
+                        ? { matchMode: dominoMatchMode, targetPoints: dominoTargetPoints }
+                        : undefined
+                    );
                     setBusy(false);
                     if (!res.ok && res.error) setErrorMsg(res.error);
                   })()

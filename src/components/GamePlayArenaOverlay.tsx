@@ -1,5 +1,6 @@
 import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Bot,
   Camera,
@@ -35,6 +36,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  DominoMatchMode,
+  DominoRoundRecord,
   FriendshipRecord,
   GameChatMessage,
   GiftItem,
@@ -51,6 +54,12 @@ import {
 } from '../utils/chessLegalMoves';
 import { formatUserCoins } from '../utils/ownerPrivileges';
 import { Avatar } from './Avatar';
+import {
+  DominoBoardLuxury,
+  type DominoPlayerCardData,
+  type DominoTileData,
+  type PipValue,
+} from './DominoBoardLuxury';
 import { GameEmblemSvg } from './GameEmblemSvg';
 import { GiftSvg } from './GiftArtwork';
 import {
@@ -269,102 +278,6 @@ const DIE_3D_TARGET_ROT: Record<number, [number, number]> = {
   5: [90, 0],
   6: [0, 180],
 };
-
-const DOMINO_PIP_COORDS: Record<number, Array<[number, number]>> = {
-  0: [],
-  1: [[50, 50]],
-  2: [
-    [26, 26],
-    [74, 74],
-  ],
-  3: [
-    [26, 26],
-    [50, 50],
-    [74, 74],
-  ],
-  4: [
-    [26, 26],
-    [74, 26],
-    [26, 74],
-    [74, 74],
-  ],
-  5: [
-    [26, 26],
-    [74, 26],
-    [50, 50],
-    [26, 74],
-    [74, 74],
-  ],
-  6: [
-    [26, 22],
-    [74, 22],
-    [26, 50],
-    [74, 50],
-    [26, 78],
-    [74, 78],
-  ],
-};
-
-const DOMINO_PIP_COLORS: Record<number, string> = {
-  0: '#1f2937',
-  1: '#dc2626',
-  2: '#2563eb',
-  3: '#059669',
-  4: '#7c3aed',
-  5: '#d97706',
-  6: '#0f172a',
-};
-
-function DominoTileVisual({
-  a,
-  b,
-  playable,
-  selected,
-  disabled,
-  onClick,
-}: {
-  a: number;
-  b: number;
-  playable: boolean;
-  selected: boolean;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  const renderHalf = (val: number) => {
-    const coords = DOMINO_PIP_COORDS[val] ?? [];
-    const fill = DOMINO_PIP_COLORS[val] ?? '#0f172a';
-    return (
-      <svg viewBox="0 0 100 100" className="h-7 w-7 shrink-0" aria-hidden="true">
-        {coords.map(([cx, cy], idx) => (
-          <circle key={idx} cx={cx} cy={cy} r={val === 1 ? 15 : 12} fill={fill} />
-        ))}
-      </svg>
-    );
-  };
-
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      aria-label={`قطعة دومينو ${a} و ${b}`}
-      className={`group relative flex h-[78px] w-[46px] shrink-0 flex-col items-center justify-between rounded-xl border-2 border-b-[5px] py-1.5 transition-all duration-150 ${
-        selected
-          ? '-translate-y-1.5 border-amber-400 border-b-amber-600 bg-gradient-to-b from-[#fffdf7] to-[#fde68a] shadow-[0_10px_22px_rgba(245,158,11,0.45)]'
-          : playable
-            ? 'border-emerald-400/80 border-b-[#b8aa90] bg-gradient-to-b from-[#fffef9] to-[#ede3cc] shadow-[0_6px_14px_rgba(0,0,0,0.45)] hover:-translate-y-1'
-            : 'border-white/15 border-b-slate-800 bg-slate-800/80 opacity-55'
-      }`}
-    >
-      {renderHalf(a)}
-      <div className="relative flex w-8 items-center justify-center">
-        <span className="h-[2px] w-full rounded-full bg-amber-700/60" />
-        <span className="absolute h-1.5 w-1.5 rounded-full bg-amber-500 ring-1 ring-amber-800/40" />
-      </div>
-      {renderHalf(b)}
-    </button>
-  );
-}
 
 const UNO_CARD_GRADIENTS: Record<'red' | 'yellow' | 'green' | 'blue' | 'wild', string> = {
   red: 'from-rose-500 to-red-700 border-white/90 border-b-red-950 text-red-700',
@@ -706,6 +619,7 @@ export function GamePlayArenaOverlay({
   // Friend quick-invite dropdown & Snakes & Ladders luxury HUD popovers
   const [snlPopover, setSnlPopover] = useState<'none' | 'ranks' | 'players' | 'settings'>('none');
   const [snlReactionsOpen, setSnlReactionsOpen] = useState(false);
+  const [confirmForfeitOpen, setConfirmForfeitOpen] = useState(false);
 
   // Opponent Profile / Gift / Report Modal state
   const [selectedProfilePlayer, setSelectedProfilePlayer] = useState<RoomGamePlayer | null>(null);
@@ -732,6 +646,7 @@ export function GamePlayArenaOverlay({
     setChatOpen(false);
     setSnlPopover('none');
     setSnlReactionsOpen(false);
+    setConfirmForfeitOpen(false);
     setSelectedProfilePlayer(null);
   }, [game.id]);
 
@@ -790,8 +705,10 @@ export function GamePlayArenaOverlay({
     to: [number, number];
   } | null>(null);
 
-  // Domino local selection state (when a tile matches both ends)
+  // Domino local selection & mismatch shake feedback
   const [selectedDominoTile, setSelectedDominoTile] = useState<DominoTileItem | null>(null);
+  const [rejectedDominoTileId, setRejectedDominoTileId] = useState<string | null>(null);
+  const rejectShakeTimerRef = useRef<number | null>(null);
 
   // UNO wild color chooser state
   const [pendingWildCard, setPendingWildCard] = useState<UnoCardItem | null>(null);
@@ -819,6 +736,15 @@ export function GamePlayArenaOverlay({
     if (!player?.uid || player.uid === currentUser.uid) return;
     setSelectedProfilePlayer(player);
     setProfileViewMode('profile');
+    setProfileFeedback(null);
+    setReportReason('');
+    setGiftQty(1);
+  };
+
+  const openPlayerGiftPicker = (player: RoomGamePlayer) => {
+    if (!player?.uid || player.uid === currentUser.uid) return;
+    setSelectedProfilePlayer(player);
+    setProfileViewMode('gift');
     setProfileFeedback(null);
     setReportReason('');
     setGiftQty(1);
@@ -944,17 +870,47 @@ export function GamePlayArenaOverlay({
 
   // Unlock audio when overlay mounts & notify gently when turn shifts to current user
   const amInGame = game.players.some((p) => p.uid === currentUser.uid);
+  const isViewerForfeited = Boolean(game.forfeitedUids?.includes(currentUser.uid));
+  const showResultBoard = game.status === 'finished' || isViewerForfeited;
   const spectatorMode = !amInGame && (isSpectating || game.status === 'playing');
   const isPracticeMatch = game.players.some((p) => p.uid.startsWith('bot_practice_'));
-  const isMyTurn = amInGame && game.currentTurnUid === currentUser.uid;
+  const isMyTurn = amInGame && !isViewerForfeited && game.currentTurnUid === currentUser.uid;
   const canRollSnakes = isMyTurn && !busy && !snakesAnimLocked;
+  const playedEndSfxForGameRef = useRef<string | null>(null);
+
+  const handleRequestExitOrForfeit = () => {
+    gameSoundFx.unlock();
+    gameSoundFx.playUiTap();
+    if (amInGame && game.status === 'playing' && !isViewerForfeited) {
+      setSnlPopover('none');
+      setConfirmForfeitOpen(true);
+      return;
+    }
+    onCloseView();
+  };
 
   useEffect(() => {
-    if (game.status === 'playing' && isMyTurn && !prevIsMyTurnRef.current) {
+    if (game.status === 'playing' && !showResultBoard && isMyTurn && !prevIsMyTurnRef.current) {
       gameSoundFx.playTurnChime();
     }
-    prevIsMyTurnRef.current = game.status === 'playing' && isMyTurn;
-  }, [game.status, isMyTurn]);
+    prevIsMyTurnRef.current = game.status === 'playing' && !showResultBoard && isMyTurn;
+  }, [game.status, showResultBoard, isMyTurn]);
+
+  useEffect(() => {
+    if (showResultBoard && playedEndSfxForGameRef.current !== game.id) {
+      playedEndSfxForGameRef.current = game.id;
+      const iLost =
+        isViewerForfeited ||
+        (Boolean(game.winnerUid) && amInGame && game.winnerUid !== currentUser.uid);
+      if (iLost) {
+        gameSoundFx.playDefeat();
+      } else {
+        gameSoundFx.playVictory();
+      }
+    } else if (!showResultBoard && playedEndSfxForGameRef.current === game.id) {
+      playedEndSfxForGameRef.current = null;
+    }
+  }, [showResultBoard, isViewerForfeited, game.id, game.winnerUid, amInGame, currentUser.uid]);
 
   // Play tactile Web Audio sound effects on authoritative state updates
   useEffect(() => {
@@ -963,17 +919,9 @@ export function GamePlayArenaOverlay({
     setErrorMsg('');
     setSelectedSquare(null);
     setSelectedDominoTile(null);
+    setRejectedDominoTileId(null);
 
-    if (game.status === 'finished') {
-      const iLost =
-        Boolean(game.winnerUid) &&
-        game.players.some((p) => p.uid === currentUser.uid) &&
-        game.winnerUid !== currentUser.uid;
-      if (iLost) {
-        gameSoundFx.playDefeat();
-      } else {
-        gameSoundFx.playVictory();
-      }
+    if (showResultBoard) {
       return;
     }
     if (game.gameType === 'chess') {
@@ -1046,10 +994,35 @@ export function GamePlayArenaOverlay({
     boneyardCount?: number;
     leftEnd?: number | null;
     rightEnd?: number | null;
+    chain?: Array<{
+      id: string;
+      a: number;
+      b: number;
+      leftVal: number;
+      rightVal: number;
+      ownerUid: string;
+    }>;
+    roundNumber?: number;
+    matchMode?: DominoMatchMode;
+    targetPoints?: number;
+    roundScores?: Record<string, number>;
+    roundsHistory?: DominoRoundRecord[];
     lastEvent?: string;
     pipTotals?: Record<string, number>;
+    autoPlayByUid?: Record<string, boolean>;
   };
   const myDominoHand = dominoSt.hands?.[currentUser.uid] ?? [];
+  const isMyDominoAuto = Boolean(dominoSt.autoPlayByUid?.[currentUser.uid]);
+  const dominoPlayedPipsByUid = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const placed of dominoSt.chain ?? []) {
+      map[placed.ownerUid] = (map[placed.ownerUid] ?? 0) + placed.a + placed.b;
+    }
+    return map;
+  }, [dominoSt.chain]);
+  const primaryDominoOpponent =
+    game.players.find((p) => p.uid !== currentUser.uid) ?? null;
+
   const selectedDominoSides = useMemo(() => {
     if (!selectedDominoTile) return [];
     return getDominoPlayableSidesClient(
@@ -1225,14 +1198,23 @@ export function GamePlayArenaOverlay({
     );
     if (sides.length === 0) {
       gameSoundFx.playErrorBuzz();
-      setErrorMsg('هذه القطعة لا تطابق طرفي السلسلة حالياً.');
+      setErrorMsg('لا تطابق — هذه القطعة لا تطابق طرفي السلسلة');
+      setRejectedDominoTileId(tile.id);
+      if (rejectShakeTimerRef.current) {
+        window.clearTimeout(rejectShakeTimerRef.current);
+      }
+      rejectShakeTimerRef.current = window.setTimeout(() => {
+        setRejectedDominoTileId(null);
+      }, 520);
       return;
     }
+    setErrorMsg('');
+    setRejectedDominoTileId(null);
     if (sides.length === 1 || (dominoSt.leftEnd === null && dominoSt.rightEnd === null)) {
       void runAction({ type: 'play_tile', tileId: tile.id, side: sides[0] });
       setSelectedDominoTile(null);
     } else {
-      // Fits both left and right ends — highlight both drop pads in 3D and show left/right quick buttons
+      // Fits both left and right ends — highlight both drop pads and show left/right quick buttons
       gameSoundFx.playPieceSelect();
       setSelectedDominoTile((prev) => (prev?.id === tile.id ? null : tile));
     }
@@ -1275,38 +1257,224 @@ export function GamePlayArenaOverlay({
   return (
     <div
       data-testid="game-play-arena-3d"
-      className="fixed inset-0 z-[70] flex flex-col overflow-hidden bg-[#090814] text-white"
+      className="fixed inset-0 z-[70] flex h-[100dvh] w-full flex-col overflow-hidden bg-[#090814] text-white"
     >
-      {/* Full-Viewport Interactive 3D WebGL Canvas */}
+      {/* Full-Viewport Interactive Arena */}
       <div className="relative flex-1 min-h-0">
-        <WebGLSafeBoundary>
-          <ThreeGameStage
-            game={game}
-            viewerUid={currentUser.uid}
-            cameraPreset={cameraPreset}
-            presetVersion={presetVersion}
-            hudTopInset={hudInsets.top}
-            hudBottomInset={game.status === 'playing' ? hudInsets.bottom : 0}
-            selectedChessSquare={selectedSquare}
-            chessLegalTargets={chessLegalTargets}
-            selectedDominoTile={selectedDominoTile}
-            dominoCanPlayLeft={selectedDominoSides.includes('left')}
-            dominoCanPlayRight={selectedDominoSides.includes('right')}
-            onSceneAction={handleSceneClick}
-            onSnakesPawnHop={() => gameSoundFx.playPawnHop()}
-            onSnakesSpecialTransition={(kind) => {
-              if (kind === 'ladder') {
-                gameSoundFx.playLadderBoost();
-              } else {
-                gameSoundFx.playSnakeSlide();
+        {game.gameType === 'domino' ? (() => {
+          const orderedPlayers = amInGame
+            ? [
+                ...game.players.filter((p) => p.uid === currentUser.uid),
+                ...game.players.filter((p) => p.uid !== currentUser.uid),
+              ]
+            : game.players;
+          const selfUid = orderedPlayers[0]?.uid ?? currentUser.uid;
+          const oppUid = orderedPlayers[1]?.uid ?? '';
+          const activeMatchMode: DominoMatchMode =
+            dominoSt.matchMode ?? game.matchMode ?? 'points';
+          const activeTargetPoints =
+            dominoSt.targetPoints ?? game.targetPoints ?? 101;
+          const activeRoundNumber = dominoSt.roundNumber ?? 1;
+          const roundScoresMap = dominoSt.roundScores ?? {};
+          const myScore = roundScoresMap[selfUid] ?? 0;
+          const oppScore = roundScoresMap[oppUid] ?? 0;
+          const scoreSummaryText =
+            orderedPlayers.length <= 2
+              ? `${myScore} — ${oppScore}`
+              : orderedPlayers
+                  .map((p) => `${p.displayName.split(' ')[0]}: ${roundScoresMap[p.uid] ?? 0}`)
+                  .join(' · ');
+
+          const playerCards: DominoPlayerCardData[] = orderedPlayers.map((p) => {
+            const pForfeited = (game.forfeitedUids ?? []).includes(p.uid);
+            const isTurn = !pForfeited && p.uid === game.currentTurnUid && game.status === 'playing';
+            const isSelf = p.uid === currentUser.uid;
+            const isBot = p.uid.startsWith('bot_practice_');
+            const matchedProfile = isSelf
+              ? currentUser
+              : communityUsers.find((u) => u.uid === p.uid) ??
+                friends.find((f) => f.uid === p.uid);
+            return {
+              player: p,
+              level: isBot ? 18 : matchedProfile?.level ?? 12,
+              coinsText: isBot
+                ? '8,450'
+                : matchedProfile
+                  ? formatUserCoins(matchedProfile)
+                  : '1,200',
+              tilesLeft: dominoSt.handCounts?.[p.uid] ?? dominoSt.hands?.[p.uid]?.length ?? 7,
+              playedPoints: roundScoresMap[p.uid] ?? dominoPlayedPipsByUid[p.uid] ?? 0,
+              isSelf,
+              isTurn,
+              isForfeited: pForfeited,
+            };
+          });
+
+          const handTiles: DominoTileData[] = myDominoHand.map((t) => {
+            const sides = getDominoPlayableSidesClient(
+              t,
+              dominoSt.leftEnd ?? null,
+              dominoSt.rightEnd ?? null
+            );
+            return {
+              id: t.id,
+              left: t.a as PipValue,
+              right: t.b as PipValue,
+              playable: isMyTurn && sides.length > 0,
+              selected: selectedDominoTile?.id === t.id,
+            };
+          });
+
+          const chainData = (dominoSt.chain ?? []).map((c, idx, arr) => ({
+            id: c.id,
+            leftVal: c.leftVal as PipValue,
+            rightVal: c.rightVal as PipValue,
+            isDouble: c.leftVal === c.rightVal,
+            isNewest: idx === arr.length - 1,
+          }));
+
+          const selectedTileData: DominoTileData | null = selectedDominoTile
+            ? {
+                id: selectedDominoTile.id,
+                left: selectedDominoTile.a as PipValue,
+                right: selectedDominoTile.b as PipValue,
+                playable: true,
+                selected: true,
               }
-            }}
-            onSnakesAnimationComplete={() => {
-              setDieVisualSpinning(false);
-              setSnakesAnimLocked(false);
-            }}
-          />
-        </WebGLSafeBoundary>
+            : null;
+
+          const subModeSuffix =
+            activeMatchMode === 'single_round'
+              ? 'جولة واحدة'
+              : `حتى ${activeTargetPoints} نقطة`;
+
+          const modeLabel = spectatorMode
+            ? `مشاهدة مباشرة${spectatorCount > 0 ? ` · ${spectatorCount} مشاهد` : ''}`
+            : isPracticeMatch
+              ? `ضد البوت • ${subModeSuffix}`
+              : maxPlayers === 2
+                ? `1 ضد 1 • ${subModeSuffix}`
+                : `${maxPlayers} لاعبين • ${subModeSuffix}`;
+
+          return (
+            <DominoBoardLuxury
+              roomTitle="لعبة الدومنة"
+              modeLabel={modeLabel}
+              matchMode={activeMatchMode}
+              roundNumber={activeRoundNumber}
+              targetScore={activeTargetPoints}
+              scoreText={scoreSummaryText}
+              isMyTurn={isMyTurn}
+              currentTurnLabel={
+                game.status === 'playing'
+                  ? isMyTurn
+                    ? 'دورك الآن'
+                    : `دور ${currentTurnPlayer?.displayName ?? 'المنافس'}`
+                  : 'بانتظار البدء'
+              }
+              hand={handTiles}
+              chain={chainData}
+              openEnds={{
+                left: (dominoSt.leftEnd ?? null) as PipValue | null,
+                right: (dominoSt.rightEnd ?? null) as PipValue | null,
+              }}
+              boneyardCount={dominoSt.boneyardCount ?? 0}
+              canDraw={isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) > 0}
+              canPass={isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) === 0}
+              busy={busy}
+              amInGame={amInGame}
+              isViewerForfeited={isViewerForfeited}
+              isExitForfeit={amInGame && game.status === 'playing' && !isViewerForfeited}
+              wsReady={wsReady}
+              errorMsg={errorMsg}
+              rejectedTileId={rejectedDominoTileId}
+              selectedTile={selectedTileData}
+              selectedSides={selectedDominoSides}
+              players={playerCards}
+              activePopover={snlPopover}
+              spectatorCount={spectatorCount}
+              sfxMuted={sfxMuted}
+              isAutoPlay={isMyDominoAuto}
+              lastEventText={dominoSt.lastEvent ?? ''}
+              reactionsOpen={snlReactionsOpen}
+              chatOpen={chatOpen}
+              unreadChatCount={unreadChatCount}
+              hasChatHandler={Boolean(onSendMatchChat)}
+              micActive={Boolean(mySeat && !mySeat.isMuted)}
+              micEnabled={Boolean(onToggleMic)}
+              canGift={Boolean(primaryDominoOpponent && onSendMatchGift && enabledGifts.length > 0)}
+              onPlayTile={(tileId) => {
+                const found = myDominoHand.find((item) => item.id === tileId);
+                if (found) handleDominoTileTap(found);
+              }}
+              onDropSide={(side) => {
+                if (!selectedDominoTile) return;
+                void runAction({
+                  type: 'play_tile',
+                  tileId: selectedDominoTile.id,
+                  side,
+                });
+                setSelectedDominoTile(null);
+              }}
+              onDrawTile={() => void runAction({ type: 'draw' })}
+              onPassTurn={() => void runAction({ type: 'pass' })}
+              onExit={handleRequestExitOrForfeit}
+              onTogglePopover={(tab) => setSnlPopover((p) => (p === tab ? 'none' : tab))}
+              onClosePopover={() => setSnlPopover('none')}
+              onPlayerClick={(player, isSelf) => {
+                if (!isSelf) {
+                  openPlayerProfile(player);
+                } else {
+                  setSnlPopover((p) => (p === 'ranks' ? 'none' : 'ranks'));
+                }
+              }}
+              onToggleSfx={handleToggleSfx}
+              onToggleAuto={() => void runAction({ type: 'toggle_auto' })}
+              onForfeit={handleRequestExitOrForfeit}
+              onToggleReactions={() => setSnlReactionsOpen((v) => !v)}
+              onPickReaction={(emoji) => {
+                triggerReaction(emoji);
+                setSnlReactionsOpen(false);
+              }}
+              onToggleChat={() => setChatOpen((v) => !v)}
+              onToggleMic={() => onToggleMic?.()}
+              onOpenGift={() => {
+                if (primaryDominoOpponent) {
+                  openPlayerGiftPicker(primaryDominoOpponent);
+                }
+              }}
+            />
+          );
+        })() : (
+          <WebGLSafeBoundary>
+            <ThreeGameStage
+              game={game}
+              viewerUid={currentUser.uid}
+              cameraPreset={cameraPreset}
+              presetVersion={presetVersion}
+              hudTopInset={hudInsets.top}
+              hudBottomInset={game.status === 'playing' ? hudInsets.bottom : 0}
+              selectedChessSquare={selectedSquare}
+              chessLegalTargets={chessLegalTargets}
+              selectedDominoTile={selectedDominoTile}
+              dominoCanPlayLeft={selectedDominoSides.includes('left')}
+              dominoCanPlayRight={selectedDominoSides.includes('right')}
+              onSceneAction={handleSceneClick}
+              onSnakesPawnHop={() => gameSoundFx.playPawnHop()}
+              onSnakesSpecialTransition={(kind) => {
+                if (kind === 'ladder') {
+                  gameSoundFx.playLadderBoost();
+                } else {
+                  gameSoundFx.playSnakeSlide();
+                }
+              }}
+              onSnakesAnimationComplete={() => {
+                setDieVisualSpinning(false);
+                setSnakesAnimLocked(false);
+              }}
+            />
+          </WebGLSafeBoundary>
+        )}
 
         {/* Floating Quick Reactions */}
         {floatingReactions.length > 0 && (
@@ -1323,7 +1491,8 @@ export function GamePlayArenaOverlay({
           </div>
         )}
 
-        {/* Top Translucent Compact HUD */}
+        {/* Top Translucent Compact HUD (3D Stage Games) */}
+        {game.gameType !== 'domino' && (
         <header
           ref={topHudRef}
           className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-1.5 p-2 sm:p-2.5"
@@ -1340,13 +1509,13 @@ export function GamePlayArenaOverlay({
               <div className="pointer-events-auto mx-auto flex w-full max-w-2xl items-center justify-between gap-2 px-0.5 pt-0.5">
                 <button
                   type="button"
-                  onClick={onCloseView}
+                  onClick={handleRequestExitOrForfeit}
                   data-testid="close-3d-arena-btn"
                   aria-label="مغادرة اللعبة"
                   className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-amber-300/65 bg-gradient-to-b from-[#2b1352] to-[#170933] px-3.5 text-xs font-extrabold text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_6px_18px_rgba(8,3,20,0.65)] transition-transform hover:border-amber-200 active:scale-95"
                 >
                   <LogOut className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                  <span>مغادرة</span>
+                  <span>{amInGame && game.status === 'playing' && !isViewerForfeited ? 'مغادرة' : 'إغلاق'}</span>
                 </button>
 
                 <div className="relative flex min-w-0 flex-col items-center">
@@ -1534,23 +1703,35 @@ export function GamePlayArenaOverlay({
                             )}
                             <span>{sfxMuted ? 'الصوت مكتوم' : 'الصوت مفعل'}</span>
                           </button>
-                          {amInGame && game.status === 'playing' && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                void runAction({ type: 'toggle_auto', enabled: !isMySnakesAuto });
-                                setSnlPopover('none');
-                              }}
-                              className={`inline-flex min-h-[32px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold ${
-                                isMySnakesAuto
-                                  ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                                  : 'border-white/15 bg-white/[0.06] text-slate-200'
-                              }`}
-                            >
-                              <Bot className="h-3.5 w-3.5" />
-                              <span>{isMySnakesAuto ? 'تلقائي مفعل' : 'تفعيل التلقائي'}</span>
-                            </button>
+                          {amInGame && game.status === 'playing' && !isViewerForfeited && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  void runAction({ type: 'toggle_auto', enabled: !isMySnakesAuto });
+                                  setSnlPopover('none');
+                                }}
+                                className={`inline-flex min-h-[32px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold ${
+                                  isMySnakesAuto
+                                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                                    : 'border-white/15 bg-white/[0.06] text-slate-200'
+                                }`}
+                              >
+                                <Bot className="h-3.5 w-3.5" />
+                                <span>{isMySnakesAuto ? 'تلقائي مفعل' : 'تفعيل التلقائي'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                data-testid="snl-forfeit-btn"
+                                onClick={handleRequestExitOrForfeit}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-rose-400/45 bg-rose-500/20 px-2.5 text-[11px] font-bold text-rose-100 hover:bg-rose-500/30"
+                              >
+                                <Flag className="h-3.5 w-3.5" />
+                                <span>انسحاب</span>
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -1705,7 +1886,11 @@ export function GamePlayArenaOverlay({
                               </span>
 
                               <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-400/35 bg-[#1b2266]/90 px-1.5 py-0.5 font-mono-num text-[9px] font-extrabold text-sky-200">
-                                {sqPos > 0 ? `خ ${sqPos}` : 'البداية'}
+                                {(game.forfeitedUids ?? []).includes(p.uid)
+                                  ? 'منسحب'
+                                  : sqPos > 0
+                                    ? `خ ${sqPos}`
+                                    : 'البداية'}
                               </span>
                             </div>
 
@@ -1858,9 +2043,9 @@ export function GamePlayArenaOverlay({
 
                   <button
                     type="button"
-                    onClick={onCloseView}
+                    onClick={handleRequestExitOrForfeit}
                     data-testid="close-3d-arena-btn"
-                    aria-label="تصغير شاشة اللعب"
+                    aria-label={amInGame && game.status === 'playing' && !isViewerForfeited ? 'مغادرة أو انسحاب من المباراة' : 'إغلاق شاشة اللعب'}
                     className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-slate-200 hover:bg-white/20"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
@@ -1873,10 +2058,12 @@ export function GamePlayArenaOverlay({
                 <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/12 bg-[#0D0B1D]/92 px-2.5 py-1.5 text-[11px] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
                   <div className="flex items-stretch gap-2 overflow-x-auto">
                     {game.players.map((p) => {
-                      const isTurn = p.uid === game.currentTurnUid && game.status === 'playing';
+                      const pForfeited = (game.forfeitedUids ?? []).includes(p.uid);
+                      const isTurn = !pForfeited && p.uid === game.currentTurnUid && game.status === 'playing';
                       const isSelf = p.uid === currentUser.uid;
-                      const extraMetric =
-                        game.gameType === 'domino'
+                      const extraMetric = pForfeited
+                        ? 'منسحب'
+                        : game.gameType === 'domino'
                           ? `${dominoSt.handCounts?.[p.uid] ?? 0} قطع`
                           : game.gameType === 'uno'
                             ? `${unoSt.handCounts?.[p.uid] ?? 0} بطاقة`
@@ -1884,9 +2071,11 @@ export function GamePlayArenaOverlay({
                               ? 'أبيض'
                               : 'أسود';
                       const cardCls = `inline-flex items-center gap-2 rounded-xl border px-2.5 py-1 whitespace-nowrap transition-all ${
-                        isTurn
-                          ? 'border-amber-400/75 bg-amber-400/16 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.2)]'
-                          : 'border-white/10 bg-white/[0.04] text-slate-300'
+                        pForfeited
+                          ? 'border-rose-400/25 bg-rose-950/35 text-rose-200/75 opacity-70'
+                          : isTurn
+                            ? 'border-amber-400/75 bg-amber-400/16 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.2)]'
+                            : 'border-white/10 bg-white/[0.04] text-slate-300'
                       }`;
                       const innerContent = (
                         <>
@@ -1946,6 +2135,7 @@ export function GamePlayArenaOverlay({
             </>
           )}
         </header>
+        )}
 
         {/* Waiting Room Lobby Card (floating over live 3D board) */}
         {game.status === 'waiting' && (
@@ -2157,9 +2347,18 @@ export function GamePlayArenaOverlay({
         )}
 
         {/* End-of-Match Royal Tournament Podium Board */}
-        {game.status === 'finished' && (() => {
-          const isDraw = !game.winnerUid;
+        {showResultBoard && (() => {
+          const personalForfeitSummary =
+            isViewerForfeited && game.status !== 'finished'
+              ? game.forfeitResults?.[currentUser.uid]
+              : undefined;
+          const summary = personalForfeitSummary ?? game.matchResult;
+          const isDraw = !isViewerForfeited && !game.winnerUid && game.status === 'finished';
+          const forfeitedSet = new Set(game.forfeitedUids ?? []);
           const fallbackSorted = [...game.players].sort((a, b) => {
+            const aForf = forfeitedSet.has(a.uid);
+            const bForf = forfeitedSet.has(b.uid);
+            if (aForf !== bForf) return aForf ? 1 : -1;
             if (game.winnerUid && a.uid === game.winnerUid) return -1;
             if (game.winnerUid && b.uid === game.winnerUid) return 1;
             if (game.gameType === 'snakes_ladders') {
@@ -2182,34 +2381,38 @@ export function GamePlayArenaOverlay({
           const isMultiTable = game.players.length > 2;
           const fallbackOutcomes = fallbackSorted.map((p, idx) => {
             const rank = idx + 1;
-            const resType: 'winner' | 'loser' | 'draw' = isDraw
-              ? 'draw'
-              : p.uid === game.winnerUid
-                ? 'winner'
-                : 'loser';
+            const pForfeited = forfeitedSet.has(p.uid);
+            const resType: 'winner' | 'loser' | 'draw' = pForfeited
+              ? 'loser'
+              : isDraw
+                ? 'draw'
+                : p.uid === game.winnerUid || (game.status !== 'finished' && rank === 1)
+                  ? 'winner'
+                  : 'loser';
             const fallbackWin = isPracticeMatch ? 60 : game.gameType === 'chess' ? 300 : 250;
             const fallbackLose = isPracticeMatch ? 10 : game.gameType === 'chess' ? 30 : 25;
             const fallbackDraw = isPracticeMatch ? 25 : game.gameType === 'chess' ? 120 : 100;
             const isBot = p.uid.startsWith('bot_practice_');
-            const coinsDelta = isBot
-              ? 0
-              : resType === 'winner'
-                ? fallbackWin
-                : resType === 'draw'
-                  ? fallbackDraw
-                  : isMultiTable
-                    ? rank === 2
-                      ? isPracticeMatch
-                        ? 25
-                        : 75
-                      : rank === 3
+            const coinsDelta =
+              isBot || pForfeited || game.status !== 'finished'
+                ? 0
+                : resType === 'winner'
+                  ? fallbackWin
+                  : resType === 'draw'
+                    ? fallbackDraw
+                    : isMultiTable
+                      ? rank === 2
                         ? isPracticeMatch
-                          ? 15
-                          : 45
-                        : isPracticeMatch
-                          ? 10
-                          : 25
-                    : fallbackLose;
+                          ? 25
+                          : 75
+                        : rank === 3
+                          ? isPracticeMatch
+                            ? 15
+                            : 45
+                          : isPracticeMatch
+                            ? 10
+                            : 25
+                      : fallbackLose;
             return {
               uid: p.uid,
               displayName: p.displayName,
@@ -2217,18 +2420,20 @@ export function GamePlayArenaOverlay({
               result: resType,
               rank,
               coinsDelta,
-              message:
-                resType === 'winner'
-                  ? 'مبروك الفوز المستحق! لقد حسمت المباراة ببراعة.'
-                  : resType === 'draw'
-                    ? 'تعادل متكافئ وممتع — أحسنتما الأداء!'
-                    : rank === 2 && isMultiTable
-                      ? 'مركز وصافة مميز — كنت قريباً جداً من القمة!'
-                      : 'حظاً أوفر في الجولة القادمة — قدّمت منافسة قوية!',
+              message: pForfeited
+                ? 'انسحبت من هذه الجولة وتُحتسب خسارة عليك.'
+                : game.status !== 'finished'
+                  ? 'يستمر باقي اللاعبين لإكمال هذه الجولة.'
+                  : resType === 'winner'
+                    ? 'مبروك الفوز المستحق! لقد حسمت المباراة ببراعة.'
+                    : resType === 'draw'
+                      ? 'تعادل متكافئ وممتع — أحسنتما الأداء!'
+                      : rank === 2 && isMultiTable
+                        ? 'مركز وصافة مميز — كنت قريباً جداً من القمة!'
+                        : 'حظاً أوفر في الجولة القادمة — قدّمت منافسة قوية!',
             };
           });
 
-          const summary = game.matchResult;
           const rawOutcomes = summary?.outcomes?.length ? summary.outcomes : fallbackOutcomes;
           const rankedOutcomes = [...rawOutcomes]
             .map((o, idx) => ({ ...o, rank: o.rank ?? idx + 1 }))
@@ -2671,16 +2876,53 @@ export function GamePlayArenaOverlay({
                         {winnerOutcome.coinsDelta.toLocaleString('en-US')} عملة)
                       </p>
                     )}
-                    {game.gameType === 'domino' && dominoSt.pipTotals && (
-                      <div className="mt-1.5 flex flex-wrap justify-center gap-1.5">
-                        {game.players.map((p) => (
-                          <span
-                            key={p.uid}
-                            className="rounded-lg bg-white/10 px-2 py-0.5 text-[10px] text-slate-200"
+                    {game.gameType === 'domino' && (
+                      <div className="mt-2 space-y-2 text-right">
+                        {/* Cumulative Match Scores & Remaining Pips */}
+                        <div className="flex flex-wrap justify-center gap-1.5">
+                          {game.players.map((p) => {
+                            const totalPts = dominoSt.roundScores?.[p.uid] ?? 0;
+                            const remPips = dominoSt.pipTotals?.[p.uid];
+                            return (
+                              <span
+                                key={p.uid}
+                                className="rounded-lg border border-amber-300/25 bg-white/10 px-2 py-0.5 font-mono-num text-[10px] font-bold text-slate-100"
+                              >
+                                {p.displayName}: {totalPts} نقطة
+                                {typeof remPips === 'number' ? ` (متبقي ${remPips})` : ''}
+                              </span>
+                            );
+                          })}
+                        </div>
+
+                        {/* Round-by-Round Breakdown */}
+                        {dominoSt.roundsHistory && dominoSt.roundsHistory.length > 0 && (
+                          <div
+                            data-testid="domino-rounds-history"
+                            className="max-h-28 space-y-1 overflow-y-auto rounded-xl border border-amber-300/20 bg-black/30 p-2"
                           >
-                            {p.displayName}: {dominoSt.pipTotals?.[p.uid] ?? 0} نقطة
-                          </span>
-                        ))}
+                            <p className="text-center text-[10px] font-extrabold text-amber-300">
+                              تفصيل الجولات ({dominoSt.roundsHistory.length})
+                            </p>
+                            {dominoSt.roundsHistory.map((r) => (
+                              <div
+                                key={r.roundNumber}
+                                className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px]"
+                              >
+                                <span className="font-bold text-purple-200">
+                                  جولة {r.roundNumber} ·{' '}
+                                  {r.reason === 'domino' ? 'إنهاء القطع' : 'إغلاق'}
+                                </span>
+                                <span className="truncate font-extrabold text-white">
+                                  {r.winnerName}
+                                </span>
+                                <span className="shrink-0 font-mono-num font-black text-amber-300">
+                                  +{r.pointsAwarded} ن
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2718,7 +2960,7 @@ export function GamePlayArenaOverlay({
                       onClick={() => {
                         gameSoundFx.unlock();
                         gameSoundFx.playUiTap();
-                        if (amInGame) {
+                        if (amInGame && !(isViewerForfeited && game.status !== 'finished')) {
                           void onCloseGame(game.id).finally(() => {
                             onCloseView();
                           });
@@ -2746,8 +2988,8 @@ export function GamePlayArenaOverlay({
           );
         })()}
 
-        {/* Bottom Collapsible Tactile Controls Dock */}
-        {game.status === 'playing' && (
+        {/* Bottom Collapsible Tactile Controls Dock (3D Stage Games) */}
+        {game.gameType !== 'domino' && game.status === 'playing' && !showResultBoard && (
           <div
             ref={bottomDockRef}
             className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-2.5 pb-2.5 sm:px-3 sm:pb-3"
@@ -2972,15 +3214,26 @@ export function GamePlayArenaOverlay({
               {/* Dock header / event line + collapse toggle */}
               <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
                 <p className="truncate text-[11px] text-amber-200/90">
-                  {game.gameType === 'domino'
-                    ? dominoSt.lastEvent || 'اختر قطعة متوافقة لإنزالها على الطاولة 3D'
-                    : game.gameType === 'uno'
-                      ? unoSt.lastEvent || 'العب ورقة مطابقة للون أو الرقم'
-                      : ((game.state as { inCheck?: string | null }).inCheck
-                          ? '⚠️ كش ملك! حرّك الملك أو غطِّ التهديد'
-                          : 'المس أي قطعة على الرقعة 3D لتحريكها')}
+                  {game.gameType === 'uno'
+                    ? unoSt.lastEvent || 'العب ورقة مطابقة للون أو الرقم'
+                    : ((game.state as { inCheck?: string | null }).inCheck
+                        ? '⚠️ كش ملك! حرّك الملك أو غطِّ التهديد'
+                        : 'المس أي قطعة على الرقعة 3D لتحريكها')}
                 </p>
                 <div className="flex items-center gap-1 shrink-0">
+                  {amInGame && game.gameType !== 'chess' && !isViewerForfeited && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="dock-forfeit-btn"
+                      onClick={handleRequestExitOrForfeit}
+                      aria-label="الانسحاب من الجولة"
+                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-rose-400/35 bg-rose-500/20 px-2.5 text-[11px] font-bold text-rose-100 hover:bg-rose-500/30"
+                    >
+                      <Flag className="h-3 w-3" aria-hidden="true" />
+                      <span>انسحاب</span>
+                    </button>
+                  )}
                   {game.gameType !== 'chess' && (
                     <button
                       type="button"
@@ -3008,84 +3261,6 @@ export function GamePlayArenaOverlay({
 
               {!dockCollapsed && (
                 <div className="pt-1">
-                  {/* DOMINO TRAY */}
-                  {game.gameType === 'domino' && (
-                    <div className="space-y-2">
-                      {selectedDominoTile && selectedDominoSides.length === 2 && (
-                        <div className="flex items-center justify-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void runAction({
-                                type: 'play_tile',
-                                tileId: selectedDominoTile.id,
-                                side: 'left',
-                              });
-                              setSelectedDominoTile(null);
-                            }}
-                            className="luxe-gold-btn min-h-[40px] rounded-xl px-4 text-xs font-extrabold"
-                          >
-                            إنزال في اليسار ({dominoSt.leftEnd})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void runAction({
-                                type: 'play_tile',
-                                tileId: selectedDominoTile.id,
-                                side: 'right',
-                              });
-                              setSelectedDominoTile(null);
-                            }}
-                            className="luxe-gold-btn min-h-[40px] rounded-xl px-4 text-xs font-extrabold"
-                          >
-                            إنزال في اليمين ({dominoSt.rightEnd})
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2 overflow-x-auto pt-2 pb-1">
-                        {myDominoHand.map((tile) => {
-                          const sides = getDominoPlayableSidesClient(
-                            tile,
-                            dominoSt.leftEnd ?? null,
-                            dominoSt.rightEnd ?? null
-                          );
-                          const playable = isMyTurn && sides.length > 0;
-                          const isSelected = selectedDominoTile?.id === tile.id;
-                          return (
-                            <DominoTileVisual
-                              key={tile.id}
-                              a={tile.a}
-                              b={tile.b}
-                              playable={playable}
-                              selected={isSelected}
-                              disabled={!playable || busy}
-                              onClick={() => handleDominoTileTap(tile)}
-                            />
-                          );
-                        })}
-
-                        {isMyTurn && !hasAnyPlayableDomino && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              void runAction({
-                                type: (dominoSt.boneyardCount ?? 0) > 0 ? 'draw' : 'pass',
-                              })
-                            }
-                            className="luxe-violet-btn min-h-[54px] shrink-0 rounded-xl px-4 text-xs font-extrabold text-white"
-                          >
-                            {(dominoSt.boneyardCount ?? 0) > 0
-                              ? `سحب من الساحة (${dominoSt.boneyardCount})`
-                              : 'تمرير الدور'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
                   {/* CHESS DOCK */}
                   {game.gameType === 'chess' && (
                     <div className="flex items-center justify-between gap-2">
@@ -3101,12 +3276,13 @@ export function GamePlayArenaOverlay({
                         </span>
                       </div>
 
-                      {amInGame && (
+                      {amInGame && !isViewerForfeited && (
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void runAction({ type: 'resign' })}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl border border-rose-400/35 bg-rose-500/20 px-4 text-xs font-bold text-rose-200"
+                          data-testid="chess-forfeit-btn"
+                          onClick={handleRequestExitOrForfeit}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl border border-rose-400/35 bg-rose-500/20 px-4 text-xs font-bold text-rose-200 hover:bg-rose-500/30"
                         >
                           <Flag className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>انسحاب</span>
@@ -3200,6 +3376,70 @@ export function GamePlayArenaOverlay({
               )}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Withdrawal / Exit Loss Confirmation Modal */}
+        {confirmForfeitOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تأكيد الخروج والانسحاب"
+            data-testid="forfeit-confirm-modal"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <div className="w-full max-w-sm rounded-3xl border-2 border-rose-400/55 bg-gradient-to-b from-[#2b1046] via-[#1b0933] to-[#110524] p-5 text-center text-white shadow-[0_24px_70px_rgba(4,2,14,0.92)]">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-rose-400/55 bg-rose-500/20 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.3)]">
+                <AlertTriangle className="h-7 w-7" aria-hidden="true" />
+              </div>
+
+              <h3 className="mt-3 font-display text-base font-black text-rose-100">
+                تنبيه: ستخسر هذه الجولة
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-slate-200">
+                في حال الخروج أو الانسحاب الآن ستُحتسب هذه الجولة خسارة عليك ولن تحصل على مكافأة الفوز، وستظهر لك نتيجة المباراة مباشرة.
+              </p>
+              {game.players.length > 2 && (
+                <p className="mt-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                  سيستمر باقي اللاعبين في إكمال هذه الجولة تلقائياً.
+                </p>
+              )}
+
+              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="confirm-forfeit-btn"
+                  onClick={() =>
+                    void (async () => {
+                      await runAction({ type: 'forfeit' });
+                      setConfirmForfeitOpen(false);
+                    })()
+                  }
+                  className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg transition-transform active:scale-95 disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Flag className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>تأكيد الانسحاب (خسارة)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="cancel-forfeit-btn"
+                  onClick={() => {
+                    gameSoundFx.playUiTap();
+                    setConfirmForfeitOpen(false);
+                  }}
+                  className="inline-flex min-h-[46px] items-center justify-center rounded-2xl border border-white/20 bg-white/10 px-3 text-xs font-extrabold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+                >
+                  متابعة اللعب
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

@@ -192,6 +192,65 @@ function computeSnakesFramedCameraPosition(
   return _snakesDefaultTarget.clone().addScaledVector(backDir, requiredDist);
 }
 
+function computeDominoFramedCameraPosition(
+  viewportWidth: number,
+  viewportHeight: number,
+  topInset: number,
+  bottomInset: number,
+  preset: CameraPreset
+): THREE.Vector3 {
+  const w = Math.max(viewportWidth, 240);
+  const h = Math.max(viewportHeight, 240);
+  const aspect = w / h;
+
+  const safeTop = Math.max(0, Math.min(topInset, h * 0.42));
+  const safeBottom = Math.max(0, Math.min(bottomInset, h * 0.42));
+  const freeH = Math.max(h - safeTop - safeBottom, h * 0.34);
+  const freeRatio = freeH / h;
+
+  const pitchDeg = preset === 'top' ? 84 : preset === 'close' ? 52 : 66;
+  const pitchRad = THREE.MathUtils.degToRad(pitchDeg);
+  const backDir = new THREE.Vector3(0, Math.sin(pitchRad), Math.cos(pitchRad)).normalize();
+  const camForward = backDir.clone().negate();
+  const camRight = new THREE.Vector3(1, 0, 0);
+  const camUp = new THREE.Vector3().crossVectors(camRight, camForward).normalize();
+
+  const tanHalfV = Math.tan(THREE.MathUtils.degToRad(CHESS_FOV_DEG / 2));
+  const tanHalfH = tanHalfV * aspect;
+
+  const halfX = 5.72;
+  const halfZ = 5.72;
+  const minY = -0.45;
+  const maxY = 0.72;
+
+  const marginX = preset === 'close' ? 1.15 : 0.99;
+  const marginY =
+    preset === 'close' ? Math.max(0.48, freeRatio * 1.12) : Math.max(0.38, freeRatio * 0.95);
+
+  let requiredDist = preset === 'close' ? 7.4 : 8.6;
+  const corner = new THREE.Vector3();
+  const rel = new THREE.Vector3();
+
+  for (const sx of [-1, 1]) {
+    for (const sy of [minY, maxY]) {
+      for (const sz of [-1, 1]) {
+        corner.set(sx * halfX, sy, sz * halfZ);
+        rel.subVectors(corner, _controlsDefaultTarget);
+
+        const projRight = Math.abs(rel.dot(camRight));
+        const projUp = Math.abs(rel.dot(camUp));
+        const projForward = rel.dot(camForward);
+
+        const distX = projRight / (marginX * tanHalfH) - projForward;
+        const distY = projUp / (marginY * tanHalfV) - projForward;
+        requiredDist = Math.max(requiredDist, distX, distY);
+      }
+    }
+  }
+
+  return _controlsDefaultTarget.clone().addScaledVector(backDir, requiredDist);
+}
+
 function getCameraPresetPosition(
   gameType: RoomGameState['gameType'],
   preset: CameraPreset,
@@ -219,6 +278,15 @@ function getCameraPresetPosition(
       preset
     );
   }
+  if (gameType === 'domino') {
+    return computeDominoFramedCameraPosition(
+      viewportWidth,
+      viewportHeight,
+      topInset,
+      bottomInset,
+      preset
+    );
+  }
   const zSign = flipSide ? -1 : 1;
   const aspect = Math.max(viewportWidth, 240) / Math.max(viewportHeight, 240);
   const portraitScale = aspect < 0.85 ? Math.min(1.55, 0.85 / aspect) : 1;
@@ -227,9 +295,6 @@ function getCameraPresetPosition(
   }
   if (preset === 'close') {
     return new THREE.Vector3(0, 6.4 * portraitScale, 6.8 * zSign * portraitScale);
-  }
-  if (gameType === 'domino') {
-    return new THREE.Vector3(0, 10.0 * portraitScale, 10.6 * zSign * portraitScale);
   }
   if (gameType === 'uno') {
     return new THREE.Vector3(0, 9.5 * portraitScale, 10.0 * zSign * portraitScale);
@@ -300,6 +365,8 @@ export function ThreeGameStage({
 
   const isLockedChess = game.gameType === 'chess';
   const isSnakesGame = game.gameType === 'snakes_ladders';
+  const isDominoGame = game.gameType === 'domino';
+  const isRoyalThemeStage = isSnakesGame || isDominoGame;
   const isBlackChessPlayer =
     isLockedChess &&
     game.players.find((p) => p.uid === viewerUid)?.color === 'black';
@@ -353,9 +420,9 @@ export function ThreeGameStage({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const scene = new THREE.Scene();
-    const bgHex = isSnakesGame ? 0x110626 : 0x2a1b10;
+    const bgHex = isRoyalThemeStage ? 0x180934 : 0x2a1b10;
     scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.FogExp2(bgHex, isLockedChess ? 0.0095 : isSnakesGame ? 0.011 : 0.0115);
+    scene.fog = new THREE.FogExp2(bgHex, isLockedChess ? 0.0095 : isRoyalThemeStage ? 0.011 : 0.0115);
     sceneRef.current = scene;
 
     // Studio reflection environment
@@ -365,13 +432,13 @@ export function ThreeGameStage({
     scene.environment = envRT.texture;
     roomEnv.dispose();
 
-    // Tabletop stage surface (deep royal plum-violet beneath Snakes & Ladders, warm desert lounge wood for others)
-    const tabletopTex = isSnakesGame ? null : createTabletopWoodTexture(maxAnisoRef.current);
+    // Tabletop stage surface (deep royal plum-violet beneath Snakes & Domino, warm lounge wood for others)
+    const tabletopTex = isRoyalThemeStage ? null : createTabletopWoodTexture(maxAnisoRef.current);
     const parlorTable = new THREE.Mesh(
       new THREE.PlaneGeometry(110, 110),
-      isSnakesGame
+      isRoyalThemeStage
         ? new THREE.MeshStandardMaterial({
-            color: 0x15082e,
+            color: 0x1b0b3c,
             roughness: 0.9,
             metalness: 0.08,
             envMapIntensity: 0.16,
@@ -390,8 +457,8 @@ export function ThreeGameStage({
     scene.add(parlorTable);
 
     // Soft radial studio spotlight aura grounding the game cabinet onto the lounge surface
-    const stageGlowTex = isSnakesGame
-      ? createStageGlowTexture('rgba(251, 191, 36, 0.22)', 'rgba(139, 92, 246, 0.14)')
+    const stageGlowTex = isRoyalThemeStage
+      ? createStageGlowTexture('rgba(251, 191, 36, 0.24)', 'rgba(139, 92, 246, 0.16)')
       : createStageGlowTexture('rgba(251, 191, 36, 0.18)', 'rgba(180, 115, 45, 0.08)');
     const stageHalo = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 24),
@@ -407,15 +474,15 @@ export function ThreeGameStage({
 
     // Calibrated 3-point studio lighting rig
     const hemi = new THREE.HemisphereLight(
-      isSnakesGame ? 0xf3e8ff : 0xfff1d6,
-      isSnakesGame ? 0x120628 : 0x3b2614,
-      isSnakesGame ? 0.62 : 0.5
+      isRoyalThemeStage ? 0xf3e8ff : 0xfff1d6,
+      isRoyalThemeStage ? 0x120628 : 0x3b2614,
+      isRoyalThemeStage ? 0.68 : 0.5
     );
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(
-      isSnakesGame ? 0xf8fafc : 0xffefd2,
-      isSnakesGame ? 1.38 : 1.48
+      isRoyalThemeStage ? 0xf8fafc : 0xffefd2,
+      isRoyalThemeStage ? 1.42 : 1.48
     );
     keyLight.position.set(8.5, 12.0, -5.5);
     if (!isSoftware) {
@@ -434,10 +501,10 @@ export function ThreeGameStage({
     scene.add(keyLight);
 
     const tableSpot = new THREE.SpotLight(
-      isSnakesGame ? 0x93c5fd : 0xffe8c8,
-      isSnakesGame ? 18 : 30,
+      isRoyalThemeStage ? 0xc4b5fd : 0xffe8c8,
+      isRoyalThemeStage ? 20 : 30,
       38,
-      isSnakesGame ? Math.PI / 4.2 : Math.PI / 3.4,
+      isRoyalThemeStage ? Math.PI / 4.2 : Math.PI / 3.4,
       0.8,
       1.4
     );
@@ -445,15 +512,15 @@ export function ThreeGameStage({
     scene.add(tableSpot);
 
     const fillLight = new THREE.DirectionalLight(
-      isSnakesGame ? 0xfde68a : 0xfed7aa,
-      isSnakesGame ? 0.44 : 0.44
+      isRoyalThemeStage ? 0xfde68a : 0xfed7aa,
+      0.46
     );
     fillLight.position.set(-7.5, 6.2, 8.5);
     scene.add(fillLight);
 
     const rimLight = new THREE.DirectionalLight(
-      isSnakesGame ? 0xa78bfa : 0xfef3c7,
-      isSnakesGame ? 0.68 : 0.72
+      isRoyalThemeStage ? 0xa78bfa : 0xfef3c7,
+      isRoyalThemeStage ? 0.72 : 0.72
     );
     rimLight.position.set(-8.0, 7.5, -9.0);
     scene.add(rimLight);
@@ -478,11 +545,11 @@ export function ThreeGameStage({
       height,
       insets.top,
       insets.bottom,
-      isLockedChess || isSnakesGame
+      isLockedChess || isRoyalThemeStage
     );
     cameraRef.current = camera;
 
-    const controlsLocked = isLockedChess || isSnakesGame;
+    const controlsLocked = isLockedChess || isRoyalThemeStage;
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enabled = !controlsLocked;
     controls.enableDamping = !isSoftware && !controlsLocked;
@@ -590,15 +657,23 @@ export function ThreeGameStage({
           camera.position.copy(pos);
           camera.lookAt(_controlsDefaultTarget);
           applyCameraHudOffset(camera, w, h, curInsets.top, curInsets.bottom, true);
-        } else if (isSnakesGame) {
+        } else if (isSnakesGame || isDominoGame) {
           const curInsets = hudInsetsRef.current;
-          const pos = computeSnakesFramedCameraPosition(
-            w,
-            h,
-            curInsets.top,
-            curInsets.bottom,
-            cameraPresetRef.current
-          );
+          const pos = isSnakesGame
+            ? computeSnakesFramedCameraPosition(
+                w,
+                h,
+                curInsets.top,
+                curInsets.bottom,
+                cameraPresetRef.current
+              )
+            : computeDominoFramedCameraPosition(
+                w,
+                h,
+                curInsets.top,
+                curInsets.bottom,
+                cameraPresetRef.current
+              );
           camera.position.copy(pos);
           camera.lookAt(stageTarget);
           cameraTargetPosRef.current = null;
@@ -736,7 +811,7 @@ export function ThreeGameStage({
       return;
     }
 
-    if (isSnakesGame && camera) {
+    if ((isSnakesGame || isDominoGame) && camera) {
       applyCameraHudOffset(camera, w, h, hudTopInset, hudBottomInset, true);
     }
 
@@ -755,6 +830,7 @@ export function ThreeGameStage({
     game.gameType,
     isLockedChess,
     isSnakesGame,
+    isDominoGame,
     isBlackChessPlayer,
     hudTopInset,
     hudBottomInset,

@@ -158,6 +158,29 @@
   animation: snl-die-tumble-3d 1.05s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+@keyframes domino-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px) rotate(-2deg);
+  }
+  40% {
+    transform: translateX(6px) rotate(2deg);
+  }
+  60% {
+    transform: translateX(-4px) rotate(-1deg);
+  }
+  80% {
+    transform: translateX(4px) rotate(1deg);
+  }
+}
+
+.animate-domino-shake {
+  animation: domino-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

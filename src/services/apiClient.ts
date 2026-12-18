@@ -1,6 +1,7 @@
 import type {
   AppNotification,
   DirectMessage,
+  DominoMatchMode,
   FriendshipRecord,
   GameChatMessage,
   GiftItem,
@@ -292,11 +293,12 @@ export function createGameApi(
   uid: string,
   roomId: string,
   gameType: RoomGameType,
-  maxPlayers?: 2 | 4
+  maxPlayers?: 2 | 4,
+  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
 ) {
   return apiFetch<{ ok: true; game: RoomGameState }>(`/api/rooms/${encodeURIComponent(roomId)}/games`, uid, {
     method: 'POST',
-    body: JSON.stringify({ gameType, maxPlayers }),
+    body: JSON.stringify({ gameType, maxPlayers, ...matchConfig }),
   });
 }
 
@@ -363,14 +365,15 @@ export function matchmakeOnlineGameApi(
   uid: string,
   gameType: RoomGameType,
   mode: 'matchmake' | 'create_public' = 'matchmake',
-  maxPlayers?: 2 | 4
+  maxPlayers?: 2 | 4,
+  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
 ) {
   return apiFetch<{ ok: true; matched: boolean; game: RoomGameState }>(
     '/api/online-games/matchmake',
     uid,
     {
       method: 'POST',
-      body: JSON.stringify({ gameType, mode, maxPlayers }),
+      body: JSON.stringify({ gameType, mode, maxPlayers, ...matchConfig }),
     }
   );
 }
@@ -378,14 +381,15 @@ export function matchmakeOnlineGameApi(
 export function startOnlinePracticeGameApi(
   uid: string,
   gameType: RoomGameType,
-  maxPlayers?: 2 | 4
+  maxPlayers?: 2 | 4,
+  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
 ) {
   return apiFetch<{ ok: true; game: RoomGameState }>(
     '/api/online-games/practice',
     uid,
     {
       method: 'POST',
-      body: JSON.stringify({ gameType, maxPlayers }),
+      body: JSON.stringify({ gameType, maxPlayers, ...matchConfig }),
     }
   );
 }
@@ -404,14 +408,15 @@ export function challengeFriendGameApi(
   uid: string,
   gameType: RoomGameType,
   friendUid: string,
-  maxPlayers?: 2 | 4
+  maxPlayers?: 2 | 4,
+  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
 ) {
   return apiFetch<{ ok: true; invite: OnlineGameInvite; game: RoomGameState }>(
     '/api/online-games/challenge',
     uid,
     {
       method: 'POST',
-      body: JSON.stringify({ gameType, friendUid, maxPlayers }),
+      body: JSON.stringify({ gameType, friendUid, maxPlayers, ...matchConfig }),
     }
   );
 }
@@ -427,6 +432,21 @@ export function inviteFriendToOnlineGameApi(
     {
       method: 'POST',
       body: JSON.stringify({ friendUid }),
+    }
+  );
+}
+
+export function updateOnlineGameVisibilityApi(
+  uid: string,
+  gameId: string,
+  visibility: 'public' | 'friends'
+) {
+  return apiFetch<{ ok: true; game: RoomGameState }>(
+    `/api/online-games/${encodeURIComponent(gameId)}/visibility`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ visibility }),
     }
   );
 }
@@ -634,3 +654,26 @@ export async function hydrateGiftMediaApi(
   }
   return { ok: true, url: data.url || mediaUrl };
 }
+
+export interface AgoraSessionResponse {
+  ok: true;
+  appId: string;
+  channel: string;
+  uid: number;
+  accountUid: string;
+  token: string | null;
+  expiresAt: number | null;
+  mode: 'token' | 'app_id';
+}
+
+export function fetchAgoraSessionApi(
+  uid: string,
+  roomId: string,
+  role: 'publisher' | 'subscriber' = 'publisher'
+): Promise<AgoraSessionResponse> {
+  return apiFetch<AgoraSessionResponse>('/api/agora/token', uid, {
+    method: 'POST',
+    body: JSON.stringify({ roomId, role }),
+  });
+}
+

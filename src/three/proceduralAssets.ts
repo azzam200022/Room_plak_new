@@ -387,54 +387,46 @@ export function createDominoFaceTexture(
   rightVal: number,
   maxAnisotropy = 4
 ): THREE.CanvasTexture {
-  return getOrCreateCachedTexture(`domino_v2:${leftVal}:${rightVal}:${maxAnisotropy}`, () => {
+  return getOrCreateCachedTexture(`domino_v3:${leftVal}:${rightVal}:${maxAnisotropy}`, () => {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 256;
     const ctx = canvas.getContext('2d')!;
 
+    // Warm creamy ivory face for instant legibility over royal purple velvet
     const grad = ctx.createLinearGradient(0, 0, 512, 256);
-    grad.addColorStop(0, '#fffefb');
-    grad.addColorStop(0.55, '#f8f2e4');
-    grad.addColorStop(1, '#e7dcc4');
+    grad.addColorStop(0, '#fffdf7');
+    grad.addColorStop(0.55, '#f6eedb');
+    grad.addColorStop(1, '#e8d9bc');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
 
-    // Subtle ivory inlay border
-    ctx.strokeStyle = 'rgba(200, 155, 60, 0.78)';
-    ctx.lineWidth = 5;
+    // Subtle warm gold inner pinstripe
+    ctx.strokeStyle = 'rgba(202, 152, 52, 0.72)';
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
     ctx.roundRect(10, 10, 492, 236, 18);
     ctx.stroke();
 
-    // Inner bevel line
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    // Inner specular bevel edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(15, 15, 482, 226, 15);
     ctx.stroke();
 
-    // Metallic brass divider bar
-    const barGrad = ctx.createLinearGradient(250, 22, 262, 234);
+    // Metallic divider bar with dark bronze edges
+    const barGrad = ctx.createLinearGradient(250, 24, 262, 232);
     barGrad.addColorStop(0, '#f5d061');
-    barGrad.addColorStop(0.5, '#b88628');
-    barGrad.addColorStop(1, '#8c6216');
+    barGrad.addColorStop(0.5, '#92671a');
+    barGrad.addColorStop(1, '#6b470c');
     ctx.fillStyle = barGrad;
     ctx.beginPath();
-    ctx.roundRect(251, 22, 10, 212, 5);
+    ctx.roundRect(251, 24, 10, 208, 5);
     ctx.fill();
 
     const drawHalfPips = (val: number, offsetX: number) => {
-      const pipColorMap: Record<number, string> = {
-        0: '#1f2937',
-        1: '#dc2626',
-        2: '#2563eb',
-        3: '#059669',
-        4: '#7c3aed',
-        5: '#d97706',
-        6: '#0f172a',
-      };
-      const fill = pipColorMap[val] ?? '#0f172a';
+      const fill = '#111827';
       const cx = offsetX + 128;
       const cy = 128;
       const dx = 62;
@@ -476,28 +468,91 @@ export function createDominoFaceTexture(
       };
 
       for (const [px, py] of coordsByVal[val] ?? []) {
-        // Recessed shadow ring
+        // Subtle recessed pit shadow
         ctx.beginPath();
         ctx.arc(px, py + 1.5, 22, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
         ctx.fill();
 
-        // Main colored pip
+        // High-contrast crisp obsidian black pip
         ctx.beginPath();
         ctx.arc(px, py, 20, 0, Math.PI * 2);
         ctx.fillStyle = fill;
         ctx.fill();
 
-        // Glossy top catchlight
+        // Subtle ivory edge rim highlight
         ctx.beginPath();
-        ctx.arc(px - 5, py - 5, 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.42)';
+        ctx.arc(px - 5, py - 5, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
         ctx.fill();
       }
     };
 
     drawHalfPips(leftVal, 0);
     drawHalfPips(rightVal, 256);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  });
+}
+
+export function createDominoDropGuideTexture(
+  targetPip: number | null,
+  activeHighlight: boolean,
+  maxAnisotropy = 4
+): THREE.CanvasTexture {
+  const key = `domino_guide_v1:${targetPip ?? 'start'}:${activeHighlight ? '1' : '0'}:${maxAnisotropy}`;
+  return getOrCreateCachedTexture(key, () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 160);
+
+    // Subtle warm golden glow fill inside dashed slot
+    const fillGrad = ctx.createRadialGradient(128, 80, 12, 128, 80, 118);
+    fillGrad.addColorStop(0, activeHighlight ? 'rgba(251, 191, 36, 0.42)' : 'rgba(251, 191, 36, 0.18)');
+    fillGrad.addColorStop(1, activeHighlight ? 'rgba(217, 119, 6, 0.16)' : 'rgba(139, 92, 246, 0.06)');
+    ctx.fillStyle = fillGrad;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 228, 132, 22);
+    ctx.fill();
+
+    // Dashed golden guide border
+    ctx.save();
+    ctx.setLineDash([14, 10]);
+    ctx.strokeStyle = activeHighlight ? '#fef08a' : 'rgba(251, 191, 36, 0.8)';
+    ctx.lineWidth = activeHighlight ? 6 : 4.5;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 228, 132, 22);
+    ctx.stroke();
+    ctx.restore();
+
+    // Center gold pip/number pill badge
+    const label = targetPip === null ? 'ابدأ' : String(targetPip);
+    const pillW = targetPip === null ? 92 : 68;
+    const pillH = 54;
+    const px = 128 - pillW / 2;
+    const py = 80 - pillH / 2;
+
+    ctx.fillStyle = 'rgba(23, 7, 49, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 16);
+    ctx.fill();
+
+    ctx.strokeStyle = activeHighlight ? '#fef08a' : '#f59e0b';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 16);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = targetPip === null ? 'bold 28px sans-serif' : 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 81);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;

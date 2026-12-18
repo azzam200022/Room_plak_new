@@ -595,8 +595,9 @@ export function ProfileView({
             {isFirebaseSignedIn ? (
               <button
                 type="button"
+                data-testid="profile-signout-btn"
                 onClick={() => void onSignOut()}
-                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/12 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/12 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
               >
                 <LogOut className="h-4 w-4" aria-hidden="true" />
                 <span>تسجيل الخروج</span>

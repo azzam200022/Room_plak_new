@@ -15,6 +15,7 @@ import {
   sanitizeGameForViewer,
 } from './server/gameEngines.ts';
 import { isPracticeBotUid, pickBotAction } from './server/gameBot.ts';
+import { buildAgoraSessionConfig, resolveAgoraAppId } from './server/agora.ts';
 import {
   closeMongo,
   findMediaMetaFromMongo,
@@ -190,16 +191,35 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
     return;
   }
 
-  if (!isPracticeBotUid(raw.currentTurnUid)) {
+  const isDominoAuto =
+    raw.gameType === 'domino' &&
+    Boolean((raw.state as { autoPlayByUid?: Record<string, boolean> }).autoPlayByUid?.[raw.currentTurnUid]);
+
+  if (!isPracticeBotUid(raw.currentTurnUid) && !isDominoAuto) {
     return;
   }
+  const scheduledUpdatedAt = raw.updatedAt;
+  const scheduledTurnUid = raw.currentTurnUid;
   const timer = setTimeout(() => {
     botTimersByGameId.delete(gameId);
     const latest = sawtnaStore.getRawGame(gameId);
-    if (!latest || latest.status !== 'playing' || !isPracticeBotUid(latest.currentTurnUid)) {
+    if (
+      !latest ||
+      latest.status !== 'playing' ||
+      latest.currentTurnUid !== scheduledTurnUid ||
+      latest.updatedAt !== scheduledUpdatedAt
+    ) {
       return;
     }
-    const botAction = pickBotAction(latest, latest.currentTurnUid);
+    const stillAuto =
+      latest.gameType === 'domino' &&
+      Boolean((latest.state as { autoPlayByUid?: Record<string, boolean> }).autoPlayByUid?.[latest.currentTurnUid]);
+    if (!isPracticeBotUid(latest.currentTurnUid) && !stillAuto) {
+      return;
+    }
+    const botAction = pickBotAction(latest, latest.currentTurnUid, {
+      allowAutoPlayHuman: stillAuto,
+    });
     if (!botAction) return;
     const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, botAction);
     if (res.ok && res.game) {
@@ -208,7 +228,7 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
         emitRoomState(res.game.roomId);
       }
     }
-  }, 750);
+  }, isDominoAuto ? 900 : 750);
   botTimersByGameId.set(gameId, timer);
 }
 
@@ -362,7 +382,6 @@ function leaveCurrentRoom(ws: WebSocket): void {
       broadcastToRoom(roomId, { type: 'chat:message', roomId, message: leaveMessage });
     }
     if (room) {
-      broadcastToRoom(roomId, { type: 'audio:peer-left', roomId, uid });
       emitRoomState(roomId);
     }
   }
@@ -730,6 +749,9 @@ async function startServer(): Promise<void> {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
+      agora: {
+        appId: resolveAgoraAppId(),
+      },
       firebase: hasCustom
         ? {
             apiKey,
@@ -742,6 +764,60 @@ async function startServer(): Promise<void> {
           }
         : null,
     });
+  });
+
+  app.post('/api/agora/token', (req: Request, res: Response) => {
+    try {
+      const uid = getUidFromReq(req);
+      const body = (req.body || {}) as { roomId?: unknown; role?: unknown };
+      const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : '';
+      if (!roomId || roomId.length > 120) {
+        res.status(400).json({ ok: false, error: 'معرّف الغرفة غير صالح.' });
+        return;
+      }
+
+      const user = sawtnaStore.getUser(uid);
+      if (!user) {
+        res.status(401).json({ ok: false, error: 'يرجى تسجيل الدخول أولاً.' });
+        return;
+      }
+
+      if (sawtnaStore.isTrialDemoUser(uid)) {
+        res.status(403).json({
+          ok: false,
+          error: 'تشغيل المايكات والقناة الصوتية غير متاح للحسابات التجريبية حالياً.',
+        });
+        return;
+      }
+
+      const room = sawtnaStore.getRoom(roomId);
+      if (!room) {
+        res.status(404).json({ ok: false, error: 'الغرفة الصوتية غير موجودة.' });
+        return;
+      }
+
+      const entry = sawtnaStore.verifyRoomEntry(roomId, uid);
+      if (!entry.ok) {
+        res.status(403).json({
+          ok: false,
+          error: entry.error || 'غير مصرح بالانضمام إلى القناة الصوتية لهذه الغرفة.',
+        });
+        return;
+      }
+
+      const session = buildAgoraSessionConfig({
+        roomId,
+        uid,
+        canPublish: body.role !== 'subscriber',
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, ...session });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر تهيئة القناة الصوتية.',
+      });
+    }
   });
 
   app.post('/api/auth/session', (req: Request, res: Response) => {
@@ -1106,16 +1182,19 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/matchmake', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, mode, maxPlayers } = (req.body || {}) as {
+    const { gameType, mode, maxPlayers, matchMode, targetPoints } = (req.body || {}) as {
       gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
       mode?: 'matchmake' | 'create_public';
       maxPlayers?: 2 | 4;
+      matchMode?: 'single_round' | 'points';
+      targetPoints?: number;
     };
     const result = sawtnaStore.matchmakeOnlineGame(
       uid,
       gameType,
       mode === 'create_public' ? 'create_public' : 'matchmake',
-      maxPlayers
+      maxPlayers,
+      { matchMode, targetPoints }
     );
     if (!result.ok || !result.game) {
       res.status(400).json(result);
@@ -1131,11 +1210,16 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/practice', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, maxPlayers } = (req.body || {}) as {
+    const { gameType, maxPlayers, matchMode, targetPoints } = (req.body || {}) as {
       gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
       maxPlayers?: 2 | 4;
+      matchMode?: 'single_round' | 'points';
+      targetPoints?: number;
     };
-    const result = sawtnaStore.startOnlinePracticeGame(uid, gameType, maxPlayers);
+    const result = sawtnaStore.startOnlinePracticeGame(uid, gameType, maxPlayers, {
+      matchMode,
+      targetPoints,
+    });
     if (!result.ok || !result.game) {
       res.status(400).json(result);
       return;
@@ -1149,12 +1233,20 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/challenge', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, friendUid, maxPlayers } = (req.body || {}) as {
+    const { gameType, friendUid, maxPlayers, matchMode, targetPoints } = (req.body || {}) as {
       gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
       friendUid: string;
       maxPlayers?: 2 | 4;
+      matchMode?: 'single_round' | 'points';
+      targetPoints?: number;
     };
-    const result = sawtnaStore.createOnlineFriendChallenge(uid, gameType, friendUid, maxPlayers);
+    const result = sawtnaStore.createOnlineFriendChallenge(
+      uid,
+      gameType,
+      friendUid,
+      maxPlayers,
+      { matchMode, targetPoints }
+    );
     if (!result.ok || !result.game || !result.invite) {
       res.status(400).json(result);
       return;
@@ -1180,6 +1272,22 @@ async function startServer(): Promise<void> {
     res.json({
       ok: true,
       invite: result.invite,
+      game: sanitizeGameForViewer(result.game, uid),
+    });
+  });
+
+  app.post('/api/online-games/:gameId/visibility', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const visibility = req.body?.visibility === 'friends' ? 'friends' : 'public';
+    const result = sawtnaStore.updateOnlineGameVisibility(req.params.gameId, uid, visibility);
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameUpdate(result.game.id);
+    broadcastAll({ type: 'online-game:lobby-refresh' });
+    res.json({
+      ok: true,
       game: sanitizeGameForViewer(result.game, uid),
     });
   });
@@ -1212,7 +1320,11 @@ async function startServer(): Promise<void> {
       req.params.id,
       uid,
       req.body?.gameType,
-      req.body?.maxPlayers
+      req.body?.maxPlayers,
+      {
+        matchMode: req.body?.matchMode,
+        targetPoints: req.body?.targetPoints,
+      }
     );
     if (!result.ok || !result.game) {
       res.status(400).json(result);
@@ -1314,28 +1426,30 @@ async function startServer(): Promise<void> {
 
   app.delete('/api/games/:gameId', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    clearBotTimer(req.params.gameId);
     const result = sawtnaStore.closeGame(req.params.gameId, uid);
     if (!result.ok) {
       res.status(403).json(result);
       return;
     }
-    for (const [ws, peer] of peersBySocket.entries()) {
-      if (peer.spectatingGameId === req.params.gameId) {
-        peer.spectatingGameId = null;
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'spectate:closed', gameId: req.params.gameId }));
+    if (result.closedTable !== false) {
+      clearBotTimer(req.params.gameId);
+      for (const [ws, peer] of peersBySocket.entries()) {
+        if (peer.spectatingGameId === req.params.gameId) {
+          peer.spectatingGameId = null;
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'spectate:closed', gameId: req.params.gameId }));
+          }
         }
       }
-    }
-    if (result.scope === 'room' && result.roomId) {
-      broadcastToRoom(result.roomId, { type: 'game:closed', roomId: result.roomId, gameId: req.params.gameId });
-    } else if (result.scope === 'online') {
-      for (const participantUid of result.participantUids ?? []) {
-        sendToUid(participantUid, { type: 'online-game:closed', gameId: req.params.gameId });
+      if (result.scope === 'room' && result.roomId) {
+        broadcastToRoom(result.roomId, { type: 'game:closed', roomId: result.roomId, gameId: req.params.gameId });
+      } else if (result.scope === 'online') {
+        for (const participantUid of result.participantUids ?? []) {
+          sendToUid(participantUid, { type: 'online-game:closed', gameId: req.params.gameId });
+        }
       }
+      broadcastAll({ type: 'online-game:lobby-refresh' });
     }
-    broadcastAll({ type: 'online-game:lobby-refresh' });
     res.json({ ok: true });
   });
 
@@ -1702,7 +1816,7 @@ async function startServer(): Promise<void> {
     }
   );
 
-  /* ==================== WEBSOCKET REAL-TIME + WEBRTC SIGNALING ==================== */
+  /* ==================== WEBSOCKET REAL-TIME (AUDIO ROUTED VIA AGORA RTC) ==================== */
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 1024 });
@@ -1797,6 +1911,13 @@ async function startServer(): Promise<void> {
           const roomId = String(msg.roomId || peer.roomId || '');
           const requestedStatus = String(msg.audioStatus || 'disconnected') as AudioConnectionStatus;
           if (!roomId) return;
+          if (
+            !['disconnected', 'connecting', 'connected', 'reconnecting', 'denied'].includes(
+              requestedStatus
+            )
+          ) {
+            return;
+          }
           if (sawtnaStore.isTrialDemoUser(peer.user.uid) && requestedStatus !== 'disconnected') {
             peer.audioStatus = 'disconnected';
             sawtnaStore.updateAudioStatus(roomId, peer.user.uid, 'disconnected');
@@ -1810,38 +1931,11 @@ async function startServer(): Promise<void> {
             emitRoomState(roomId);
             return;
           }
-          const audioStatus = requestedStatus;
-          peer.audioStatus = audioStatus;
-          sawtnaStore.updateAudioStatus(roomId, peer.user.uid, audioStatus);
-
-          if (audioStatus === 'connected') {
-            const activeAudioUids: string[] = [];
-            for (const [otherWs, otherPeer] of peersBySocket.entries()) {
-              if (
-                otherWs !== ws &&
-                otherPeer.roomId === roomId &&
-                otherPeer.audioStatus === 'connected'
-              ) {
-                activeAudioUids.push(otherPeer.user.uid);
-                otherWs.send(
-                  JSON.stringify({
-                    type: 'audio:peer-joined',
-                    roomId,
-                    uid: peer.user.uid,
-                  })
-                );
-              }
-            }
-            ws.send(
-              JSON.stringify({
-                type: 'audio:peers-list',
-                roomId,
-                peerUids: activeAudioUids,
-              })
-            );
-          } else if (audioStatus === 'disconnected') {
-            broadcastToRoom(roomId, { type: 'audio:peer-left', roomId, uid: peer.user.uid }, ws);
+          if (peer.audioStatus === requestedStatus) {
+            return;
           }
+          peer.audioStatus = requestedStatus;
+          sawtnaStore.updateAudioStatus(roomId, peer.user.uid, requestedStatus);
           emitRoomState(roomId);
           return;
         }
@@ -1899,17 +1993,6 @@ async function startServer(): Promise<void> {
           return;
         }
 
-        if (eventType === 'webrtc:signal') {
-          const targetUid = String(msg.targetUid || '');
-          if (!targetUid) return;
-          sendToUid(targetUid, {
-            type: 'webrtc:signal',
-            fromUid: peer.user.uid,
-            roomId: peer.roomId,
-            signal: msg.signal,
-          });
-          return;
-        }
 
         if (eventType === 'game:watch') {
           const gameId = String(msg.gameId || '');

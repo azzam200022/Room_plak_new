@@ -35,6 +35,7 @@ import type {
   AppNotification,
   AppTab,
   DirectMessage,
+  DominoMatchMode,
   FriendshipRecord,
   GameChatMessage,
   GiftEvent,
@@ -103,6 +104,7 @@ import {
   startPracticeForTableApi,
   submitReportApi,
   syncSessionApi,
+  updateOnlineGameVisibilityApi,
   updateProfileApi,
   updateRoomApi,
   verifyRoomPasswordApi,
@@ -134,7 +136,7 @@ import {
   mergeGiftCatalogSnapshots,
   mergeRoomsSnapshots,
 } from './utils/persistenceSync';
-import { useWebRTCAudio } from './hooks/useWebRTCAudio';
+import { useAgoraAudio } from './hooks/useAgoraAudio';
 import { Avatar } from './components/Avatar';
 import { GiftCelebrationOverlay } from './components/GiftArtwork';
 import { RoomsView } from './components/RoomsView';
@@ -144,6 +146,8 @@ import { CreateRoomModal } from './components/CreateRoomModal';
 import { RoomThemeModal } from './components/RoomThemeModal';
 import { GameTableModal } from './components/GameTableModal';
 import { GamePlayArenaOverlay } from './components/GamePlayArenaOverlay';
+import { MatchmakingSearchModal } from './components/MatchmakingSearchModal';
+import { gameSoundFx } from './three/soundFx';
 import { FriendsView } from './components/FriendsView';
 import { FriendChatView } from './components/FriendChatView';
 import { GamesHubView } from './components/GamesHubView';
@@ -152,7 +156,14 @@ import { ProfileView } from './components/ProfileView';
 import { NotificationsModal } from './components/NotificationsModal';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LoginScreen } from './components/LoginScreen';
 import { OwnerEmblem } from './components/OwnerEmblem';
+import {
+  clearAuthUid,
+  isVerifiedAuthenticatedUser,
+  readSavedAuthUid,
+  saveAuthUid,
+} from './utils/authGate';
 import {
   formatUserCoins,
   hasUserUnlimitedCoins,
@@ -166,22 +177,6 @@ const DEFAULT_CATEGORIES: Exclude<RoomCategory, 'الكل'>[] = [
   'شعر وثقافة',
   'تقنية وريادة',
 ];
-
-function readSavedUid(): string {
-  try {
-    return window.localStorage.getItem('sawtna_active_uid_v1') || 'guest_samar_user';
-  } catch {
-    return 'guest_samar_user';
-  }
-}
-
-function saveActiveUid(uid: string): void {
-  try {
-    window.localStorage.setItem('sawtna_active_uid_v1', uid);
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 function readFavoriteRooms(uid: string): string[] {
   try {
@@ -202,9 +197,13 @@ function writeFavoriteRooms(uid: string, ids: string[]): void {
 }
 
 function AppShell() {
-  const [activeUid, setActiveUid] = useState<string>(readSavedUid);
+  const [activeUid, setActiveUid] = useState<string>(readSavedAuthUid);
   const [isFirebaseSignedIn, setIsFirebaseSignedIn] = useState(false);
+  const [authInitialized, setAuthInitialized] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authError, setAuthError] = useState('');
+  const isFirebaseSignedInRef = useRef(false);
+  isFirebaseSignedInRef.current = isFirebaseSignedIn;
 
   const [currentUser, setCurrentUser] = useState<UserProfile>(createDefaultGuestUser);
   const [communityUsers, setCommunityUsers] = useState<UserProfile[]>(COMMUNITY_USERS);
@@ -227,6 +226,7 @@ function AppShell() {
   const [friendOnlineGames, setFriendOnlineGames] = useState<RoomGameState[]>([]);
   const [onlineInvites, setOnlineInvites] = useState<OnlineGameInvite[]>([]);
   const [activeOnlineGameId, setActiveOnlineGameId] = useState<string | null>(null);
+  const [searchingOnlineGameId, setSearchingOnlineGameId] = useState<string | null>(null);
   const [spectatingGame, setSpectatingGame] = useState<RoomGameState | null>(null);
   const [gameChatByGameId, setGameChatByGameId] = useState<Record<string, GameChatMessage[]>>({});
   const [spectatorCountByGameId, setSpectatorCountByGameId] = useState<Record<string, number>>({});
@@ -274,11 +274,15 @@ function AppShell() {
   activeRoomIdRef.current = activeRoomId;
   const activeOnlineGameIdRef = useRef<string | null>(null);
   activeOnlineGameIdRef.current = activeOnlineGameId;
+  const searchingOnlineGameIdRef = useRef<string | null>(null);
+  searchingOnlineGameIdRef.current = searchingOnlineGameId;
+  const matchmakingInFlightRef = useRef(false);
   const onlineGamesRef = useRef<RoomGameState[]>([]);
   onlineGamesRef.current = onlineGames;
   const watchedGameId =
     spectatingGame?.id ??
     activeOnlineGameId ??
+    searchingOnlineGameId ??
     (showGameModal && activeRoomId ? activeGamesByRoom[activeRoomId]?.id ?? null : null);
   const watchedGameIdRef = useRef<string | null>(null);
   watchedGameIdRef.current = watchedGameId;
@@ -448,6 +452,7 @@ function AppShell() {
 
   const loadBootstrap = useCallback(
     async (uid: string) => {
+      if (!uid) return;
       try {
         const data = await fetchBootstrap(uid);
         const savedFavs = readFavoriteRooms(uid);
@@ -457,7 +462,22 @@ function AppShell() {
             new Set([...(data.currentUser.favoriteRoomIds ?? []), ...savedFavs])
           ),
         };
+        const verified = isVerifiedAuthenticatedUser(
+          mergedUser,
+          isFirebaseSignedInRef.current
+        );
+        if (!verified) {
+          clearAuthUid();
+          setIsAuthenticated(false);
+          setActiveUid('');
+          setCurrentUser(createDefaultGuestUser());
+          setAuthInitialized(true);
+          return;
+        }
+
         setCurrentUser(mergedUser);
+        setIsAuthenticated(true);
+        setAuthInitialized(true);
         setCommunityUsers(data.communityUsers);
         setRooms(data.rooms);
         setMessagesByRoom(data.messagesByRoom);
@@ -477,6 +497,7 @@ function AppShell() {
         await hydrateAllPersistence(uid, data);
       } catch (err) {
         console.error('Bootstrap error:', err);
+        setAuthInitialized(true);
       }
     },
     [hydrateAllPersistence]
@@ -484,6 +505,7 @@ function AppShell() {
 
   useEffect(() => {
     setAdminToken('');
+    if (!activeUid) return;
     void loadBootstrap(activeUid);
   }, [activeUid, loadBootstrap]);
 
@@ -510,7 +532,7 @@ function AppShell() {
             .replace(/[^a-zA-Z0-9_.]/g, '')
             .slice(0, 32) || 'samar.user';
           let avatarUrl = (fbUser.photoURL || '').slice(0, 500);
-          let bio = 'مستمع ومتفاعل في غرف سَمَر الصوتية';
+          let bio = 'مستمع ومتفاعل في غرف صَوتنا الصوتية';
 
           try {
             const synced = await syncSignedInUserProfile(fbUser);
@@ -531,8 +553,11 @@ function AppShell() {
             bio,
           });
           setCurrentUser((prev) => ({ ...prev, ...sessionRes.user }));
+          isFirebaseSignedInRef.current = true;
           setIsFirebaseSignedIn(true);
-          saveActiveUid(fbUser.uid);
+          setIsAuthenticated(true);
+          setAuthInitialized(true);
+          saveAuthUid(fbUser.uid);
 
           // Push any locally created gifts/rooms up to Firestore once verified owner signs in
           const localSnap = readLocalPersistedSnapshot();
@@ -554,9 +579,15 @@ function AppShell() {
           }
         } catch (err) {
           console.error(err);
+          setAuthInitialized(true);
         }
       } else {
+        isFirebaseSignedInRef.current = false;
         setIsFirebaseSignedIn(false);
+        if (!readSavedAuthUid()) {
+          setIsAuthenticated(false);
+          setAuthInitialized(true);
+        }
       }
     });
     return unsubscribe;
@@ -564,6 +595,10 @@ function AppShell() {
 
   // Real-Time WebSocket Client with Auto-Reconnect & State Resync
   useEffect(() => {
+    if (!isAuthenticated || !activeUid) {
+      setWsReady(false);
+      return;
+    }
     let disposed = false;
     let reconnectAttempt = 0;
     let reconnectTimer: number | null = null;
@@ -702,8 +737,17 @@ function AppShell() {
               const countVal = data.spectatorCount;
               setSpectatorCountByGameId((prev) => ({ ...prev, [g.id]: countVal }));
             }
+            if (searchingOnlineGameIdRef.current === g.id && g.status === 'playing') {
+              setSearchingOnlineGameId(null);
+              setActiveOnlineGameId(g.id);
+              gameSoundFx.playTurnChime();
+              showToastRef.current('اكتمل عدد اللاعبين! بدأت المباراة الآن.');
+            }
           } else if (type === 'online-game:closed' && data.gameId) {
             const gid = String(data.gameId);
+            if (searchingOnlineGameIdRef.current === gid) {
+              setSearchingOnlineGameId(null);
+            }
             const openFinished =
               activeOnlineGameIdRef.current === gid &&
               onlineGamesRef.current.some((x) => x.id === gid && x.status === 'finished');
@@ -844,10 +888,11 @@ function AppShell() {
       activeSocket?.close();
       wsRef.current = null;
     };
-  }, [activeUid, loadBootstrap]);
+  }, [activeUid, isAuthenticated, loadBootstrap]);
 
   // Fallback reconciliation while a game view is open and WebSocket is temporarily offline
   useEffect(() => {
+    if (!isAuthenticated || !activeUid) return;
     const hasOpenGame = Boolean(
       spectatingGame ||
         activeOnlineGameId ||
@@ -873,6 +918,7 @@ function AppShell() {
     }, 4000);
     return () => clearInterval(timer);
   }, [
+    isAuthenticated,
     wsReady,
     spectatingGame,
     activeOnlineGameId,
@@ -982,7 +1028,7 @@ function AppShell() {
     micPermission,
     joinAudioChannel,
     leaveAudioChannel,
-  } = useWebRTCAudio({
+  } = useAgoraAudio({
     roomId: activeRoomId,
     selfUid: currentUser.uid,
     ws: wsRef.current,
@@ -991,6 +1037,7 @@ function AppShell() {
     isMuted: Boolean(myActiveSeat?.isMuted ?? true),
     allowMicCapture: !isTrialDemoUser,
     onSpeakingChange: handleSpeakingChange,
+    onAudioError: showToast,
   });
 
   const handleToggleAudioChannel = useCallback(() => {
@@ -999,14 +1046,14 @@ function AppShell() {
       showToast('تشغيل المايكات غير متاح للحسابات التجريبية حالياً؛ سجّل الدخول بحساب حقيقي.');
       return;
     }
-    if (channelJoined) {
+    if (channelJoined || audioStatus === 'connecting') {
       leaveAudioChannel();
       showToast('تم فصل القناة الصوتية (لا تزال داخل الغرفة النصية)');
     } else {
       void joinAudioChannel(activeRoomId);
       showToast('جاري الاتصال بالقناة الصوتية الحية');
     }
-  }, [activeRoomId, channelJoined, isTrialDemoUser, joinAudioChannel, leaveAudioChannel, showToast]);
+  }, [activeRoomId, audioStatus, channelJoined, isTrialDemoUser, joinAudioChannel, leaveAudioChannel, showToast]);
 
   const ownedRooms = useMemo(
     () => rooms.filter((r) => r.hostId === currentUser.uid),
@@ -1099,8 +1146,11 @@ function AppShell() {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'room:join', roomId }));
       }
+      if (!isTrialDemoUser) {
+        void joinAudioChannel(roomId);
+      }
     },
-    []
+    [isTrialDemoUser, joinAudioChannel]
   );
 
   const handleRequestEnterRoom = useCallback(
@@ -1793,29 +1843,66 @@ function AppShell() {
     }
   }, [currentUser.uid]);
 
-  const handleMatchmakeOnlineGame = async (gameType: RoomGameType, maxPlayers?: 2 | 4) => {
+  useEffect(() => {
+    if (!searchingOnlineGameId) return;
+    const found = onlineGames.find((g) => g.id === searchingOnlineGameId);
+    if (found && found.status === 'playing') {
+      setSearchingOnlineGameId(null);
+      setActiveOnlineGameId(found.id);
+      gameSoundFx.playTurnChime();
+      showToast('اكتمل عدد اللاعبين! بدأت المباراة الآن.');
+    }
+  }, [onlineGames, searchingOnlineGameId, showToast]);
+
+  const handleMatchmakeOnlineGame = async (
+    gameType: RoomGameType,
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  ) => {
+    if (matchmakingInFlightRef.current) return;
+    matchmakingInFlightRef.current = true;
     try {
-      const res = await matchmakeOnlineGameApi(currentUser.uid, gameType, 'matchmake', maxPlayers);
+      const res = await matchmakeOnlineGameApi(
+        currentUser.uid,
+        gameType,
+        'matchmake',
+        maxPlayers,
+        matchConfig
+      );
       setOnlineGames((prev) => {
         const exists = prev.some((g) => g.id === res.game.id);
         return exists ? prev.map((g) => (g.id === res.game.id ? res.game : g)) : [res.game, ...prev];
       });
-      setActiveOnlineGameId(res.game.id);
-      if (res.matched) {
-        showToast('تمت المطابقة مع منافس! استمتع باللعب 3D');
+      if (res.game.status === 'playing') {
+        setSearchingOnlineGameId(null);
+        setActiveOnlineGameId(res.game.id);
+        showToast('اكتمل العدد! بدأت المباراة 3D الآن');
       } else {
-        showToast('تم فتح طاولة مطابقة أونلاين بانتظار منافس');
+        setActiveOnlineGameId(null);
+        setSearchingOnlineGameId(res.game.id);
       }
       void refreshOnlineLobby();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر بدء المطابقة الأونلاين');
+    } finally {
+      matchmakingInFlightRef.current = false;
     }
   };
 
-  const handlePracticeOnlineGame = async (gameType: RoomGameType, maxPlayers?: 2 | 4) => {
+  const handlePracticeOnlineGame = async (
+    gameType: RoomGameType,
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  ) => {
     try {
-      const res = await startOnlinePracticeGameApi(currentUser.uid, gameType, maxPlayers);
+      const res = await startOnlinePracticeGameApi(
+        currentUser.uid,
+        gameType,
+        maxPlayers,
+        matchConfig
+      );
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
+      setSearchingOnlineGameId(null);
       setActiveOnlineGameId(res.game.id);
       showToast('بدأت جولة تجريبية 3D ضد البوت الآن!');
       void refreshOnlineLobby();
@@ -1827,13 +1914,21 @@ function AppShell() {
   const handleChallengeFriendGame = async (
     gameType: RoomGameType,
     friendUid: string,
-    maxPlayers?: 2 | 4
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
   ) => {
     try {
-      const res = await challengeFriendGameApi(currentUser.uid, gameType, friendUid, maxPlayers);
+      const res = await challengeFriendGameApi(
+        currentUser.uid,
+        gameType,
+        friendUid,
+        maxPlayers,
+        matchConfig
+      );
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
-      setActiveOnlineGameId(res.game.id);
-      showToast('تم إرسال دعوة التحدي بنجاح');
+      setActiveOnlineGameId(null);
+      setSearchingOnlineGameId(res.game.id);
+      showToast('تم إرسال دعوة التحدي — بانتظار انضمام اللاعبين');
       void refreshOnlineLobby();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر إرسال التحدي');
@@ -1844,7 +1939,13 @@ function AppShell() {
     try {
       const res = await joinGameApi(currentUser.uid, gameId);
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
-      setActiveOnlineGameId(res.game.id);
+      if (res.game.status === 'playing') {
+        setSearchingOnlineGameId(null);
+        setActiveOnlineGameId(res.game.id);
+      } else {
+        setActiveOnlineGameId(null);
+        setSearchingOnlineGameId(res.game.id);
+      }
       void refreshOnlineLobby();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر الانضمام للطاولة');
@@ -1864,7 +1965,13 @@ function AppShell() {
           acceptedGame,
           ...prev.filter((g) => g.id !== acceptedGame.id),
         ]);
-        setActiveOnlineGameId(acceptedGame.id);
+        if (acceptedGame.status === 'playing') {
+          setSearchingOnlineGameId(null);
+          setActiveOnlineGameId(acceptedGame.id);
+        } else {
+          setActiveOnlineGameId(null);
+          setSearchingOnlineGameId(acceptedGame.id);
+        }
       }
       void refreshOnlineLobby();
     } catch (err) {
@@ -1899,7 +2006,7 @@ function AppShell() {
       handleLeaveRoom();
     }
     setAdminToken('');
-    saveActiveUid(uid);
+    saveAuthUid(uid);
     setActiveUid(uid);
     setActiveTab('rooms');
     showToast('تم تبديل الحساب بنجاح');
@@ -1926,7 +2033,7 @@ function AppShell() {
       if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
         const host = typeof window !== 'undefined' ? window.location.hostname : '';
         setAuthError(
-          `النطاق (${host}) غير مصرح به في مشروع Firebase (${firebaseProjectId}). أضف "${host}" إلى Authorized domains في هذا المشروع أو استخدم الدخول بالبريد الإلكتروني أدناه.`
+          `النطاق (${host}) غير مصرح به في مشروع Firebase (${firebaseProjectId}). أضف "${host}" إلى Authorized domains في هذا المشروع أو استخدم الدخول بالبريد الإلكتروني.`
         );
         return;
       }
@@ -1942,8 +2049,11 @@ function AppShell() {
     }
     setAdminToken('');
     setCurrentUser(res.user);
-    saveActiveUid(res.user.uid);
+    saveAuthUid(res.user.uid);
+    setIsAuthenticated(true);
+    setAuthInitialized(true);
     setActiveUid(res.user.uid);
+    setActiveTab('rooms');
     showToast('تم إنشاء الحساب وتسجيل الدخول بنجاح');
   };
 
@@ -1955,18 +2065,44 @@ function AppShell() {
     }
     setAdminToken('');
     setCurrentUser(res.user);
-    saveActiveUid(res.user.uid);
+    saveAuthUid(res.user.uid);
+    setIsAuthenticated(true);
+    setAuthInitialized(true);
     setActiveUid(res.user.uid);
+    setActiveTab('rooms');
     showToast('تم تسجيل الدخول بنجاح');
   };
 
   const handleSignOut = async () => {
+    if (activeRoomId) {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'room:leave', roomId: activeRoomId }));
+      }
+      leaveAudioChannel();
+    }
+    setActiveRoomId(null);
+    setShowStageScreen(false);
+    setActiveChatFriendUid(null);
+    setActiveOnlineGameId(null);
+    setSearchingOnlineGameId(null);
+    setSpectatingGame(null);
+    setShowGameModal(false);
+    setShowCreateRoomModal(false);
+    setShowThemeModal(false);
+    setShowNotificationsModal(false);
+    setGiftDrawerState({ open: false });
+
     await signOut(auth).catch(() => {});
+    clearAuthUid();
+    isFirebaseSignedInRef.current = false;
     setIsFirebaseSignedIn(false);
+    setIsAuthenticated(false);
+    setAuthInitialized(true);
     setAdminToken('');
-    saveActiveUid('guest_samar_user');
-    setActiveUid('guest_samar_user');
-    showToast('تم تسجيل الخروج والعودة للحساب التجريبي');
+    setActiveUid('');
+    setCurrentUser(createDefaultGuestUser());
+    setActiveTab('rooms');
+    showToast('تم تسجيل الخروج بنجاح');
   };
 
   const bottomTabs: {
@@ -1989,6 +2125,29 @@ function AppShell() {
   };
 
   const isFullPageFriendChat = Boolean(activeTab === 'friends' && activeChatFriend && !showStageScreen);
+
+  if (!authInitialized || !isAuthenticated) {
+    return (
+      <>
+        <LoginScreen
+          isCheckingSession={!authInitialized}
+          authError={authError}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailLogin={handleEmailLogin}
+          onEmailRegister={handleEmailRegister}
+        />
+        {toastNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed bottom-8 left-1/2 z-50 max-w-[390px] -translate-x-1/2 rounded-xl border border-amber-300/25 bg-[#1B1638]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md"
+          >
+            {toastNotice}
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen w-full bg-[#04030B] bg-[radial-gradient(ellipse_65%_50%_at_50%_0%,rgba(124,58,237,0.14),transparent_70%)] flex justify-center md:items-center md:p-4">
@@ -2189,7 +2348,16 @@ function AppShell() {
                   onStartPractice={handlePracticeOnlineGame}
                   onChallengeFriend={handleChallengeFriendGame}
                   onJoinOnlineGame={handleJoinOnlineGame}
-                  onOpenOnlineGame={(gid) => setActiveOnlineGameId(gid)}
+                  onOpenOnlineGame={(gid) => {
+                    const target = onlineGames.find((g) => g.id === gid);
+                    if (target && target.status === 'waiting') {
+                      setActiveOnlineGameId(null);
+                      setSearchingOnlineGameId(gid);
+                    } else {
+                      setSearchingOnlineGameId(null);
+                      setActiveOnlineGameId(gid);
+                    }
+                  }}
                   onSpectateGame={(gameId) => handleSpectateGame(gameId)}
                   onRespondInvite={handleRespondOnlineInvite}
                 />
@@ -2213,7 +2381,7 @@ function AppShell() {
                   currentUser={currentUser}
                   ownedRooms={ownedRooms}
                   giftCatalog={giftCatalog}
-                  isFirebaseSignedIn={isFirebaseSignedIn || activeUid.startsWith('user_')}
+                  isFirebaseSignedIn={isFirebaseSignedIn || isVerifiedAuthenticatedUser(currentUser, isFirebaseSignedIn)}
                   authError={authError}
                   transactions={walletTransactions}
                   dailyClaimed={dailyClaimed}
@@ -2223,7 +2391,6 @@ function AppShell() {
                   onEmailLogin={handleEmailLogin}
                   onEmailRegister={handleEmailRegister}
                   onSignOut={handleSignOut}
-                  onSwitchAccount={handleSwitchAccount}
                   onOpenAdminDashboard={
                     currentUser.isAdmin ? () => handleSelectBottomTab('admin') : undefined
                   }
@@ -2390,9 +2557,15 @@ function AppShell() {
                 : 0
             }
             wsReady={wsReady}
-            onCreateGame={async (gameType, maxPlayers) => {
+            onCreateGame={async (gameType, maxPlayers, matchConfig) => {
               try {
-                const res = await createGameApi(currentUser.uid, activeRoom.id, gameType, maxPlayers);
+                const res = await createGameApi(
+                  currentUser.uid,
+                  activeRoom.id,
+                  gameType,
+                  maxPlayers,
+                  matchConfig
+                );
                 setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
                 return { ok: true };
               } catch (err) {
@@ -2460,7 +2633,13 @@ function AppShell() {
                   currentUser.uid,
                   activeRoom.id,
                   finishedGame.gameType,
-                  finishedGame.maxPlayers
+                  finishedGame.maxPlayers,
+                  finishedGame.gameType === 'domino'
+                    ? {
+                        matchMode: finishedGame.matchMode,
+                        targetPoints: finishedGame.targetPoints,
+                      }
+                    : undefined
                 );
                 let nextGame = created.game;
                 if (wasPractice) {
@@ -2500,9 +2679,11 @@ function AppShell() {
             wsReady={wsReady}
             onCloseView={() => {
               const closingId = activeOnlineGame.id;
-              const wasFinished = activeOnlineGame.status === 'finished';
+              const isEndedForUser =
+                activeOnlineGame.status === 'finished' ||
+                Boolean(activeOnlineGame.forfeitedUids?.includes(currentUser.uid));
               setActiveOnlineGameId(null);
-              if (wasFinished) {
+              if (isEndedForUser) {
                 setOnlineGames((prev) => prev.filter((g) => g.id !== closingId));
               }
             }}
@@ -2560,11 +2741,18 @@ function AppShell() {
                 p.uid.startsWith('bot_practice_')
               );
               const targetMax = finishedGame.maxPlayers ?? (finishedGame.gameType === 'chess' ? 2 : 4);
+              const matchConfig =
+                finishedGame.gameType === 'domino'
+                  ? {
+                      matchMode: finishedGame.matchMode,
+                      targetPoints: finishedGame.targetPoints,
+                    }
+                  : undefined;
               setOnlineGames((prev) => prev.filter((g) => g.id !== finishedGame.id));
               if (wasPractice) {
-                await handlePracticeOnlineGame(finishedGame.gameType, targetMax);
+                await handlePracticeOnlineGame(finishedGame.gameType, targetMax, matchConfig);
               } else {
-                await handleMatchmakeOnlineGame(finishedGame.gameType, targetMax);
+                await handleMatchmakeOnlineGame(finishedGame.gameType, targetMax, matchConfig);
               }
             }}
             onInviteFriendToMatch={handleInviteFriendToOnlineGame}
@@ -2573,6 +2761,63 @@ function AppShell() {
             onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
             onSendMatchGift={handleSendMatchGift}
             onReportUser={(payload) => void handleSubmitReport(payload)}
+          />
+        );
+      })()}
+
+      {(() => {
+        const searchingOnlineGame = searchingOnlineGameId
+          ? onlineGames.find((g) => g.id === searchingOnlineGameId) ?? null
+          : null;
+        if (!searchingOnlineGame || searchingOnlineGame.status !== 'waiting') return null;
+        return (
+          <MatchmakingSearchModal
+            game={searchingOnlineGame}
+            currentUser={currentUser}
+            friends={friendsList}
+            onCancelSearch={async (gameId) => {
+              try {
+                await closeGameApi(currentUser.uid, gameId);
+              } finally {
+                setSearchingOnlineGameId(null);
+                setOnlineGames((prev) => prev.filter((g) => g.id !== gameId));
+                void refreshOnlineLobby();
+              }
+            }}
+            onQuickStartBot={async (gameId) => {
+              const res = await startPracticeForTableApi(currentUser.uid, gameId);
+              setOnlineGames((prev) =>
+                prev.map((g) => (g.id === res.game.id ? res.game : g))
+              );
+              setSearchingOnlineGameId(null);
+              setActiveOnlineGameId(res.game.id);
+              gameSoundFx.playTurnChime();
+              showToast('تم إكمال المقاعد بالبوت وبدأت المباراة الآن!');
+              void refreshOnlineLobby();
+            }}
+            onStartNow={async (gameId) => {
+              const res = await startGameApi(currentUser.uid, gameId);
+              setOnlineGames((prev) =>
+                prev.map((g) => (g.id === res.game.id ? res.game : g))
+              );
+              setSearchingOnlineGameId(null);
+              setActiveOnlineGameId(res.game.id);
+              gameSoundFx.playTurnChime();
+              void refreshOnlineLobby();
+            }}
+            onInviteFriend={async (gameId, friendUid) => {
+              await handleInviteFriendToOnlineGame(gameId, friendUid);
+            }}
+            onChangeVisibility={async (gameId, visibility) => {
+              const res = await updateOnlineGameVisibilityApi(currentUser.uid, gameId, visibility);
+              setOnlineGames((prev) =>
+                prev.map((g) => (g.id === res.game.id ? res.game : g))
+              );
+              void refreshOnlineLobby();
+            }}
+            onContinueSearch={async () => {
+              await refreshOnlineLobby();
+            }}
           />
         );
       })()}

@@ -307,3 +307,249 @@ test('maxPlayers (2 or 4) enforces table capacity and ranks 4-player podium outc
   // All 3 practice bot slots have unique bot_practice_ UIDs
   assert.equal(new Set(PRACTICE_BOT_PLAYERS.map((b) => b.uid)).size, 3);
 });
+
+test('Universal forfeit ends 2-player matches and crowns opponent with 0 coins for leaver', () => {
+  for (const gameType of ['snakes_ladders', 'domino', 'uno', 'chess'] as const) {
+    let g = createGameSession(`g_f2_${gameType}`, gameType, p1, { scope: 'online', maxPlayers: 2 });
+    g = joinRoomGame(g, p2).game!;
+    g = startRoomGame(g, 'u1').game!;
+
+    const res = applyGameAction(g, 'u1', { type: 'forfeit' });
+    assert.equal(res.ok, true);
+    const finished = res.game!;
+    assert.equal(finished.status, 'finished');
+    assert.equal(finished.winnerUid, 'u2');
+    assert.deepEqual(finished.forfeitedUids, ['u1']);
+
+    const summary = buildMatchSummaryResult(finished, res.eventText);
+    const winOut = summary.outcomes.find((o) => o.uid === 'u2')!;
+    const loseOut = summary.outcomes.find((o) => o.uid === 'u1')!;
+    assert.equal(winOut.result, 'winner');
+    assert.equal(winOut.rank, 1);
+    assert.ok(winOut.coinsDelta > 0);
+    assert.equal(loseOut.result, 'loser');
+    assert.equal(loseOut.rank, 2);
+    assert.equal(loseOut.coinsDelta, 0);
+    assert.ok(loseOut.message.includes('انسحبت'));
+  }
+});
+
+test('4-player partial forfeit gives leaver personal loss result while remaining players continue and skip leaver turns', () => {
+  const p3 = { uid: 'u3', displayName: 'فاطمة', avatarUrl: '', seat: 2 };
+  const p4 = { uid: 'u4', displayName: 'أحمد', avatarUrl: '', seat: 3 };
+
+  // 4-player Snakes & Ladders: u1 (current turn) forfeits -> turn shifts to u2, match stays playing
+  let snl = createGameSession('g_f4_snl', 'snakes_ladders', p1, { scope: 'online', maxPlayers: 4 });
+  snl = joinRoomGame(snl, p2).game!;
+  snl = joinRoomGame(snl, p3).game!;
+  snl = joinRoomGame(snl, p4).game!;
+  snl = startRoomGame(snl, 'u1').game!;
+  assert.equal(snl.currentTurnUid, 'u1');
+
+  const forfeit1 = applyGameAction(snl, 'u1', { type: 'forfeit' });
+  assert.equal(forfeit1.ok, true);
+  snl = forfeit1.game!;
+  assert.equal(snl.status, 'playing');
+  assert.equal(snl.currentTurnUid, 'u2');
+  assert.deepEqual(snl.forfeitedUids, ['u1']);
+  const u1Personal = snl.forfeitResults?.u1;
+  assert.ok(u1Personal);
+  assert.equal(u1Personal.outcomes.find((o) => o.uid === 'u1')?.result, 'loser');
+  assert.equal(u1Personal.outcomes.find((o) => o.uid === 'u1')?.rank, 4);
+
+  // Forfeited u1 cannot roll anymore
+  assert.equal(applyGameAction(snl, 'u1', { type: 'roll' }).ok, false);
+
+  // Roll through turns u2 -> u3 -> u4 -> skips u1 back to u2
+  for (let i = 0; i < 6 && snl.status === 'playing'; i++) {
+    assert.notEqual(snl.currentTurnUid, 'u1');
+    const r = applyGameAction(snl, snl.currentTurnUid, { type: 'roll' });
+    assert.equal(r.ok, true);
+    snl = r.game!;
+  }
+
+  // UNO 4-player: u2 forfeits -> u1's draw_card skips u2 and lands on u3
+  let uno = createGameSession('g_f4_uno', 'uno', p1, { scope: 'online', maxPlayers: 4 });
+  uno = joinRoomGame(uno, p2).game!;
+  uno = joinRoomGame(uno, p3).game!;
+  uno = joinRoomGame(uno, p4).game!;
+  uno = startRoomGame(uno, 'u1').game!;
+  uno = applyGameAction(uno, 'u2', { type: 'forfeit' }).game!;
+  assert.equal(uno.status, 'playing');
+  uno = applyGameAction(uno, 'u1', { type: 'draw_card' }).game!;
+  if (uno.currentTurnUid === 'u1') {
+    // Drew a playable card, pass turn
+    uno = applyGameAction(uno, 'u1', { type: 'pass_turn' }).game!;
+  }
+  assert.equal(uno.currentTurnUid, 'u3');
+
+  // If 2 more players forfeit, only u4 remains -> match finishes and u4 wins
+  uno = applyGameAction(uno, 'u1', { type: 'forfeit' }).game!;
+  assert.equal(uno.status, 'playing');
+  uno = applyGameAction(uno, 'u3', { type: 'forfeit' }).game!;
+  assert.equal(uno.status, 'finished');
+  assert.equal(uno.winnerUid, 'u4');
+  const finalSummary = buildMatchSummaryResult(uno);
+  assert.equal(finalSummary.outcomes.find((o) => o.uid === 'u4')?.rank, 1);
+  assert.equal(finalSummary.outcomes.find((o) => o.uid === 'u2')?.rank, 4);
+  assert.equal(finalSummary.outcomes.find((o) => o.uid === 'u1')?.rank, 3);
+  assert.equal(finalSummary.outcomes.find((o) => o.uid === 'u3')?.rank, 2);
+});
+
+test('Domino toggle_auto flips auto-play state independently of turn and preserves valid bot actions', () => {
+  let domino = createGameSession('g_dom_auto', 'domino', p1, { scope: 'online', maxPlayers: 2 });
+  domino = joinRoomGame(domino, p2).game!;
+  domino = startRoomGame(domino, 'u1').game!;
+
+  const offTurnUid = domino.currentTurnUid === 'u1' ? 'u2' : 'u1';
+  const toggleOn = applyGameAction(domino, offTurnUid, { type: 'toggle_auto', enabled: true });
+  assert.equal(toggleOn.ok, true);
+  domino = toggleOn.game!;
+  assert.equal((domino.state as unknown as DominoState).autoPlayByUid?.[offTurnUid], true);
+
+  const botAct = pickBotAction(domino, domino.currentTurnUid, { allowAutoPlayHuman: true });
+  assert.ok(botAct);
+  assert.equal(applyGameAction(domino, domino.currentTurnUid, botAct).ok, true);
+
+  const toggleOff = applyGameAction(domino, offTurnUid, { type: 'toggle_auto' });
+  assert.equal(toggleOff.ok, true);
+  assert.equal((toggleOff.game!.state as unknown as DominoState).autoPlayByUid?.[offTurnUid], false);
+});
+
+test('Domino single_round finishes immediately on Round 1 and records roundsHistory', () => {
+  let game = createGameSession('g_dom_sr', 'domino', p1, {
+    scope: 'online',
+    maxPlayers: 2,
+    matchMode: 'single_round',
+  });
+  game = joinRoomGame(game, p2).game!;
+  game = startRoomGame(game, 'u1').game!;
+
+  const st = game.state as unknown as DominoState;
+  st.hands.u1 = [{ id: 'dom_6_6', a: 6, b: 6 }];
+  st.hands.u2 = [
+    { id: 'dom_5_5', a: 5, b: 5 },
+    { id: 'dom_4_4', a: 4, b: 4 },
+  ];
+  st.boneyard = [];
+  st.chain = [{ id: 'dom_6_0', a: 6, b: 0, leftVal: 6, rightVal: 0, ownerUid: 'u2' }];
+  st.leftEnd = 6;
+  st.rightEnd = 0;
+  game.currentTurnUid = 'u1';
+
+  const res = applyGameAction(game, 'u1', { type: 'play_tile', tileId: 'dom_6_6', side: 'left' });
+  assert.equal(res.ok, true);
+  const finished = res.game!;
+  assert.equal(finished.status, 'finished');
+  assert.equal(finished.winnerUid, 'u1');
+
+  const finSt = finished.state as unknown as DominoState;
+  assert.equal(finSt.roundScores?.u1, 18); // 5+5 + 4+4
+  assert.equal(finSt.roundsHistory?.length, 1);
+  assert.equal(finSt.roundsHistory?.[0].reason, 'domino');
+  assert.equal(finSt.roundsHistory?.[0].pointsAwarded, 18);
+});
+
+test('Domino points mode (101) advances rounds when below target and finishes once target reached', () => {
+  let game = createGameSession('g_dom_pts', 'domino', p1, {
+    scope: 'online',
+    maxPlayers: 2,
+    matchMode: 'points',
+    targetPoints: 101,
+  });
+  game = joinRoomGame(game, p2).game!;
+  game = startRoomGame(game, 'u1').game!;
+
+  // Round 1: u1 wins 20 points (< 101) -> advances to Round 2
+  const st1 = game.state as unknown as DominoState;
+  st1.hands.u1 = [{ id: 'dom_3_3', a: 3, b: 3 }];
+  st1.hands.u2 = [{ id: 'dom_5_5', a: 5, b: 5 }, { id: 'dom_5_5b', a: 5, b: 5 }];
+  st1.boneyard = [];
+  st1.chain = [{ id: 'dom_3_0', a: 3, b: 0, leftVal: 3, rightVal: 0, ownerUid: 'u2' }];
+  st1.leftEnd = 3;
+  st1.rightEnd = 0;
+  game.currentTurnUid = 'u1';
+
+  const r1 = applyGameAction(game, 'u1', { type: 'play_tile', tileId: 'dom_3_3', side: 'left' });
+  assert.equal(r1.ok, true);
+  const round2Game = r1.game!;
+  assert.equal(round2Game.status, 'playing');
+  const r2St = round2Game.state as unknown as DominoState;
+  assert.equal(r2St.roundNumber, 2);
+  assert.equal(r2St.roundScores?.u1, 20);
+  assert.equal(r2St.roundsHistory?.length, 1);
+  assert.equal(r2St.hands.u1.length, 7);
+  assert.equal(r2St.hands.u2.length, 7);
+
+  // Blocked Round 2 tie-breaker: equal pips (10 vs 10) -> fewer tiles (1 vs 2) wins!
+  // Also make u1 already at 100 points so +1 pushes to 101 and finishes match.
+  r2St.roundScores = { u1: 100, u2: 0 };
+  r2St.hands.u1 = [{ id: 'dom_5_5', a: 5, b: 5 }]; // 10 pips, 1 tile
+  r2St.hands.u2 = [
+    { id: 'dom_2_3', a: 2, b: 3 },
+    { id: 'dom_1_4', a: 1, b: 4 },
+  ]; // 10 pips, 2 tiles
+  r2St.boneyard = [];
+  r2St.chain = [{ id: 'dom_6_6', a: 6, b: 6, leftVal: 6, rightVal: 6, ownerUid: 'u2' }];
+  r2St.leftEnd = 6;
+  r2St.rightEnd = 6;
+  r2St.consecutivePasses = 1;
+  round2Game.currentTurnUid = 'u1';
+
+  const blockedFin = applyGameAction(round2Game, 'u1', { type: 'pass' });
+  assert.equal(blockedFin.ok, true);
+  assert.equal(blockedFin.game!.status, 'finished');
+  assert.equal(blockedFin.game!.winnerUid, 'u1');
+  const finSt = blockedFin.game!.state as unknown as DominoState;
+  assert.equal(finSt.roundsHistory?.length, 2);
+  assert.equal(finSt.roundsHistory?.[1].reason, 'blocked');
+  assert.equal(finSt.roundScores?.u1, 101);
+});
+
+test('computeSerpentineDominoLayout wraps long chains into U-turns with finite non-overlapping bounds', async () => {
+  const { computeSerpentineDominoLayout } = await import('../components/DominoBoardLuxury.tsx');
+  const longChain = Array.from({ length: 24 }, (_, i) => ({
+    id: `t_${i}`,
+    leftVal: ((i % 6) as 0 | 1 | 2 | 3 | 4 | 5 | 6),
+    rightVal: (((i + 1) % 6) as 0 | 1 | 2 | 3 | 4 | 5 | 6),
+    isDouble: i === 0 || i === 4 || i === 8 || i === 12 || i === 17,
+    isNewest: i === 23,
+  }));
+
+  for (const width of [280, 320, 380, 460]) {
+    const layout = computeSerpentineDominoLayout(longChain, { left: 0, right: 0 }, width);
+    assert.equal(layout.tiles.length, 24);
+    assert.equal(layout.dropSlots.length, 2);
+    assert.ok(layout.connectors.length >= 2, `Expected at least 2 U-turn connectors at width=${width}`);
+    assert.ok(layout.width > 100 && layout.height > 120);
+
+    // Every pair of placed tiles must have zero bounding-box overlap (at least 1px clearance)
+    for (let i = 0; i < layout.tiles.length; i++) {
+      for (let j = i + 1; j < layout.tiles.length; j++) {
+        const a = layout.tiles[i];
+        const b = layout.tiles[j];
+        const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        assert.ok(
+          overlapX <= 0 || overlapY <= 0,
+          `Overlap detected at width=${width} between ${a.id} (${a.x},${a.y},${a.w}x${a.h}) and ${b.id} (${b.x},${b.y},${b.w}x${b.h})`
+        );
+      }
+    }
+
+    // Drop slots must also never overlap any placed tile
+    for (const slot of layout.dropSlots) {
+      for (const tile of layout.tiles) {
+        const overlapX = Math.min(slot.x + slot.w, tile.x + tile.w) - Math.max(slot.x, tile.x);
+        const overlapY = Math.min(slot.y + slot.h, tile.y + tile.h) - Math.max(slot.y, tile.y);
+        assert.ok(
+          overlapX <= 0 || overlapY <= 0,
+          `Drop slot ${slot.side} overlaps tile ${tile.id} at width=${width}`
+        );
+      }
+    }
+  }
+});
+
+
+

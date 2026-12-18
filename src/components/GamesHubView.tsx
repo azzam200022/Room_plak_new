@@ -12,7 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import { gameSoundFx } from '../three/soundFx';
-import type { OnlineGameInvite, RoomGameState, RoomGameType, UserProfile } from '../types';
+import type {
+  DominoMatchMode,
+  OnlineGameInvite,
+  RoomGameState,
+  RoomGameType,
+  UserProfile,
+} from '../types';
 import { Avatar } from './Avatar';
 import { GameEmblemSvg } from './GameEmblemSvg';
 
@@ -23,12 +29,21 @@ interface GamesHubViewProps {
   openOnlineGames: RoomGameState[];
   friendGames?: RoomGameState[];
   onlineInvites: OnlineGameInvite[];
-  onMatchmake: (gameType: RoomGameType, maxPlayers?: 2 | 4) => Promise<void>;
-  onStartPractice: (gameType: RoomGameType, maxPlayers?: 2 | 4) => Promise<void>;
+  onMatchmake: (
+    gameType: RoomGameType,
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  ) => Promise<void>;
+  onStartPractice: (
+    gameType: RoomGameType,
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  ) => Promise<void>;
   onChallengeFriend: (
     gameType: RoomGameType,
     friendUid: string,
-    maxPlayers?: 2 | 4
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
   ) => Promise<void>;
   onJoinOnlineGame: (gameId: string) => Promise<void>;
   onOpenOnlineGame: (gameId: string) => void;
@@ -105,6 +120,8 @@ export function GamesHubView({
     chess: 2,
     uno: 2,
   });
+  const [dominoMatchMode, setDominoMatchMode] = useState<DominoMatchMode>('points');
+  const [dominoTargetPoints, setDominoTargetPoints] = useState<101 | 201>(101);
 
   const friendUidSet = new Set(friends.map((f) => f.uid));
 
@@ -398,6 +415,73 @@ export function GamesHubView({
                 </div>
               )}
 
+              {g.type === 'domino' && (
+                <div className="relative mt-2 space-y-2 rounded-2xl border border-[#e3b94b]/25 bg-[#140d2b]/90 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold text-amber-200">نظام اللعب</span>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+                      {(
+                        [
+                          ['points', 'نقاط مستمرة'],
+                          ['single_round', 'جولة واحدة'],
+                        ] as const
+                      ).map(([modeVal, label]) => {
+                        const active = dominoMatchMode === modeVal;
+                        return (
+                          <button
+                            key={modeVal}
+                            type="button"
+                            data-testid={`domino-mode-${modeVal}`}
+                            onClick={() => {
+                              gameSoundFx.unlock();
+                              gameSoundFx.playUiTap();
+                              setDominoMatchMode(modeVal);
+                            }}
+                            className={`min-h-[28px] rounded-lg px-2.5 text-[10.5px] font-black transition-all ${
+                              active
+                                ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-[#190934] shadow'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {dominoMatchMode === 'points' && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-purple-200">الهدف النهائي</span>
+                      <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+                        {([101, 201] as const).map((pts) => {
+                          const active = dominoTargetPoints === pts;
+                          return (
+                            <button
+                              key={pts}
+                              type="button"
+                              data-testid={`domino-target-${pts}`}
+                              onClick={() => {
+                                gameSoundFx.unlock();
+                                gameSoundFx.playUiTap();
+                                setDominoTargetPoints(pts);
+                              }}
+                              className={`min-h-[28px] rounded-lg px-3 font-mono-num text-[10.5px] font-black transition-all ${
+                                active
+                                  ? 'bg-gradient-to-b from-[#a855f7] to-[#6d28d9] text-white shadow'
+                                  : 'text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              {pts} نقطة
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="relative mt-3 grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -408,7 +492,13 @@ export function GamesHubView({
                       gameSoundFx.unlock();
                       gameSoundFx.playUiTap();
                       setBusyKey(`mm_${g.type}`);
-                      await onMatchmake(g.type, selectedCount);
+                      await onMatchmake(
+                        g.type,
+                        selectedCount,
+                        g.type === 'domino'
+                          ? { matchMode: dominoMatchMode, targetPoints: dominoTargetPoints }
+                          : undefined
+                      );
                       setBusyKey(null);
                     })()
                   }
@@ -447,7 +537,13 @@ export function GamesHubView({
                     gameSoundFx.unlock();
                     gameSoundFx.playUiTap();
                     setBusyKey(`pr_${g.type}`);
-                    await onStartPractice(g.type, selectedCount);
+                    await onStartPractice(
+                      g.type,
+                      selectedCount,
+                      g.type === 'domino'
+                        ? { matchMode: dominoMatchMode, targetPoints: dominoTargetPoints }
+                        : undefined
+                    );
                     setBusyKey(null);
                   })()
                 }
@@ -527,7 +623,14 @@ export function GamesHubView({
                           const targetGame = challengePickerGame;
                           const maxPlayers = targetGame === 'chess' ? 2 : playerCountByGame[targetGame];
                           setBusyKey(`ch_${friend.uid}`);
-                          await onChallengeFriend(targetGame, friend.uid, maxPlayers);
+                          await onChallengeFriend(
+                            targetGame,
+                            friend.uid,
+                            maxPlayers,
+                            targetGame === 'domino'
+                              ? { matchMode: dominoMatchMode, targetPoints: dominoTargetPoints }
+                              : undefined
+                          );
                           setBusyKey(null);
                           setChallengePickerGame(null);
                         })()

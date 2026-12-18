@@ -1,5 +1,7 @@
 import { randomInt } from 'node:crypto';
 import type {
+  DominoMatchMode,
+  DominoRoundRecord,
   GameScope,
   MatchPlayerOutcome,
   MatchSummaryResult,
@@ -75,8 +77,27 @@ export interface DominoState {
   rightEnd: number | null;
   consecutivePasses: number;
   roundNumber: number;
+  matchMode?: DominoMatchMode;
+  targetPoints?: number;
+  roundScores?: Record<string, number>;
+  roundsHistory?: DominoRoundRecord[];
   lastEvent: string;
   pipTotals?: Record<string, number>;
+  autoPlayByUid?: Record<string, boolean>;
+}
+
+export function normalizeDominoMatchConfig(
+  matchMode?: unknown,
+  targetPoints?: unknown
+): { matchMode: DominoMatchMode; targetPoints: number } {
+  if (matchMode === 'single_round') {
+    return { matchMode: 'single_round', targetPoints: 0 };
+  }
+  const num = Number(targetPoints);
+  if (num === 201) {
+    return { matchMode: 'points', targetPoints: 201 };
+  }
+  return { matchMode: 'points', targetPoints: 101 };
 }
 
 function buildDominoDeck(): DominoTile[] {
@@ -139,14 +160,18 @@ export function createDominoGame(
   id: string,
   scope: GameScope,
   host: RoomGamePlayer,
-  roomId?: string
+  roomId?: string,
+  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
 ): RoomGameState {
   const now = Date.now();
+  const cfg = normalizeDominoMatchConfig(matchConfig?.matchMode, matchConfig?.targetPoints);
   return {
     id,
     scope,
     roomId,
     gameType: 'domino',
+    matchMode: cfg.matchMode,
+    targetPoints: cfg.targetPoints,
     status: 'waiting',
     hostUid: host.uid,
     players: [{ ...host, seat: 0, color: 'red' }],
@@ -161,6 +186,10 @@ export function createDominoGame(
       rightEnd: null,
       consecutivePasses: 0,
       roundNumber: 1,
+      matchMode: cfg.matchMode,
+      targetPoints: cfg.targetPoints,
+      roundScores: { [host.uid]: 0 },
+      roundsHistory: [],
       lastEvent: 'بانتظار انضمام اللاعبين وبدء الدومينو',
     } satisfies DominoState as unknown as Record<string, unknown>,
     createdAt: now,
@@ -168,24 +197,183 @@ export function createDominoGame(
   };
 }
 
+export function getActivePlayers(
+  game: Pick<RoomGameState, 'players' | 'forfeitedUids'>
+): RoomGamePlayer[] {
+  const forfeited = new Set(game.forfeitedUids ?? []);
+  return game.players.filter((p) => !forfeited.has(p.uid));
+}
+
+export function getNextActivePlayerUid(
+  game: Pick<RoomGameState, 'players' | 'forfeitedUids'>,
+  fromUid: string
+): string {
+  const forfeited = new Set(game.forfeitedUids ?? []);
+  const total = game.players.length;
+  if (total === 0) return fromUid;
+  const startIdx = Math.max(0, game.players.findIndex((p) => p.uid === fromUid));
+  for (let offset = 1; offset <= total; offset++) {
+    const candidate = game.players[(startIdx + offset) % total];
+    if (candidate && !forfeited.has(candidate.uid)) {
+      return candidate.uid;
+    }
+  }
+  return fromUid;
+}
+
 export function applyDominoAction(
   game: RoomGameState,
   actorUid: string,
-  action: { type: string; tileId?: string; side?: 'left' | 'right' }
+  action: { type: string; tileId?: string; side?: 'left' | 'right'; enabled?: boolean }
 ): GameActionResult {
   if (game.status !== 'playing') {
     return { ok: false, error: 'مباراة الدومينو ليست قيد التشغيل.' };
   }
-  if (game.currentTurnUid !== actorUid) {
-    return { ok: false, error: 'ليس دورك الآن.' };
+  if ((game.forfeitedUids ?? []).includes(actorUid)) {
+    return { ok: false, error: 'لقد انسحبت من هذه الجولة بالفعل.' };
   }
-
   const st = game.state as unknown as DominoState;
   const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
   if (actorIdx < 0) return { ok: false, error: 'أنت لست لاعباً في هذه الطاولة.' };
   const actor = game.players[actorIdx];
-  const nextUid = game.players[(actorIdx + 1) % game.players.length].uid;
+
+  if (action.type === 'toggle_auto') {
+    const prevAuto = st.autoPlayByUid ?? {};
+    const nextEnabled =
+      typeof action.enabled === 'boolean' ? action.enabled : !Boolean(prevAuto[actorUid]);
+    const nextAutoPlay = { ...prevAuto, [actorUid]: nextEnabled };
+    const eventText = nextEnabled
+      ? `فعّل ${actor.displayName} اللعب التلقائي`
+      : `عاد ${actor.displayName} للعب اليدوي`;
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        autoPlayByUid: nextAutoPlay,
+        lastEvent: eventText,
+      } satisfies DominoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  if (game.currentTurnUid !== actorUid) {
+    return { ok: false, error: 'ليس دورك الآن.' };
+  }
+
+  const nextUid = getNextActivePlayerUid(game, actorUid);
   const myHand = [...(st.hands[actorUid] ?? [])];
+
+  const resolveDominoRoundEnd = (
+    winner: RoomGamePlayer,
+    reason: 'domino' | 'blocked',
+    handsMap: Record<string, DominoTile[]>,
+    pipTotals: Record<string, number>,
+    nextChain: DominoPlacedTile[],
+    nextLeftEnd: number | null,
+    nextRightEnd: number | null,
+    passesCount: number
+  ): GameActionResult => {
+    const mode: DominoMatchMode = st.matchMode ?? game.matchMode ?? 'points';
+    const targetPts =
+      mode === 'single_round' ? 0 : st.targetPoints ?? game.targetPoints ?? 101;
+    const activePlayers = getActivePlayers(game);
+    const activeSet = new Set(activePlayers.map((p) => p.uid));
+
+    const winnerPips = pipTotals[winner.uid] ?? 0;
+    const opponentsPips = game.players.reduce((sum, p) => {
+      if (p.uid === winner.uid) return sum;
+      if (activeSet.size > 0 && !activeSet.has(p.uid)) return sum;
+      return sum + (pipTotals[p.uid] ?? 0);
+    }, 0);
+    const rawDiff = reason === 'domino' ? opponentsPips : opponentsPips - winnerPips;
+    const pointsAwarded = Math.max(1, rawDiff);
+
+    const nextScores: Record<string, number> = { ...(st.roundScores ?? {}) };
+    for (const p of game.players) {
+      if (typeof nextScores[p.uid] !== 'number') {
+        nextScores[p.uid] = 0;
+      }
+    }
+    nextScores[winner.uid] = (nextScores[winner.uid] ?? 0) + pointsAwarded;
+
+    const roundRec: DominoRoundRecord = {
+      roundNumber: st.roundNumber || 1,
+      winnerUid: winner.uid,
+      winnerName: winner.displayName,
+      pointsAwarded,
+      reason,
+      scoresSnapshot: { ...nextScores },
+      pipTotals: { ...pipTotals },
+      endedAt: Date.now(),
+    };
+    const nextHistory = [...(st.roundsHistory ?? []), roundRec];
+
+    const matchFinished =
+      mode === 'single_round' || (nextScores[winner.uid] ?? 0) >= targetPts;
+
+    if (matchFinished) {
+      const eventText =
+        mode === 'single_round'
+          ? reason === 'domino'
+            ? `أنهى ${winner.displayName} جميع قطعه وفاز بالجولة الحاسمة!`
+            : `أُغلقت السلسلة! فاز ${winner.displayName} بأقل نقاط (${winnerPips})`
+          : `فاز ${winner.displayName} بالمباراة بعد بلوغ ${nextScores[winner.uid]} / ${targetPts} نقطة!`;
+
+      const updated: RoomGameState = {
+        ...game,
+        status: 'finished',
+        currentTurnUid: winner.uid,
+        winnerUid: winner.uid,
+        winnerName: winner.displayName,
+        state: {
+          ...st,
+          hands: handsMap,
+          chain: nextChain,
+          leftEnd: nextLeftEnd,
+          rightEnd: nextRightEnd,
+          consecutivePasses: passesCount,
+          roundScores: nextScores,
+          roundsHistory: nextHistory,
+          pipTotals,
+          lastEvent: eventText,
+        } satisfies DominoState as unknown as Record<string, unknown>,
+        updatedAt: Date.now(),
+      };
+      return { ok: true, game: updated, eventText };
+    }
+
+    // Multi-round points mode continues: deal fresh round cleanly while retaining roundScores & roundsHistory
+    const roundParticipants = activePlayers.length >= 2 ? activePlayers : game.players;
+    const nextRoundNum = (st.roundNumber || 1) + 1;
+    const dealt = dealDominoRound(roundParticipants);
+    const starterName =
+      roundParticipants.find((p) => p.uid === dealt.starterUid)?.displayName ?? winner.displayName;
+    const eventText = `فاز ${winner.displayName} بالجولة ${roundRec.roundNumber} (+${pointsAwarded} نقطة) — بدأت الجولة ${nextRoundNum} (${starterName})`;
+
+    const updated: RoomGameState = {
+      ...game,
+      status: 'playing',
+      currentTurnUid: dealt.starterUid,
+      state: {
+        ...st,
+        hands: dealt.hands,
+        boneyard: dealt.boneyard,
+        boneyardCount: dealt.boneyard.length,
+        chain: [],
+        leftEnd: null,
+        rightEnd: null,
+        consecutivePasses: 0,
+        roundNumber: nextRoundNum,
+        roundScores: nextScores,
+        roundsHistory: nextHistory,
+        pipTotals: undefined,
+        lastEvent: eventText,
+      } satisfies DominoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  };
 
   if (action.type === 'play_tile') {
     const tileIdx = myHand.findIndex((t) => t.id === action.tileId);
@@ -195,7 +383,7 @@ export function applyDominoAction(
     const tile = myHand[tileIdx];
     const validSides = getDominoPlayableSides(tile, st.leftEnd, st.rightEnd);
     if (validSides.length === 0) {
-      return { ok: false, error: 'هذه القطعة لا تطابق أياً من طرفي السلسلة.' };
+      return { ok: false, error: 'لا تطابق هذه القطعة طرفي السلسلة حالياً.' };
     }
 
     const chosenSide: 'left' | 'right' =
@@ -254,22 +442,31 @@ export function applyDominoAction(
 
     myHand.splice(tileIdx, 1);
     const nextHands: Record<string, DominoTile[]> = { ...st.hands, [actorUid]: myHand };
-    const won = myHand.length === 0;
+    const wonRound = myHand.length === 0;
     const pipTotals: Record<string, number> = {};
     for (const p of game.players) {
       pipTotals[p.uid] = (nextHands[p.uid] ?? []).reduce((sum, t) => sum + t.a + t.b, 0);
     }
 
-    const eventText = won
-      ? `أنهى ${actor.displayName} جميع قطعه وفاز بالدومينو!`
-      : `${actor.displayName} لعب [${tile.a}|${tile.b}]`;
+    if (wonRound) {
+      return resolveDominoRoundEnd(
+        actor,
+        'domino',
+        nextHands,
+        pipTotals,
+        nextChain,
+        nextLeftEnd,
+        nextRightEnd,
+        0
+      );
+    }
+
+    const eventText = `${actor.displayName} لعب [${tile.a}|${tile.b}]`;
 
     const updated: RoomGameState = {
       ...game,
-      status: won ? 'finished' : 'playing',
-      currentTurnUid: won ? actorUid : nextUid,
-      winnerUid: won ? actorUid : undefined,
-      winnerName: won ? actor.displayName : undefined,
+      status: 'playing',
+      currentTurnUid: nextUid,
       state: {
         ...st,
         hands: nextHands,
@@ -278,7 +475,7 @@ export function applyDominoAction(
         rightEnd: nextRightEnd,
         consecutivePasses: 0,
         lastEvent: eventText,
-        pipTotals: won ? pipTotals : undefined,
+        pipTotals: undefined,
       } satisfies DominoState as unknown as Record<string, unknown>,
       updatedAt: Date.now(),
     };
@@ -328,35 +525,36 @@ export function applyDominoAction(
     }
 
     const passes = st.consecutivePasses + 1;
-    const isBlocked = passes >= game.players.length;
+    const activePlayers = getActivePlayers(game);
+    const isBlocked = passes >= Math.max(1, activePlayers.length);
     if (isBlocked) {
       const pipTotals: Record<string, number> = {};
-      let bestPlayer = game.players[0];
-      let minPips = Number.POSITIVE_INFINITY;
       for (const p of game.players) {
-        const total = (st.hands[p.uid] ?? []).reduce((sum, t) => sum + t.a + t.b, 0);
-        pipTotals[p.uid] = total;
-        if (total < minPips) {
+        pipTotals[p.uid] = (st.hands[p.uid] ?? []).reduce((sum, t) => sum + t.a + t.b, 0);
+      }
+      const candidates = activePlayers.length > 0 ? activePlayers : game.players;
+      let bestPlayer = candidates[0];
+      let minPips = Number.POSITIVE_INFINITY;
+      let minTiles = Number.POSITIVE_INFINITY;
+      for (const p of candidates) {
+        const total = pipTotals[p.uid] ?? 0;
+        const count = (st.hands[p.uid] ?? []).length;
+        if (total < minPips || (total === minPips && count < minTiles)) {
           minPips = total;
+          minTiles = count;
           bestPlayer = p;
         }
       }
-      const eventText = `أُغلقت السلسلة! فاز ${bestPlayer.displayName} بأقل مجموع نقاط (${minPips})`;
-      const updated: RoomGameState = {
-        ...game,
-        status: 'finished',
-        currentTurnUid: bestPlayer.uid,
-        winnerUid: bestPlayer.uid,
-        winnerName: bestPlayer.displayName,
-        state: {
-          ...st,
-          consecutivePasses: passes,
-          pipTotals,
-          lastEvent: eventText,
-        } satisfies DominoState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
-      };
-      return { ok: true, game: updated, eventText };
+      return resolveDominoRoundEnd(
+        bestPlayer,
+        'blocked',
+        st.hands,
+        pipTotals,
+        st.chain,
+        st.leftEnd,
+        st.rightEnd,
+        passes
+      );
     }
 
     const eventText = `${actor.displayName} مرّر الدور`;
@@ -505,6 +703,9 @@ export function applySnakesLaddersAction(
   if (game.status !== 'playing') {
     return { ok: false, error: 'مباراة الحية والدرج ليست قيد التشغيل.' };
   }
+  if ((game.forfeitedUids ?? []).includes(actorUid)) {
+    return { ok: false, error: 'لقد انسحبت من هذه الجولة بالفعل.' };
+  }
 
   const st = game.state as unknown as SnakesLaddersState;
   const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
@@ -553,7 +754,7 @@ export function applySnakesLaddersAction(
     return { ok: false, error: 'إجراء غير مدعوم في لعبة الحية والدرج.' };
   }
 
-  const nextUid = game.players[(actorIdx + 1) % game.players.length].uid;
+  const nextUid = getNextActivePlayerUid(game, actorUid);
   const now = Date.now();
   const moveTs = Math.max(now, (st.lastMove?.timestamp ?? 0) + 1);
   const nextAutoPlay: Record<string, boolean> = { ...(st.autoPlayByUid ?? {}) };
@@ -1318,13 +1519,28 @@ export function createUnoGame(
   };
 }
 
-function stepUnoPlayerIndex(
+function stepUnoActivePlayerIndex(
+  game: Pick<RoomGameState, 'players' | 'forfeitedUids'>,
   currentIdx: number,
-  playerCount: number,
   direction: 1 | -1,
   steps = 1
 ): number {
-  return (currentIdx + direction * steps + playerCount * 8) % playerCount;
+  const total = game.players.length;
+  if (total === 0) return 0;
+  const forfeited = new Set(game.forfeitedUids ?? []);
+  const activeCount = game.players.filter((p) => !forfeited.has(p.uid)).length;
+  if (activeCount <= 0) return currentIdx;
+  let idx = currentIdx;
+  let remaining = Math.max(1, steps);
+  let guard = 0;
+  while (remaining > 0 && guard < total * 8) {
+    idx = (idx + direction + total * 8) % total;
+    if (!forfeited.has(game.players[idx].uid)) {
+      remaining--;
+    }
+    guard++;
+  }
+  return idx;
 }
 
 export function applyUnoAction(
@@ -1340,12 +1556,15 @@ export function applyUnoAction(
   if (game.status !== 'playing') {
     return { ok: false, error: 'مباراة أونو ليست قيد التشغيل.' };
   }
+  if ((game.forfeitedUids ?? []).includes(actorUid)) {
+    return { ok: false, error: 'لقد انسحبت من هذه الجولة بالفعل.' };
+  }
   const st = game.state as unknown as UnoState;
   const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
   if (actorIdx < 0) return { ok: false, error: 'أنت لست لاعباً في هذه الطاولة.' };
   const actor = game.players[actorIdx];
 
-  // Any participant can call UNO or catch someone with 1 card who forgot!
+  // Any active participant can call UNO or catch someone with 1 card who forgot!
   if (action.type === 'call_uno') {
     const myHand = st.hands[actorUid] ?? [];
     if (myHand.length > 2) {
@@ -1370,7 +1589,12 @@ export function applyUnoAction(
     }
     const targetPlayer = game.players.find((p) => p.uid === targetUid);
     const targetHand = st.hands[targetUid] ?? [];
-    if (!targetPlayer || targetHand.length !== 1 || st.unoCalledBy[targetUid]) {
+    if (
+      !targetPlayer ||
+      (game.forfeitedUids ?? []).includes(targetUid) ||
+      targetHand.length !== 1 ||
+      st.unoCalledBy[targetUid]
+    ) {
       return { ok: false, error: 'هذا اللاعب لا ينطبق عليه عقاب نسيان أونو.' };
     }
     const drawRes = drawCardsFromDeck(st.drawPile, st.discardPile, 2);
@@ -1407,7 +1631,7 @@ export function applyUnoAction(
     }
     const drawRes = drawCardsFromDeck(st.drawPile, st.discardPile, 1);
     if (drawRes.drawn.length === 0) {
-      const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, st.direction, 1);
+      const nextIdx = stepUnoActivePlayerIndex(game, actorIdx, st.direction, 1);
       const updated: RoomGameState = {
         ...game,
         currentTurnUid: game.players[nextIdx].uid,
@@ -1445,7 +1669,7 @@ export function applyUnoAction(
       return { ok: true, game: updated };
     }
 
-    const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, st.direction, 1);
+    const nextIdx = stepUnoActivePlayerIndex(game, actorIdx, st.direction, 1);
     const eventText = `${actor.displayName} سحب بطاقة وانتقل الدور`;
     const updated: RoomGameState = {
       ...game,
@@ -1470,7 +1694,7 @@ export function applyUnoAction(
     if (st.phase !== 'drawn_playable') {
       return { ok: false, error: 'اسحب بطاقة أولاً قبل تمرير الدور.' };
     }
-    const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, st.direction, 1);
+    const nextIdx = stepUnoActivePlayerIndex(game, actorIdx, st.direction, 1);
     const updated: RoomGameState = {
       ...game,
       currentTurnUid: game.players[nextIdx].uid,
@@ -1515,10 +1739,11 @@ export function applyUnoAction(
     let extraNote = '';
 
     const won = myHand.length === 0;
+    const activePlayers = getActivePlayers(game);
     if (!won) {
       if (card.value === 'reverse') {
-        if (game.players.length === 2) {
-          stepCount = 2; // In 2-player UNO, Reverse acts like Skip
+        if (activePlayers.length === 2) {
+          stepCount = 2; // In 2-active-player UNO, Reverse acts like Skip
           extraNote = ' (عكس/دور إضافي)';
         } else {
           nextDirection = st.direction === 1 ? -1 : 1;
@@ -1528,7 +1753,7 @@ export function applyUnoAction(
         stepCount = 2;
         extraNote = ' (تخطي اللاعب التالي)';
       } else if (card.value === 'draw2') {
-        const victimIdx = stepUnoPlayerIndex(actorIdx, game.players.length, nextDirection, 1);
+        const victimIdx = stepUnoActivePlayerIndex(game, actorIdx, nextDirection, 1);
         const victim = game.players[victimIdx];
         const penalty = drawCardsFromDeck(nextDrawPile, nextDiscardPile, 2);
         nextDrawPile = penalty.nextDrawPile;
@@ -1537,7 +1762,7 @@ export function applyUnoAction(
         stepCount = 2;
         extraNote = ` (${victim.displayName} سحب +2)`;
       } else if (card.value === 'wild4') {
-        const victimIdx = stepUnoPlayerIndex(actorIdx, game.players.length, nextDirection, 1);
+        const victimIdx = stepUnoActivePlayerIndex(game, actorIdx, nextDirection, 1);
         const victim = game.players[victimIdx];
         const penalty = drawCardsFromDeck(nextDrawPile, nextDiscardPile, 4);
         nextDrawPile = penalty.nextDrawPile;
@@ -1550,7 +1775,7 @@ export function applyUnoAction(
       }
     }
 
-    const nextIdx = stepUnoPlayerIndex(actorIdx, game.players.length, nextDirection, stepCount);
+    const nextIdx = stepUnoActivePlayerIndex(game, actorIdx, nextDirection, stepCount);
     const nextUnoMap = {
       ...st.unoCalledBy,
       [actorUid]: myHand.length === 1 ? Boolean(st.unoCalledBy[actorUid]) : false,
@@ -1616,6 +1841,8 @@ export function createGameSession(
     visibility?: 'public' | 'friends' | 'private';
     invitedUids?: string[];
     maxPlayers?: 2 | 4;
+    matchMode?: DominoMatchMode;
+    targetPoints?: number;
   }
 ): RoomGameState {
   const scope: GameScope = options?.scope ?? (options?.roomId ? 'room' : 'online');
@@ -1623,7 +1850,10 @@ export function createGameSession(
   let base: RoomGameState;
   switch (gameType) {
     case 'domino':
-      base = createDominoGame(id, scope, host, options?.roomId);
+      base = createDominoGame(id, scope, host, options?.roomId, {
+        matchMode: options?.matchMode,
+        targetPoints: options?.targetPoints,
+      });
       break;
     case 'snakes_ladders':
       base = createSnakesLaddersGame(id, scope, host, options?.roomId);
@@ -1648,9 +1878,17 @@ export function createRoomGame(
   roomId: string,
   gameType: RoomGameType,
   host: RoomGamePlayer,
-  maxPlayers?: 2 | 4
+  maxPlayers?: 2 | 4,
+  matchMode?: DominoMatchMode,
+  targetPoints?: number
 ): RoomGameState {
-  return createGameSession(id, gameType, host, { scope: 'room', roomId, maxPlayers });
+  return createGameSession(id, gameType, host, {
+    scope: 'room',
+    roomId,
+    maxPlayers,
+    matchMode,
+    targetPoints,
+  });
 }
 
 export function joinRoomGame(
@@ -1721,6 +1959,9 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
     firstTurnUid = dealt.starterUid;
     const starterName =
       game.players.find((p) => p.uid === firstTurnUid)?.displayName ?? game.players[0].displayName;
+    const roundScores: Record<string, number> = {};
+    for (const p of game.players) roundScores[p.uid] = st.roundScores?.[p.uid] ?? 0;
+    const cfg = normalizeDominoMatchConfig(st.matchMode ?? game.matchMode, st.targetPoints ?? game.targetPoints);
     nextState = {
       ...st,
       hands: dealt.hands,
@@ -1730,6 +1971,11 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
       leftEnd: null,
       rightEnd: null,
       consecutivePasses: 0,
+      roundNumber: st.roundNumber || 1,
+      matchMode: cfg.matchMode,
+      targetPoints: cfg.targetPoints,
+      roundScores,
+      roundsHistory: st.roundsHistory ?? [],
       lastEvent: `بدأت الدومينو! يبدأ ${starterName}`,
     } as unknown as Record<string, unknown>;
   } else if (game.gameType === 'snakes_ladders') {
@@ -1784,37 +2030,193 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
   };
 }
 
+export function applyForfeitAction(
+  game: RoomGameState,
+  actorUid: string
+): GameActionResult {
+  if (game.status !== 'playing') {
+    return { ok: false, error: 'المباراة ليست قيد اللعب.' };
+  }
+  const actor = game.players.find((p) => p.uid === actorUid);
+  if (!actor) {
+    return { ok: false, error: 'أنت لست لاعباً في هذه الطاولة.' };
+  }
+  const prevForfeited = game.forfeitedUids ?? [];
+  if (prevForfeited.includes(actorUid)) {
+    return { ok: false, error: 'لقد انسحبت من هذه الجولة بالفعل.' };
+  }
+
+  const now = Date.now();
+  const nextForfeitedUids = [...prevForfeited, actorUid];
+  const remainingActive = game.players.filter((p) => !nextForfeitedUids.includes(p.uid));
+  const remainingHumans = remainingActive.filter((p) => !p.uid.startsWith('bot_practice_'));
+
+  // End match for everyone if <= 1 active player remains OR only bots remain
+  const shouldFinishAll = remainingActive.length <= 1 || remainingHumans.length === 0;
+
+  if (shouldFinishAll) {
+    const rankedRemaining = [...remainingActive].sort((a, b) => {
+      const diff =
+        scorePlayerProgressForRanking({ ...game, forfeitedUids: nextForfeitedUids }, b) -
+        scorePlayerProgressForRanking({ ...game, forfeitedUids: nextForfeitedUids }, a);
+      return diff !== 0 ? diff : a.seat - b.seat;
+    });
+    const winner = rankedRemaining[0] ?? game.players.find((p) => p.uid !== actorUid) ?? actor;
+    const eventText = `${actor.displayName} انسحب من الجولة — فاز ${winner.displayName}!`;
+    const nextState: Record<string, unknown> = {
+      ...game.state,
+      lastEvent: eventText,
+      ...(game.gameType === 'chess' ? { outcome: 'resigned' } : {}),
+    };
+
+    const updated: RoomGameState = {
+      ...game,
+      status: 'finished',
+      currentTurnUid: winner.uid,
+      winnerUid: winner.uid,
+      winnerName: winner.displayName,
+      forfeitedUids: nextForfeitedUids,
+      state: nextState,
+      updatedAt: now,
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  // Partial withdrawal in a 3-4 player game: leaver loses & sees podium, remaining players continue!
+  let nextTurnUid = game.currentTurnUid;
+  const nextState: Record<string, unknown> = { ...game.state };
+  const turnShifted = game.currentTurnUid === actorUid;
+
+  if (turnShifted) {
+    nextTurnUid = getNextActivePlayerUid({ ...game, forfeitedUids: nextForfeitedUids }, actorUid);
+    if (game.gameType === 'snakes_ladders') {
+      const st = game.state as unknown as SnakesLaddersState;
+      const timing = computeNextSnakesTiming(now, 0, nextTurnUid, st.autoPlayByUid ?? {});
+      nextState.turnStartsAt = timing.turnStartsAt;
+      nextState.turnDurationMs = timing.turnDurationMs;
+      nextState.turnDeadlineAt = timing.turnDeadlineAt;
+      nextState.consecutiveSixes = 0;
+    } else if (game.gameType === 'uno') {
+      nextState.phase = 'play_or_draw';
+      nextState.drawnCardId = null;
+    }
+  }
+
+  const nextPlayerName =
+    game.players.find((p) => p.uid === nextTurnUid)?.displayName ?? 'اللاعب التالي';
+  const eventText = turnShifted
+    ? `انسحب ${actor.displayName} (خسارة) — يستمر اللعب، دور ${nextPlayerName}`
+    : `انسحب ${actor.displayName} (خسارة) — يستمر باقي اللاعبين في الجولة`;
+  nextState.lastEvent = eventText;
+
+  const gameWithForfeit: RoomGameState = {
+    ...game,
+    forfeitedUids: nextForfeitedUids,
+    currentTurnUid: nextTurnUid,
+    state: nextState,
+    updatedAt: now,
+  };
+
+  // Build personal loser podium result snapshot for the withdrawing player
+  const sortedActive = [...remainingActive].sort((a, b) => {
+    const diff =
+      scorePlayerProgressForRanking(gameWithForfeit, b) -
+      scorePlayerProgressForRanking(gameWithForfeit, a);
+    return diff !== 0 ? diff : a.seat - b.seat;
+  });
+  const sortedForfeited = [...nextForfeitedUids]
+    .reverse()
+    .map((uid) => game.players.find((p) => p.uid === uid))
+    .filter((p): p is RoomGamePlayer => Boolean(p));
+
+  const podiumOrdered = [...sortedActive, ...sortedForfeited];
+  const personalOutcomes: MatchPlayerOutcome[] = podiumOrdered.map((p, idx) => {
+    const rank = idx + 1;
+    const isForfeited = nextForfeitedUids.includes(p.uid);
+    if (isForfeited) {
+      return {
+        uid: p.uid,
+        displayName: p.displayName,
+        avatarUrl: p.avatarUrl,
+        result: 'loser',
+        rank,
+        coinsDelta: 0,
+        message: 'انسحبت من هذه الجولة وتُحتسب خسارة عليك.',
+      };
+    }
+    return {
+      uid: p.uid,
+      displayName: p.displayName,
+      avatarUrl: p.avatarUrl,
+      result: rank === 1 ? 'winner' : 'loser',
+      rank,
+      coinsDelta: 0,
+      message: 'يستمر باقي اللاعبين لإكمال هذه الجولة.',
+    };
+  });
+
+  const personalSummary: MatchSummaryResult = {
+    prizePoolCoins: 0,
+    winnerCoins: 0,
+    loserCoins: 0,
+    winnerMessage: 'يستمر باقي اللاعبين لإكمال هذه الجولة.',
+    loserMessage: 'انسحبت من هذه الجولة وتُحتسب خسارة عليك.',
+    reasonText: 'انسحاب من الجولة — خسر المنسحب ويستمر الباقون',
+    isPractice: game.players.some((p) => p.uid.startsWith('bot_practice_')),
+    outcomes: personalOutcomes,
+    awardedAt: now,
+  };
+
+  return {
+    ok: true,
+    game: {
+      ...gameWithForfeit,
+      forfeitResults: {
+        ...(game.forfeitResults ?? {}),
+        [actorUid]: personalSummary,
+      },
+    },
+    eventText,
+  };
+}
+
 export function applyGameAction(
   game: RoomGameState,
   actorUid: string,
   action: Record<string, unknown>
 ): GameActionResult {
+  const actionType = String(action.type || '');
+  if (actionType === 'forfeit' || actionType === 'resign') {
+    return applyForfeitAction(game, actorUid);
+  }
+
   switch (game.gameType) {
     case 'domino':
       return applyDominoAction(game, actorUid, {
-        type: String(action.type || ''),
+        type: actionType,
         tileId: action.tileId ? String(action.tileId) : undefined,
         side:
           action.side === 'left' || action.side === 'right'
             ? action.side
             : undefined,
+        enabled: typeof action.enabled === 'boolean' ? action.enabled : undefined,
       });
     case 'snakes_ladders':
       return applySnakesLaddersAction(game, actorUid, {
-        type: String(action.type || ''),
+        type: actionType,
         isAuto: Boolean(action.isAuto),
         enabled: typeof action.enabled === 'boolean' ? action.enabled : undefined,
       });
     case 'chess':
       return applyChessAction(game, actorUid, {
-        type: String(action.type || ''),
+        type: actionType,
         from: action.from as [number, number] | undefined,
         to: action.to as [number, number] | undefined,
         promotion: action.promotion as 'Q' | 'R' | 'B' | 'N' | undefined,
       });
     case 'uno':
       return applyUnoAction(game, actorUid, {
-        type: String(action.type || ''),
+        type: actionType,
         cardId: action.cardId ? String(action.cardId) : undefined,
         chosenColor: UNO_COLORS.includes(action.chosenColor as UnoColor)
           ? (action.chosenColor as UnoColor)
@@ -1874,6 +2276,12 @@ export function sanitizeGameForViewer(game: RoomGameState, viewerUid: string): R
 }
 
 function scorePlayerProgressForRanking(game: RoomGameState, player: RoomGamePlayer): number {
+  const forfeited = game.forfeitedUids ?? [];
+  const forfeitIdx = forfeited.indexOf(player.uid);
+  if (forfeitIdx >= 0) {
+    // Earlier leavers rank lower (e.g. 1st leaver gets lowest rank #4)
+    return -1_000_000 + forfeitIdx;
+  }
   if (game.winnerUid && player.uid === game.winnerUid) {
     return 1_000_000;
   }
@@ -1883,11 +2291,12 @@ function scorePlayerProgressForRanking(game: RoomGameState, player: RoomGamePlay
   }
   if (game.gameType === 'domino') {
     const st = game.state as unknown as DominoState;
+    const matchPts = st.roundScores?.[player.uid] ?? 0;
     const count = st.hands?.[player.uid]?.length ?? st.handCounts?.[player.uid] ?? 7;
     const pips =
       st.pipTotals?.[player.uid] ??
       (st.hands?.[player.uid] ?? []).reduce((sum, t) => sum + t.a + t.b, 0);
-    return 10_000 - count * 200 - pips;
+    return matchPts * 1000 + (10_000 - count * 200 - pips);
   }
   if (game.gameType === 'uno') {
     const st = game.state as unknown as UnoState;
@@ -1904,6 +2313,7 @@ export function buildMatchSummaryResult(
 ): MatchSummaryResult {
   const isPractice = game.players.some((p) => p.uid.startsWith('bot_practice_'));
   const isDraw = !game.winnerUid;
+  const forfeitedSet = new Set(game.forfeitedUids ?? []);
 
   const baseWinCoins = isPractice ? 60 : game.gameType === 'chess' ? 300 : 250;
   const baseLoseCoins = isPractice ? 10 : game.gameType === 'chess' ? 30 : 25;
@@ -1929,14 +2339,15 @@ export function buildMatchSummaryResult(
   const outcomes: MatchPlayerOutcome[] = orderedPlayers.map((player, idx) => {
     const rank = idx + 1;
     const isBot = player.uid.startsWith('bot_practice_');
+    const isForfeited = forfeitedSet.has(player.uid);
     const result: MatchPlayerOutcome['result'] = isDraw
       ? 'draw'
-      : player.uid === game.winnerUid
+      : !isForfeited && player.uid === game.winnerUid
         ? 'winner'
         : 'loser';
 
     let coinsDelta = 0;
-    if (!isBot) {
+    if (!isBot && !isForfeited) {
       if (result === 'winner') {
         coinsDelta = baseWinCoins;
       } else if (result === 'draw') {
@@ -1950,8 +2361,9 @@ export function buildMatchSummaryResult(
       }
     }
 
-    const message =
-      result === 'winner' || result === 'draw'
+    const message = isForfeited
+      ? 'انسحبت من هذه الجولة وتُحتسب خسارة عليك.'
+      : result === 'winner' || result === 'draw'
         ? winnerMessage
         : rank === 2 && isMultiTable
           ? 'مركز وصافة مميز — كنت قريباً جداً من القمة!'

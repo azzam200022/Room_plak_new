@@ -76,20 +76,24 @@ export function AccountModal({
             <p className="text-base font-bold text-white">{currentUser.displayName}</p>
             <p className="text-xs text-slate-400">@{currentUser.handle} · المستوى {currentUser.level}</p>
             <p className="mt-1 text-xs text-amber-400">
-              {isFirebaseSignedIn ? 'حساب سحابي موثق عبر Google' : 'وضع المعاينة المحلي'}
+              {isFirebaseSignedIn
+                ? 'حساب سحابي موثق عبر Google'
+                : !currentUser.isDemoAccount
+                  ? 'حساب مسجل ومفعل'
+                  : 'وضع المعاينة المحلي'}
             </p>
           </div>
         </div>
 
         <div className="mt-5 rounded-xl border border-amber-200/12 bg-[#161230] p-4">
-          {isFirebaseSignedIn ? (
+          {isFirebaseSignedIn || !currentUser.isDemoAccount ? (
             <button
               type="button"
               onClick={() => void onSignOut()}
               className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 text-sm font-semibold text-rose-300 hover:bg-rose-500/20"
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span>تسجيل الخروج من Google</span>
+              <span>تسجيل الخروج</span>
             </button>
           ) : (
             <div className="space-y-2.5">

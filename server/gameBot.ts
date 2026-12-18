@@ -203,9 +203,14 @@ function pickUnoBotMove(st: UnoState, botUid: string): Record<string, unknown> {
 
 export function pickBotAction(
   game: RoomGameState,
-  botUid: string
+  botUid: string,
+  options?: { allowAutoPlayHuman?: boolean }
 ): Record<string, unknown> | null {
-  if (game.status !== 'playing' || game.currentTurnUid !== botUid || !isPracticeBotUid(botUid)) {
+  if (
+    game.status !== 'playing' ||
+    game.currentTurnUid !== botUid ||
+    (!isPracticeBotUid(botUid) && !options?.allowAutoPlayHuman)
+  ) {
     return null;
   }
 

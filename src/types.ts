@@ -331,6 +331,19 @@ export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno';
 
 export type GameScope = 'room' | 'online';
 
+export type DominoMatchMode = 'single_round' | 'points';
+
+export interface DominoRoundRecord {
+  roundNumber: number;
+  winnerUid: string;
+  winnerName: string;
+  pointsAwarded: number;
+  reason: 'domino' | 'blocked';
+  scoresSnapshot: Record<string, number>;
+  pipTotals: Record<string, number>;
+  endedAt: number;
+}
+
 export interface RoomGamePlayer {
   uid: string;
   displayName: string;
@@ -370,12 +383,17 @@ export interface RoomGameState {
   invitedUids?: string[];
   gameType: RoomGameType;
   maxPlayers?: 2 | 4;
+  matchMode?: DominoMatchMode;
+  targetPoints?: number;
+  entryFee?: number;
   status: 'waiting' | 'playing' | 'finished';
   hostUid: string;
   players: RoomGamePlayer[];
   currentTurnUid: string;
   winnerUid?: string;
   winnerName?: string;
+  forfeitedUids?: string[];
+  forfeitResults?: Record<string, MatchSummaryResult>;
   matchResult?: MatchSummaryResult;
   state: Record<string, unknown>;
   createdAt: number;

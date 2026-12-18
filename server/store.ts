@@ -6,6 +6,7 @@ import type {
   AuditLogEntry,
   AudioConnectionStatus,
   DirectMessage,
+  DominoMatchMode,
   FriendshipRecord,
   GameChatMessage,
   GiftEvent,
@@ -62,6 +63,7 @@ import {
   getEffectiveMaxPlayers,
   getGameArabicTitle,
   joinRoomGame,
+  normalizeDominoMatchConfig,
   normalizeMaxPlayers,
   sanitizeGameForViewer,
   startRoomGame,
@@ -2676,7 +2678,8 @@ class SawtnaStore {
     roomId: string,
     hostUid: string,
     gameType: RoomGameType,
-    maxPlayers?: 2 | 4
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
   ): { ok: boolean; game?: RoomGameState; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -2699,7 +2702,19 @@ class SawtnaStore {
       seat: 0,
     };
     const normalizedMax = normalizeMaxPlayers(gameType, maxPlayers);
-    const game = createRoomGame(id, roomId, gameType, player, normalizedMax);
+    const dominoCfg =
+      gameType === 'domino'
+        ? normalizeDominoMatchConfig(matchConfig?.matchMode, matchConfig?.targetPoints)
+        : undefined;
+    const game = createRoomGame(
+      id,
+      roomId,
+      gameType,
+      player,
+      normalizedMax,
+      dominoCfg?.matchMode,
+      dominoCfg?.targetPoints
+    );
     this.data.gamesById[id] = game;
     this.data.activeGameIdByRoom[roomId] = id;
 
@@ -2718,7 +2733,8 @@ class SawtnaStore {
     uid: string,
     gameType: RoomGameType,
     mode: 'matchmake' | 'create_public' = 'matchmake',
-    maxPlayers?: 2 | 4
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
   ): { ok: boolean; game?: RoomGameState; matched?: boolean; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -2726,8 +2742,19 @@ class SawtnaStore {
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
     const targetMax = normalizeMaxPlayers(gameType, maxPlayers);
+    const dominoCfg =
+      gameType === 'domino'
+        ? normalizeDominoMatchConfig(matchConfig?.matchMode, matchConfig?.targetPoints)
+        : null;
+    const matchesDominoConfig = (g: RoomGameState) => {
+      if (!dominoCfg) return true;
+      const gMode = g.matchMode ?? 'points';
+      if (gMode !== dominoCfg.matchMode) return false;
+      if (dominoCfg.matchMode === 'single_round') return true;
+      return (g.targetPoints ?? 101) === dominoCfg.targetPoints;
+    };
 
-    // Return existing active online match (excluding solo bot practice tables) if player is already seated
+    // Return existing active online match (excluding solo bot practice tables and matches the player already forfeited)
     const existingMine = Object.values(this.data.gamesById).find(
       (g) =>
         g.scope === 'online' &&
@@ -2736,7 +2763,9 @@ class SawtnaStore {
         (g.visibility ?? 'public') !== 'private' &&
         !g.players.some((p) => isPracticeBotUid(p.uid)) &&
         g.players.some((p) => p.uid === uid) &&
-        getEffectiveMaxPlayers(g) === targetMax
+        !(g.forfeitedUids ?? []).includes(uid) &&
+        getEffectiveMaxPlayers(g) === targetMax &&
+        matchesDominoConfig(g)
     );
     if (existingMine) {
       return { ok: true, game: existingMine, matched: existingMine.players.length >= 2 };
@@ -2752,7 +2781,8 @@ class SawtnaStore {
             (g.visibility ?? 'public') === 'public' &&
             !g.players.some((p) => p.uid === uid) &&
             getEffectiveMaxPlayers(g) === targetMax &&
-            g.players.length < getEffectiveMaxPlayers(g)
+            g.players.length < getEffectiveMaxPlayers(g) &&
+            matchesDominoConfig(g)
         )
         .sort((a, b) => a.createdAt - b.createdAt)[0];
 
@@ -2788,6 +2818,7 @@ class SawtnaStore {
       scope: 'online',
       visibility: 'public',
       maxPlayers: targetMax,
+      ...(dominoCfg ?? {}),
     });
     this.data.gamesById[id] = created;
     this.scheduleSave();
@@ -2797,7 +2828,8 @@ class SawtnaStore {
   startOnlinePracticeGame(
     uid: string,
     gameType: RoomGameType,
-    maxPlayers?: 2 | 4
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
   ): { ok: boolean; game?: RoomGameState; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -2827,10 +2859,15 @@ class SawtnaStore {
       avatarUrl: user.avatarUrl,
       seat: 0,
     };
+    const dominoCfg =
+      gameType === 'domino'
+        ? normalizeDominoMatchConfig(matchConfig?.matchMode, matchConfig?.targetPoints)
+        : undefined;
     let nextGame = createGameSession(id, gameType, hostPlayer, {
       scope: 'online',
       visibility: 'private',
       maxPlayers: targetMax,
+      ...(dominoCfg ?? {}),
     });
 
     for (let i = 0; i < targetMax - 1; i++) {
@@ -2908,7 +2945,8 @@ class SawtnaStore {
     hostUid: string,
     gameType: RoomGameType,
     targetFriendUid: string,
-    maxPlayers?: 2 | 4
+    maxPlayers?: 2 | 4,
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
   ): { ok: boolean; game?: RoomGameState; invite?: OnlineGameInvite; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -2928,11 +2966,16 @@ class SawtnaStore {
       seat: 0,
     };
     const normalizedMax = normalizeMaxPlayers(gameType, maxPlayers ?? 2);
+    const dominoCfg =
+      gameType === 'domino'
+        ? normalizeDominoMatchConfig(matchConfig?.matchMode, matchConfig?.targetPoints)
+        : undefined;
     const game = createGameSession(id, gameType, hostPlayer, {
       scope: 'online',
       visibility: 'friends',
       invitedUids: [targetFriendUid],
       maxPlayers: normalizedMax,
+      ...(dominoCfg ?? {}),
     });
     this.data.gamesById[id] = game;
 
@@ -3037,6 +3080,37 @@ class SawtnaStore {
     return { ok: true, invite, game };
   }
 
+  updateOnlineGameVisibility(
+    gameId: string,
+    actorUid: string,
+    visibility: 'public' | 'friends'
+  ): { ok: boolean; game?: RoomGameState; error?: string } {
+    const game = this.data.gamesById[gameId];
+    if (!game || game.scope !== 'online') {
+      return { ok: false, error: 'طاولة البحث غير موجودة.' };
+    }
+    if (game.status !== 'waiting') {
+      return { ok: false, error: 'بدأت المباراة بالفعل ولا يمكن تغيير نوعها الآن.' };
+    }
+    if (game.hostUid !== actorUid) {
+      return { ok: false, error: 'منشئ الطاولة فقط يمكنه تبديل نوع المباراة.' };
+    }
+    if (visibility !== 'public' && visibility !== 'friends') {
+      return { ok: false, error: 'نوع المباراة غير صالح.' };
+    }
+    if (game.visibility === visibility) {
+      return { ok: true, game };
+    }
+    const updated: RoomGameState = {
+      ...game,
+      visibility,
+      updatedAt: Date.now(),
+    };
+    this.data.gamesById[gameId] = updated;
+    this.scheduleSave();
+    return { ok: true, game: updated };
+  }
+
   getOnlineGamesSnapshot(viewerUid: string): {
     myGames: RoomGameState[];
     openTables: RoomGameState[];
@@ -3048,7 +3122,11 @@ class SawtnaStore {
       .sort((a, b) => b.updatedAt - a.updatedAt);
 
     const myGames = allOnline
-      .filter((g) => g.players.some((p) => p.uid === viewerUid))
+      .filter(
+        (g) =>
+          g.players.some((p) => p.uid === viewerUid) &&
+          !(g.forfeitedUids ?? []).includes(viewerUid)
+      )
       .map((g) => sanitizeGameForViewer(g, viewerUid));
 
     const openTables = allOnline
@@ -3207,9 +3285,36 @@ class SawtnaStore {
   closeGame(
     gameId: string,
     actorUid: string
-  ): { ok: boolean; scope?: 'room' | 'online'; roomId?: string; participantUids?: string[]; error?: string } {
+  ): {
+    ok: boolean;
+    scope?: 'room' | 'online';
+    roomId?: string;
+    participantUids?: string[];
+    closedTable?: boolean;
+    error?: string;
+  } {
     const game = this.data.gamesById[gameId];
     if (!game) return { ok: false, error: 'اللعبة غير موجودة.' };
+
+    const forfeitedSet = new Set(game.forfeitedUids ?? []);
+    const activeRemaining = game.players.filter((p) => !forfeitedSet.has(p.uid));
+    const activeHumans = activeRemaining.filter((p) => !isPracticeBotUid(p.uid));
+
+    // If a player already forfeited in an ongoing 3-4 player match, closing their result screen
+    // must NOT terminate the match for the remaining active players.
+    if (
+      game.status === 'playing' &&
+      forfeitedSet.has(actorUid) &&
+      activeRemaining.length >= 2 &&
+      activeHumans.length >= 1
+    ) {
+      return {
+        ok: true,
+        scope: game.scope,
+        roomId: game.roomId,
+        closedTable: false,
+      };
+    }
 
     if (game.scope === 'online') {
       const isParticipant = game.players.some((p) => p.uid === actorUid);
@@ -3223,7 +3328,7 @@ class SawtnaStore {
         if (inv.gameId === gameId && inv.status === 'pending') inv.status = 'expired';
       }
       this.scheduleSave();
-      return { ok: true, scope: 'online', participantUids };
+      return { ok: true, scope: 'online', participantUids, closedTable: true };
     }
 
     const room = game.roomId ? this.data.rooms[game.roomId] : undefined;
@@ -3235,7 +3340,7 @@ class SawtnaStore {
     }
     game.status = 'finished';
     this.scheduleSave();
-    return { ok: true, scope: 'room', roomId: game.roomId };
+    return { ok: true, scope: 'room', roomId: game.roomId, closedTable: true };
   }
 
   getGameForViewer(gameId: string, viewerUid: string): RoomGameState | undefined {
