@@ -127,11 +127,17 @@ export function AdminDashboardView({
   const [editGiftSubtitle, setEditGiftSubtitle] = useState('');
   const [editGiftImageUrl, setEditGiftImageUrl] = useState('');
   const [editGiftVideoUrl, setEditGiftVideoUrl] = useState('');
+  const [editGiftTier, setEditGiftTier] = useState<GiftItem['tier']>('classic');
+  const [editGiftEnabled, setEditGiftEnabled] = useState(true);
   const [newGiftName, setNewGiftName] = useState('');
   const [newGiftPrice, setNewGiftPrice] = useState('350');
   const [newGiftSubtitle, setNewGiftSubtitle] = useState('');
   const [newGiftImageUrl, setNewGiftImageUrl] = useState('');
   const [newGiftVideoUrl, setNewGiftVideoUrl] = useState('');
+  const [newGiftTier, setNewGiftTier] = useState<GiftItem['tier']>(() =>
+    resolveGiftSectionByValue(350)
+  );
+  const [newGiftEnabled, setNewGiftEnabled] = useState(true);
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState<string | null>(null);
 
   const [reportFilter, setReportFilter] = useState<ReportFilter>('open');
@@ -370,7 +376,8 @@ export function AdminDashboardView({
           name: newGiftName.trim(),
           subtitle: newGiftSubtitle.trim() || undefined,
           price: priceNum,
-          tier: resolveGiftSectionByValue(priceNum),
+          tier: newGiftTier,
+          enabled: newGiftEnabled,
           imageUrl: newGiftImageUrl.trim() || undefined,
           videoUrl: newGiftVideoUrl.trim() || undefined,
         },
@@ -381,6 +388,7 @@ export function AdminDashboardView({
     setNewGiftSubtitle('');
     setNewGiftImageUrl('');
     setNewGiftVideoUrl('');
+    setNewGiftEnabled(true);
   };
 
   const filteredUsers = useMemo(() => {
@@ -1073,11 +1081,14 @@ export function AdminDashboardView({
             className="studio-panel space-y-2.5 overflow-hidden rounded-2xl p-3.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <p className="text-xs font-bold text-white">إضافة هدية جديدة (صورة + سعر + فيديو)</p>
+              <p className="text-xs font-bold text-white">إضافة هدية جديدة (صورة + سعر + فيديو عرض)</p>
               <span className="text-[10px] text-amber-300">
-                التصنيف: {GiftTierLabel(resolveGiftSectionByValue(Number(newGiftPrice) || 1))}
+                التصنيف المحدد: {GiftTierLabel(newGiftTier)}
               </span>
             </div>
+            <p className="rounded-lg border border-violet-300/15 bg-violet-500/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-violet-100/90">
+              تُحفظ البيانات الوصفية وروابط الوسائط فقط في قاعدة البيانات، بينما تُقدَّم ملفات الصور والفيديو من التخزين/CDN. متاح للمشرفين المصرّح لهم فقط.
+            </p>
 
             <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
               <input
@@ -1093,10 +1104,41 @@ export function AdminDashboardView({
                 data-testid="admin-new-gift-price"
                 min={1}
                 value={newGiftPrice}
-                onChange={(e) => setNewGiftPrice(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewGiftPrice(val);
+                  const num = Number(val);
+                  if (Number.isFinite(num) && num >= 1) {
+                    setNewGiftTier(resolveGiftSectionByValue(num));
+                  }
+                }}
                 placeholder="السعر"
                 className="min-h-[36px] w-full min-w-0 rounded-xl border border-white/10 bg-[#0A0817] px-2.5 font-mono-num text-xs text-white"
               />
+            </div>
+
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+              <select
+                data-testid="admin-new-gift-tier"
+                value={newGiftTier}
+                onChange={(e) => setNewGiftTier(e.target.value as GiftItem['tier'])}
+                aria-label="فئة الهدية"
+                className="min-h-[34px] w-full min-w-0 rounded-xl border border-white/10 bg-[#0A0817] px-2.5 text-[11px] font-semibold text-white"
+              >
+                <option value="classic">فئة: عادية</option>
+                <option value="featured">فئة: مميزة</option>
+                <option value="royal">فئة: ملكية</option>
+              </select>
+              <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-[#0A0817] px-3 text-[11px] font-semibold text-slate-200">
+                <input
+                  type="checkbox"
+                  data-testid="admin-new-gift-enabled"
+                  checked={newGiftEnabled}
+                  onChange={(e) => setNewGiftEnabled(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-amber-400"
+                />
+                <span>مفعّلة</span>
+              </label>
             </div>
 
             <input
@@ -1217,12 +1259,12 @@ export function AdminDashboardView({
                       name: newGiftName.trim() || 'معاينة هدية جديدة',
                       subtitle: newGiftSubtitle.trim() || 'هدية مضافة من الإدارة',
                       price: priceNum,
-                      tier: resolveGiftSectionByValue(priceNum),
+                      tier: newGiftTier,
                       accentHex: '#F59E0B',
                       displayMode: 'cinematic_vip',
                       imageUrl: newGiftImageUrl.trim() || undefined,
                       videoUrl: newGiftVideoUrl.trim() || undefined,
-                      enabled: true,
+                      enabled: newGiftEnabled,
                     });
                   }}
                   className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/20 px-3.5 text-xs font-bold text-violet-100 hover:bg-violet-500/30"
@@ -1310,6 +1352,8 @@ export function AdminDashboardView({
                           setEditGiftSubtitle(g.subtitle || '');
                           setEditGiftImageUrl(g.imageUrl || '');
                           setEditGiftVideoUrl(g.videoUrl || '');
+                          setEditGiftTier(g.tier);
+                          setEditGiftEnabled(g.enabled !== false);
                         }
                       }}
                       className="rounded-lg bg-white/10 px-2 py-1 text-[10px] font-bold text-slate-200"
@@ -1368,6 +1412,27 @@ export function AdminDashboardView({
                         placeholder="السعر"
                         className="min-h-[32px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 font-mono-num text-xs text-white"
                       />
+                    </div>
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5">
+                      <select
+                        value={editGiftTier}
+                        onChange={(e) => setEditGiftTier(e.target.value as GiftItem['tier'])}
+                        aria-label="فئة الهدية"
+                        className="min-h-[32px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 text-[11px] text-white"
+                      >
+                        <option value="classic">فئة: عادية</option>
+                        <option value="featured">فئة: مميزة</option>
+                        <option value="royal">فئة: ملكية</option>
+                      </select>
+                      <label className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0A0817] px-2.5 text-[11px] text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={editGiftEnabled}
+                          onChange={(e) => setEditGiftEnabled(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-amber-400"
+                        />
+                        <span>مفعّلة</span>
+                      </label>
                     </div>
                     <input
                       type="text"
@@ -1437,6 +1502,8 @@ export function AdminDashboardView({
                                 name: editGiftName,
                                 subtitle: editGiftSubtitle,
                                 price: Number(editGiftPrice),
+                                tier: editGiftTier,
+                                enabled: editGiftEnabled,
                                 imageUrl: editGiftImageUrl.trim(),
                                 videoUrl: editGiftVideoUrl.trim(),
                               },
@@ -1457,6 +1524,8 @@ export function AdminDashboardView({
                               name: editGiftName.trim() || g.name,
                               subtitle: editGiftSubtitle.trim() || g.subtitle,
                               price: Math.max(1, Math.floor(Number(editGiftPrice) || g.price)),
+                              tier: editGiftTier,
+                              enabled: editGiftEnabled,
                               imageUrl: editGiftImageUrl.trim() || undefined,
                               videoUrl: editGiftVideoUrl.trim() || undefined,
                             })

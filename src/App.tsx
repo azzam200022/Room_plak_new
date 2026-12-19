@@ -1025,6 +1025,7 @@ function AppShell() {
     connectedPeersCount,
     micLevel,
     isSpeaking: isMicSpeaking,
+    hasActiveSpeaker: agoraHasActiveSpeaker,
     micPermission,
     joinAudioChannel,
     leaveAudioChannel,
@@ -2557,6 +2558,15 @@ function AppShell() {
                 : 0
             }
             wsReady={wsReady}
+            agoraHasActiveSpeaker={agoraHasActiveSpeaker}
+            activeSpeakerUids={Array.from(
+              new Set([
+                ...(isMicSpeaking ? [currentUser.uid] : []),
+                ...activeRoom.seats
+                  .filter((s) => s.occupiedByUid && s.isSpeaking)
+                  .map((s) => s.occupiedByUid),
+              ])
+            )}
             onCreateGame={async (gameType, maxPlayers, matchConfig) => {
               try {
                 const res = await createGameApi(
@@ -2677,6 +2687,8 @@ function AppShell() {
             matchChatMessages={gameChatByGameId[activeOnlineGame.id] ?? []}
             spectatorCount={spectatorCountByGameId[activeOnlineGame.id] ?? 0}
             wsReady={wsReady}
+            agoraHasActiveSpeaker={agoraHasActiveSpeaker}
+            activeSpeakerUids={isMicSpeaking ? [currentUser.uid] : []}
             onCloseView={() => {
               const closingId = activeOnlineGame.id;
               const isEndedForUser =
@@ -2835,6 +2847,8 @@ function AppShell() {
           spectatorCount={spectatorCountByGameId[spectatingGame.id] ?? 0}
           isSpectating
           wsReady={wsReady}
+          agoraHasActiveSpeaker={agoraHasActiveSpeaker}
+          activeSpeakerUids={isMicSpeaking ? [currentUser.uid] : []}
           onCloseView={handleCloseSpectate}
           onJoinGame={async () => ({ ok: false, error: 'أنت تشاهد المباراة حالياً.' })}
           onStartGame={async () => ({ ok: false, error: 'أنت تشاهد المباراة حالياً.' })}

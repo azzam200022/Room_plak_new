@@ -39,6 +39,8 @@ export function useAgoraAudio({
   const [micPermission, setMicPermission] = useState<'idle' | 'granted' | 'denied'>('idle');
   const [connectedPeersCount, setConnectedPeersCount] = useState(0);
   const [channelJoined, setChannelJoined] = useState(false);
+  const [hasRemoteSpeaker, setHasRemoteSpeaker] = useState(false);
+  const [remoteSpeakingCount, setRemoteSpeakingCount] = useState(0);
 
   const clientRef = useRef<IAgoraRTCClient | null>(null);
   const agoraSdkRef = useRef<IAgoraRTC | null>(null);
@@ -52,6 +54,9 @@ export function useAgoraAudio({
   const lastSpeakingRef = useRef(false);
   const lastVoiceTimestampRef = useRef(0);
   const micDeniedRef = useRef(false);
+  const remoteSpeakingRef = useRef(false);
+  const remoteSpeakingCountRef = useRef(0);
+  const lastRemoteVoiceTsRef = useRef(0);
 
   const isSeatedRef = useRef(isSeated);
   const isMutedRef = useRef(isMuted);
@@ -247,6 +252,11 @@ export function useAgoraAudio({
     setConnectedPeersCount(0);
     setChannelJoined(false);
     setAudioStatus('disconnected');
+    remoteSpeakingRef.current = false;
+    remoteSpeakingCountRef.current = 0;
+    lastRemoteVoiceTsRef.current = 0;
+    setHasRemoteSpeaker(false);
+    setRemoteSpeakingCount(0);
 
     if (prevRoom) {
       sendAudioStatus(prevRoom, 'disconnected');
@@ -323,6 +333,12 @@ export function useAgoraAudio({
         client.on('user-left', (user: IAgoraRTCRemoteUser) => {
           remoteUidsRef.current.delete(String(user.uid));
           syncPeersCount();
+          if (remoteUidsRef.current.size === 0 && remoteSpeakingRef.current) {
+            remoteSpeakingRef.current = false;
+            remoteSpeakingCountRef.current = 0;
+            setHasRemoteSpeaker(false);
+            setRemoteSpeakingCount(0);
+          }
         });
 
         client.on('user-published', async (user: IAgoraRTCRemoteUser, mediaType) => {
@@ -380,6 +396,29 @@ export function useAgoraAudio({
         }
 
         client.enableAudioVolumeIndicator();
+        client.on('volume-indicator', (volumes) => {
+          if (sessionSeqRef.current !== seq) return;
+          const activeRemote = volumes.filter(
+            (v) => String(v.uid) !== String(session.uid) && v.level > 6
+          );
+          const now = Date.now();
+          if (activeRemote.length > 0) {
+            lastRemoteVoiceTsRef.current = now;
+            if (!remoteSpeakingRef.current) {
+              remoteSpeakingRef.current = true;
+              setHasRemoteSpeaker(true);
+            }
+            if (remoteSpeakingCountRef.current !== activeRemote.length) {
+              remoteSpeakingCountRef.current = activeRemote.length;
+              setRemoteSpeakingCount(activeRemote.length);
+            }
+          } else if (remoteSpeakingRef.current && now - lastRemoteVoiceTsRef.current > 450) {
+            remoteSpeakingRef.current = false;
+            remoteSpeakingCountRef.current = 0;
+            setHasRemoteSpeaker(false);
+            setRemoteSpeakingCount(0);
+          }
+        });
 
         for (const remoteUser of client.remoteUsers) {
           remoteUidsRef.current.add(String(remoteUser.uid));
@@ -463,6 +502,9 @@ export function useAgoraAudio({
     connectedPeersCount,
     micLevel,
     isSpeaking,
+    hasRemoteSpeaker,
+    hasActiveSpeaker: isSpeaking || hasRemoteSpeaker,
+    remoteSpeakingCount,
     micPermission,
     joinAudioChannel,
     leaveAudioChannel,

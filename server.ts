@@ -1834,12 +1834,23 @@ async function startServer(): Promise<void> {
         client.ping();
       }
     }
+    // Sweep orphaned game bot timers so timers never retain closed game closures
+    for (const [gid, timer] of botTimersByGameId.entries()) {
+      const g = sawtnaStore.getRawGame(gid);
+      if (!g || g.status !== 'playing') {
+        clearTimeout(timer);
+        botTimersByGameId.delete(gid);
+      }
+    }
     reconcileLiveRoomPresence(true);
   }, 30_000);
   wsHeartbeatTimer.unref();
 
   wss.on('connection', (ws: WebSocket) => {
     aliveSockets.add(ws);
+    ws.on('error', () => {
+      // Prevent unhandled socket errors from leaking or crashing the process
+    });
     ws.on('pong', () => {
       aliveSockets.add(ws);
     });
@@ -1859,6 +1870,15 @@ async function startServer(): Promise<void> {
           });
           const existingPeer = peersBySocket.get(ws);
           if (existingPeer) {
+            if (existingPeer.user.uid !== user.uid) {
+              const prevSet = socketsByUid.get(existingPeer.user.uid);
+              if (prevSet) {
+                prevSet.delete(ws);
+                if (prevSet.size === 0) {
+                  socketsByUid.delete(existingPeer.user.uid);
+                }
+              }
+            }
             existingPeer.user = user;
           } else {
             peersBySocket.set(ws, { ws, user, roomId: null, audioStatus: 'disconnected' });
@@ -2115,6 +2135,10 @@ async function startServer(): Promise<void> {
 
   const shutdown = async () => {
     clearInterval(wsHeartbeatTimer);
+    for (const timer of botTimersByGameId.values()) {
+      clearTimeout(timer);
+    }
+    botTimersByGameId.clear();
     await sawtnaStore.flushPersistence();
     await closeMongo();
     server.close(() => process.exit(0));

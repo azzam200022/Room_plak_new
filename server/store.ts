@@ -574,20 +574,51 @@ class SawtnaStore {
     this.lastPruneAt = now;
 
     // Remove finished games older than 20 minutes (or finished room games older than 2 hours)
+    // and abandoned waiting games older than 4 hours
     const activeRoomGameIds = new Set(Object.values(this.data.activeGameIdByRoom || {}));
     for (const [gid, game] of Object.entries(this.data.gamesById)) {
       if (!game) {
         delete this.data.gamesById[gid];
+        if (this.data.gameChatByGameId) delete this.data.gameChatByGameId[gid];
         continue;
       }
-      if (game.status === 'finished') {
-        const ageMs = now - (game.updatedAt || game.createdAt || now);
-        const isActiveRoomSlot = activeRoomGameIds.has(gid);
-        if ((!isActiveRoomSlot && ageMs > 20 * 60_000) || ageMs > 2 * 60 * 60_000) {
-          delete this.data.gamesById[gid];
-          if (game.roomId && this.data.activeGameIdByRoom[game.roomId] === gid) {
-            delete this.data.activeGameIdByRoom[game.roomId];
-          }
+      const ageMs = now - (game.updatedAt || game.createdAt || now);
+      const isActiveRoomSlot = activeRoomGameIds.has(gid);
+      const shouldRemoveFinished =
+        game.status === 'finished' &&
+        ((!isActiveRoomSlot && ageMs > 20 * 60_000) || ageMs > 2 * 60 * 60_000);
+      const shouldRemoveAbandonedWaiting =
+        game.status === 'waiting' && ageMs > 4 * 60 * 60_000;
+      if (shouldRemoveFinished || shouldRemoveAbandonedWaiting) {
+        delete this.data.gamesById[gid];
+        if (this.data.gameChatByGameId) {
+          delete this.data.gameChatByGameId[gid];
+        }
+        if (game.roomId && this.data.activeGameIdByRoom[game.roomId] === gid) {
+          delete this.data.activeGameIdByRoom[game.roomId];
+        }
+      }
+    }
+
+    // Sweep any orphaned gameChatByGameId entries whose game no longer exists
+    if (this.data.gameChatByGameId) {
+      for (const gid of Object.keys(this.data.gameChatByGameId)) {
+        if (!this.data.gamesById[gid]) {
+          delete this.data.gameChatByGameId[gid];
+        }
+      }
+    }
+
+    // Cap direct messages list to prevent unbounded RAM & JSON growth
+    if (this.data.directMessages && this.data.directMessages.length > 600) {
+      this.data.directMessages = this.data.directMessages.slice(-600);
+    }
+
+    // Cap per-user notifications lists
+    if (this.data.notificationsByUser) {
+      for (const [uid, list] of Object.entries(this.data.notificationsByUser)) {
+        if (Array.isArray(list) && list.length > 60) {
+          this.data.notificationsByUser[uid] = list.slice(0, 60);
         }
       }
     }
@@ -2633,6 +2664,9 @@ class SawtnaStore {
       createdAt: Date.now(),
     };
     this.data.directMessages.push(msg);
+    if (this.data.directMessages.length > 600) {
+      this.data.directMessages = this.data.directMessages.slice(-600);
+    }
 
     const notif = this.pushNotification(friendUid, {
       type: room ? 'invite' : 'message',
@@ -3779,7 +3813,14 @@ class SawtnaStore {
           g.videoUrl = videoCheck.value || undefined;
         }
         g.price = nextPrice;
-        g.tier = resolveGiftSectionByValue(nextPrice);
+        const explicitTier = payload.gift?.tier;
+        g.tier =
+          explicitTier === 'classic' || explicitTier === 'featured' || explicitTier === 'royal'
+            ? explicitTier
+            : resolveGiftSectionByValue(nextPrice);
+        if (typeof payload.gift?.enabled === 'boolean') {
+          g.enabled = payload.gift.enabled;
+        }
         g.displayMode = g.videoUrl
           ? 'cinematic_vip'
           : g.tier === 'classic'
@@ -3805,7 +3846,13 @@ class SawtnaStore {
         if (!Number.isFinite(price) || price < 1) {
           return { ok: false, error: 'سعر الهدية غير صالح.' };
         }
-        const sectionTier = resolveGiftSectionByValue(price);
+        const explicitCreateTier = payload.gift.tier;
+        const sectionTier: GiftItem['tier'] =
+          explicitCreateTier === 'classic' ||
+          explicitCreateTier === 'featured' ||
+          explicitCreateTier === 'royal'
+            ? explicitCreateTier
+            : resolveGiftSectionByValue(price);
         const accentHex =
           payload.gift.accentHex && /^#[0-9a-fA-F]{6}$/.test(payload.gift.accentHex.trim())
             ? payload.gift.accentHex.trim()
@@ -3826,7 +3873,7 @@ class SawtnaStore {
               : 'cinematic_vip',
           imageUrl,
           videoUrl,
-          enabled: true,
+          enabled: typeof payload.gift.enabled === 'boolean' ? payload.gift.enabled : true,
         };
         this.data.giftCatalog.push(created);
         catalogUpdated = true;

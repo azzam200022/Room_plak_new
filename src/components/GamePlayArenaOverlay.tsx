@@ -48,6 +48,7 @@ import type {
   UserProfile,
 } from '../types';
 import { gameSoundFx } from '../three/soundFx';
+import { UnoRoom } from './UnoRoom';
 import {
   computeExactLegalChessMoves,
   type ChessBoardSnapshot,
@@ -128,6 +129,8 @@ export interface GamePlayArenaOverlayProps {
   spectatorCount?: number;
   isSpectating?: boolean;
   wsReady?: boolean;
+  agoraHasActiveSpeaker?: boolean;
+  activeSpeakerUids?: string[];
   onToggleMic?: () => void;
   onCloseView: () => void;
   onJoinGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -578,6 +581,8 @@ export function GamePlayArenaOverlay({
   spectatorCount = 0,
   isSpectating = false,
   wsReady = true,
+  agoraHasActiveSpeaker = false,
+  activeSpeakerUids = [],
   onToggleMic,
   onCloseView,
   onJoinGame,
@@ -1253,6 +1258,93 @@ export function GamePlayArenaOverlay({
     setSfxMuted(next);
     gameSoundFx.setMuted(next);
   };
+
+  // Render the dedicated Portrait 9:16 «أونو • صوتنا» room for active or finished UNO matches
+  if (game.gameType === 'uno' && game.status !== 'waiting') {
+    return (
+      <div className="fixed inset-0 z-[70]">
+        <UnoRoom
+          game={game}
+          currentUser={currentUser}
+          mySeat={mySeat}
+          matchChatMessages={matchChatMessages}
+          wsReady={wsReady}
+          isSpectating={spectatorMode}
+          agoraHasActiveSpeaker={agoraHasActiveSpeaker}
+          activeSpeakerUids={activeSpeakerUids}
+          onToggleMic={onToggleMic}
+          onPerformAction={onPerformAction}
+          onSendMatchChat={onSendMatchChat}
+          onPlayAgain={onPlayAgain}
+          onLeaveRoom={handleRequestExitOrForfeit}
+        />
+
+        {confirmForfeitOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تأكيد الخروج والانسحاب"
+            data-testid="forfeit-confirm-modal"
+            className="pointer-events-auto fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            dir="rtl"
+          >
+            <div className="w-full max-w-sm rounded-3xl border-2 border-rose-400/55 bg-gradient-to-b from-[#2b1046] via-[#1b0933] to-[#110524] p-5 text-center text-white shadow-[0_24px_70px_rgba(4,2,14,0.92)]">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-rose-400/55 bg-rose-500/20 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.3)]">
+                <AlertTriangle className="h-7 w-7" aria-hidden="true" />
+              </div>
+
+              <h3 className="mt-3 font-display text-base font-black text-rose-100">
+                تنبيه: ستخسر هذه الجولة
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-slate-200">
+                في حال الخروج أو الانسحاب الآن ستُحتسب هذه الجولة خسارة عليك ولن تحصل على مكافأة الفوز، وستظهر لك نتيجة المباراة مباشرة.
+              </p>
+              {game.players.length > 2 && (
+                <p className="mt-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                  سيستمر باقي اللاعبين في إكمال هذه الجولة تلقائياً.
+                </p>
+              )}
+
+              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="confirm-forfeit-btn"
+                  onClick={() =>
+                    void (async () => {
+                      await runAction({ type: 'forfeit' });
+                      setConfirmForfeitOpen(false);
+                    })()
+                  }
+                  className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg transition-transform active:scale-95 disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Flag className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>تأكيد الانسحاب (خسارة)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="cancel-forfeit-btn"
+                  onClick={() => {
+                    gameSoundFx.playUiTap();
+                    setConfirmForfeitOpen(false);
+                  }}
+                  className="inline-flex min-h-[46px] items-center justify-center rounded-2xl border border-white/20 bg-white/10 px-3 text-xs font-extrabold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+                >
+                  متابعة اللعب
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div

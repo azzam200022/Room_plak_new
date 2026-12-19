@@ -29,6 +29,8 @@ interface GameTableModalProps {
   matchChatMessages?: GameChatMessage[];
   spectatorCount?: number;
   wsReady?: boolean;
+  agoraHasActiveSpeaker?: boolean;
+  activeSpeakerUids?: string[];
   onCreateGame: (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
@@ -111,6 +113,8 @@ export function GameTableModal({
   matchChatMessages = [],
   spectatorCount = 0,
   wsReady = true,
+  agoraHasActiveSpeaker = false,
+  activeSpeakerUids = [],
   onCreateGame,
   onJoinGame,
   onStartGame,
@@ -145,6 +149,8 @@ export function GameTableModal({
         matchChatMessages={matchChatMessages}
         spectatorCount={spectatorCount}
         wsReady={wsReady}
+        agoraHasActiveSpeaker={agoraHasActiveSpeaker}
+        activeSpeakerUids={activeSpeakerUids}
         onToggleMic={onToggleMute}
         onCloseView={onClose}
         onJoinGame={onJoinGame}
