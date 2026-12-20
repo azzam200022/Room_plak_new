@@ -41,6 +41,9 @@ export interface UnoMatchState {
   drawnCardId?: string | null;
   unoCalledBy?: Record<string, boolean>;
   lastEvent?: string;
+  turnStartsAt?: number;
+  turnDurationMs?: number;
+  turnDeadlineAt?: number;
 }
 
 export interface UnoPlayerSummary {
@@ -57,6 +60,46 @@ export interface UnoPlayerSummary {
 export const UNO_COLORS: readonly UnoColor[] = ['red', 'yellow', 'green', 'blue'] as const;
 
 export const UNO_TURN_DURATION_SECONDS = 25;
+
+/**
+ * يحسب القيم الزمنية الموحّدة لمؤقت الدور بالاعتماد على توقيت السيرفر (أو مدة احتياطية آمنة
+ * عند بدء الجولة قبل وصول أول تحديث زمني حتى لا يعلق العدّاد أبداً عند 0 ث).
+ */
+export function computeUnoTurnTimerState(params: {
+  status: string;
+  turnStartsAt?: number;
+  turnDurationMs?: number;
+  turnDeadlineAt?: number;
+  serverRefNow?: number;
+  elapsedLocalMs: number;
+}): { secondsLeft: number; progress: number } {
+  if (params.status !== 'playing') {
+    return { secondsLeft: 0, progress: 0 };
+  }
+  const fallbackMs = UNO_TURN_DURATION_SECONDS * 1000;
+  const durationMs =
+    params.turnDurationMs && params.turnDurationMs >= 1000
+      ? params.turnDurationMs
+      : fallbackMs;
+
+  if (params.turnDeadlineAt && params.serverRefNow && params.turnDeadlineAt > params.serverRefNow) {
+    const initialRemaining = Math.min(
+      durationMs,
+      Math.max(1000, params.turnDeadlineAt - params.serverRefNow)
+    );
+    const remMs = Math.max(0, initialRemaining - Math.max(0, params.elapsedLocalMs));
+    return {
+      secondsLeft: Math.ceil(remMs / 1000),
+      progress: Math.max(0, Math.min(1, remMs / durationMs)),
+    };
+  }
+
+  const remMs = Math.max(0, durationMs - Math.max(0, params.elapsedLocalMs));
+  return {
+    secondsLeft: Math.ceil(remMs / 1000),
+    progress: Math.max(0, Math.min(1, remMs / durationMs)),
+  };
+}
 
 export const UNO_COLOR_META: Record<
   UnoColor,
@@ -114,6 +157,65 @@ export const UNO_UI_ASSETS = {
   bottomDock: '/assets/uno/ui/bottom_dock.png',
   btnChat: '/assets/uno/ui/btn_chat.png',
   btnEmoji: '/assets/uno/ui/btn_emoji.png',
+} as const;
+
+/**
+ * خريطة مسارات أصول واجهة «أونو • صوتنا» المحدّثة (التصميم الرباعي النظيف Portrait 9:16)
+ * داخل public/assets/uno/ui_v2/
+ */
+export const UNO_UI_V2_ASSETS = {
+  iconSettings: '/assets/uno/ui_v2/icon_settings_v2.png',
+  iconSound: '/assets/uno/ui_v2/icon_sound_v2.png',
+  iconLeave: '/assets/uno/ui_v2/icon_leave_v2.png',
+  iconTimer: '/assets/uno/ui_v2/icon_timer_v2.png',
+  crown: '/assets/uno/ui_v2/crown_v2.png',
+  frameNormal: '/assets/uno/ui_v2/frame_normal_v2.png',
+  frameCrown: '/assets/uno/ui_v2/frame_crown_v2.png',
+  micOn: '/assets/uno/ui_v2/mic_on_v2.png',
+  micOff: '/assets/uno/ui_v2/mic_off_v2.png',
+  arrows: '/assets/uno/ui_v2/arrows_v2.png',
+  colorRing: '/assets/uno/ui_v2/color_ring_v2.png',
+  discardRing: '/assets/uno/ui_v2/discard_ring_v2.png',
+  deckStack: '/assets/uno/ui_v2/deck_stack_v2.png',
+  cardsBadge: '/assets/uno/ui_v2/cards_badge_v2.png',
+  cardBack: '/assets/uno/ui_v2/card_back_v2.png',
+  btnUnoGold: '/assets/uno/ui_v2/btn_uno_gold_v2.png',
+  btnDrawGold: '/assets/uno/ui_v2/btn_draw_gold_v2.png',
+  iconChat: '/assets/uno/ui_v2/icon_chat_v2.png',
+  iconEmoji: '/assets/uno/ui_v2/icon_emoji_v2.png',
+  iconGift: '/assets/uno/ui_v2/icon_gift_v2.png',
+} as const;
+
+/**
+ * خريطة مسارات أصول واجهة «أونو • صوتنا» المطابقة تماماً للتصميم الملكي المرفوع
+ * (الطاولة البنفسجية ثلاثية الأبعاد + لوحة الأيقونات والإطارات والأزرار) داخل public/assets/uno/ui_v3/
+ */
+export const UNO_UI_V3_ASSETS = {
+  tableRoyal: '/assets/uno/ui_v3/table_royal_v3.webp',
+  iconSettings: '/assets/uno/ui_v3/icon_settings_v3.png',
+  iconSound: '/assets/uno/ui_v3/icon_sound_v3.png',
+  iconLeave: '/assets/uno/ui_v3/icon_leave_v3.png',
+  barCoins: '/assets/uno/ui_v3/bar_coins_v3.png',
+  barGems: '/assets/uno/ui_v3/bar_gems_v3.png',
+  iconTimer: '/assets/uno/ui_v3/icon_timer_v3.png',
+  frameNormal: '/assets/uno/ui_v3/frame_normal_v3.png',
+  frameCrown: '/assets/uno/ui_v3/frame_crown_v3.png',
+  badgeShield: '/assets/uno/ui_v3/badge_shield_v3.png',
+  micOn: '/assets/uno/ui_v3/mic_on_v3.png',
+  micOff: '/assets/uno/ui_v3/mic_off_v3.png',
+  voiceWave: '/assets/uno/ui_v3/voice_wave_v3.png',
+  arrowRight: '/assets/uno/ui_v3/arrow_right_v3.png',
+  arrowLeft: '/assets/uno/ui_v3/arrow_left_v3.png',
+  colorRing: '/assets/uno/ui_v3/color_ring_v3.png',
+  deckStack: '/assets/uno/ui_v3/deck_stack_v3.png',
+  btnUno: '/assets/uno/ui_v3/btn_uno_v3.png',
+  btnDraw: '/assets/uno/ui_v3/btn_draw_v3.png',
+  dockMic: '/assets/uno/ui_v3/dock_mic_v3.png',
+  dockHeadphone: '/assets/uno/ui_v3/dock_headphone_v3.png',
+  dockWave: '/assets/uno/ui_v3/dock_wave_v3.png',
+  dockChat: '/assets/uno/ui_v3/dock_chat_v3.png',
+  dockGift: '/assets/uno/ui_v3/dock_gift_v3.png',
+  dockCards: '/assets/uno/ui_v3/dock_cards_v3.png',
 } as const;
 
 /**

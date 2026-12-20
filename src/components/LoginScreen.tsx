@@ -18,6 +18,7 @@ interface LoginScreenProps {
   onGoogleSignIn: () => Promise<void>;
   onEmailLogin: (email: string, password: string) => Promise<void>;
   onEmailRegister: (displayName: string, email: string, password: string) => Promise<void>;
+  onGuestSignIn?: () => Promise<void> | void;
 }
 
 function SawtnaRoyalEmblem({ compact = false }: { compact?: boolean }) {
@@ -82,6 +83,7 @@ export function LoginScreen({
   onGoogleSignIn,
   onEmailLogin,
   onEmailRegister,
+  onGuestSignIn,
 }: LoginScreenProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
@@ -91,9 +93,10 @@ export function LoginScreen({
   const [localError, setLocalError] = useState('');
   const [submittingEmail, setSubmittingEmail] = useState(false);
   const [submittingGoogle, setSubmittingGoogle] = useState(false);
+  const [submittingGuest, setSubmittingGuest] = useState(false);
 
   const combinedError = localError || authError;
-  const isBusy = submittingEmail || submittingGoogle;
+  const isBusy = submittingEmail || submittingGoogle || submittingGuest;
 
   const handleModeSwitch = (nextMode: 'login' | 'register') => {
     if (isBusy) return;
@@ -148,6 +151,17 @@ export function LoginScreen({
       await onGoogleSignIn();
     } finally {
       setSubmittingGoogle(false);
+    }
+  };
+
+  const handleGuestClick = async () => {
+    if (isBusy || !onGuestSignIn) return;
+    setLocalError('');
+    setSubmittingGuest(true);
+    try {
+      await onGuestSignIn();
+    } finally {
+      setSubmittingGuest(false);
     }
   };
 
@@ -446,6 +460,28 @@ export function LoginScreen({
                 </>
               )}
             </button>
+
+            {onGuestSignIn && (
+              <button
+                type="button"
+                data-testid="guest-signin-btn"
+                onClick={() => void handleGuestClick()}
+                disabled={isBusy}
+                className="mt-2.5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300/28 bg-[#1a1135]/85 px-4 text-sm font-bold text-amber-100 shadow-[inset_0_1px_0_rgba(253,230,138,0.16)] transition-all hover:border-amber-300/50 hover:bg-[#231747] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-65"
+              >
+                {submittingGuest ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-amber-300" aria-hidden="true" />
+                    <span>جاري الدخول كزائر...</span>
+                  </>
+                ) : (
+                  <>
+                    <User className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                    <span>الدخول كزائر</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </section>
       </main>

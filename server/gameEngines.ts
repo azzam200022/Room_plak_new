@@ -1379,9 +1379,25 @@ export interface UnoState {
   drawnCardId: string | null;
   unoCalledBy: Record<string, boolean>;
   lastEvent: string;
+  turnStartsAt?: number;
+  turnDurationMs?: number;
+  turnDeadlineAt?: number;
 }
 
 const UNO_COLORS: UnoColor[] = ['red', 'yellow', 'green', 'blue'];
+const UNO_TURN_DURATION_MS = 25_000;
+
+function makeUnoTurnTiming(now: number): {
+  turnStartsAt: number;
+  turnDurationMs: number;
+  turnDeadlineAt: number;
+} {
+  return {
+    turnStartsAt: now,
+    turnDurationMs: UNO_TURN_DURATION_MS,
+    turnDeadlineAt: now + UNO_TURN_DURATION_MS,
+  };
+}
 
 function buildUnoDeck(): UnoCard[] {
   const deck: UnoCard[] = [];
@@ -1632,6 +1648,7 @@ export function applyUnoAction(
     const drawRes = drawCardsFromDeck(st.drawPile, st.discardPile, 1);
     if (drawRes.drawn.length === 0) {
       const nextIdx = stepUnoActivePlayerIndex(game, actorIdx, st.direction, 1);
+      const now = Date.now();
       const updated: RoomGameState = {
         ...game,
         currentTurnUid: game.players[nextIdx].uid,
@@ -1639,9 +1656,10 @@ export function applyUnoAction(
           ...st,
           phase: 'play_or_draw',
           drawnCardId: null,
+          ...makeUnoTurnTiming(now),
           lastEvent: `${actor.displayName} لم يجد أوراقاً للسحب ومرر الدور`,
         } satisfies UnoState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
+        updatedAt: now,
       };
       return { ok: true, game: updated };
     }
@@ -1651,6 +1669,7 @@ export function applyUnoAction(
     const nextUnoMap = { ...st.unoCalledBy, [actorUid]: false };
 
     if (isUnoCardPlayable(drawnCard, st.topCard, st.activeColor)) {
+      const now = Date.now();
       const updated: RoomGameState = {
         ...game,
         state: {
@@ -1662,15 +1681,17 @@ export function applyUnoAction(
           phase: 'drawn_playable',
           drawnCardId: drawnCard.id,
           unoCalledBy: nextUnoMap,
+          ...makeUnoTurnTiming(now),
           lastEvent: `${actor.displayName} سحب بطاقة صالحة للعب`,
         } satisfies UnoState as unknown as Record<string, unknown>,
-        updatedAt: Date.now(),
+        updatedAt: now,
       };
       return { ok: true, game: updated };
     }
 
     const nextIdx = stepUnoActivePlayerIndex(game, actorIdx, st.direction, 1);
     const eventText = `${actor.displayName} سحب بطاقة وانتقل الدور`;
+    const now = Date.now();
     const updated: RoomGameState = {
       ...game,
       currentTurnUid: game.players[nextIdx].uid,
@@ -1683,9 +1704,10 @@ export function applyUnoAction(
         phase: 'play_or_draw',
         drawnCardId: null,
         unoCalledBy: nextUnoMap,
+        ...makeUnoTurnTiming(now),
         lastEvent: eventText,
       } satisfies UnoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated, eventText };
   }
@@ -1695,6 +1717,7 @@ export function applyUnoAction(
       return { ok: false, error: 'اسحب بطاقة أولاً قبل تمرير الدور.' };
     }
     const nextIdx = stepUnoActivePlayerIndex(game, actorIdx, st.direction, 1);
+    const now = Date.now();
     const updated: RoomGameState = {
       ...game,
       currentTurnUid: game.players[nextIdx].uid,
@@ -1702,9 +1725,10 @@ export function applyUnoAction(
         ...st,
         phase: 'play_or_draw',
         drawnCardId: null,
+        ...makeUnoTurnTiming(now),
         lastEvent: `${actor.displayName} احتفظ بالبطاقة ومرر الدور`,
       } satisfies UnoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated };
   }
@@ -1785,6 +1809,7 @@ export function applyUnoAction(
       ? `أفرغ ${actor.displayName} جميع أوراقه وفاز بمباراة أونو!`
       : `${actor.displayName} لعب [${card.value}]${extraNote}`;
 
+    const now = Date.now();
     const updated: RoomGameState = {
       ...game,
       status: won ? 'finished' : 'playing',
@@ -1803,9 +1828,12 @@ export function applyUnoAction(
         phase: 'play_or_draw',
         drawnCardId: null,
         unoCalledBy: nextUnoMap,
+        ...(won
+          ? { turnStartsAt: now, turnDurationMs: 0, turnDeadlineAt: now }
+          : makeUnoTurnTiming(now)),
         lastEvent: eventText,
       } satisfies UnoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated, eventText };
   }
@@ -2001,6 +2029,7 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
   } else if (game.gameType === 'uno') {
     const st = nextState as unknown as UnoState;
     const dealt = dealUnoMatch(game.players);
+    const startNow = Date.now();
     nextState = {
       ...st,
       hands: dealt.hands,
@@ -2013,6 +2042,7 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
       phase: 'play_or_draw',
       drawnCardId: null,
       unoCalledBy: {},
+      ...makeUnoTurnTiming(startNow),
       lastEvent: `بدأت جولة أونو! دور ${game.players[0].displayName}`,
     } as unknown as Record<string, unknown>;
   }
@@ -2097,8 +2127,12 @@ export function applyForfeitAction(
       nextState.turnDeadlineAt = timing.turnDeadlineAt;
       nextState.consecutiveSixes = 0;
     } else if (game.gameType === 'uno') {
+      const timing = makeUnoTurnTiming(now);
       nextState.phase = 'play_or_draw';
       nextState.drawnCardId = null;
+      nextState.turnStartsAt = timing.turnStartsAt;
+      nextState.turnDurationMs = timing.turnDurationMs;
+      nextState.turnDeadlineAt = timing.turnDeadlineAt;
     }
   }
 

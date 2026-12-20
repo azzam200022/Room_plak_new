@@ -7,6 +7,7 @@ import {
   canPlayCardInTurn,
   classifyUnoCardEffect,
   computeNextUnoPlayerIndex,
+  computeUnoTurnTimerState,
   createStandardUnoDeck,
   findCatchableUnoOpponent,
   getUnoCardVisualOpacity,
@@ -15,6 +16,8 @@ import {
   resolveUnoTransitionSounds,
   UNO_CARD_ASSETS,
   UNO_UI_ASSETS,
+  UNO_UI_V2_ASSETS,
+  UNO_UI_V3_ASSETS,
 } from './unoEngine.ts';
 import { SFX_PATHS, UNO_AUDIO_FILES, UnoAudioManager } from '../audioManager.ts';
 
@@ -158,6 +161,8 @@ test('all referenced UNO UI, card, and audio assets exist on disk with non-zero 
   const publicDir = path.resolve(process.cwd(), 'public');
   const allAssets = [
     ...Object.values(UNO_UI_ASSETS),
+    ...Object.values(UNO_UI_V2_ASSETS),
+    ...Object.values(UNO_UI_V3_ASSETS),
     ...Object.values(UNO_CARD_ASSETS),
     ...Object.values(UNO_AUDIO_FILES),
   ];
@@ -296,4 +301,31 @@ test('SFX_PATHS matches all 12 exact case-sensitive audio filenames and resolves
   assert.equal(mgr.getSnapshot().bgmPausedForVictory, true);
   mgr.startBgm();
   assert.equal(mgr.getSnapshot().bgmPausedForVictory, false);
+});
+
+test('computeUnoTurnTimerState syncs to server deadline and never stalls at 0s on match start', () => {
+  // Missing server timestamps at round start still fall back safely to 25s
+  const startFallback = computeUnoTurnTimerState({
+    status: 'playing',
+    elapsedLocalMs: 0,
+  });
+  assert.equal(startFallback.secondsLeft, 25);
+  assert.equal(startFallback.progress, 1);
+
+  // Synced server deadline
+  const synced = computeUnoTurnTimerState({
+    status: 'playing',
+    turnDurationMs: 25_000,
+    turnDeadlineAt: 100_000 + 25_000,
+    serverRefNow: 105_000,
+    elapsedLocalMs: 5_000,
+  });
+  assert.equal(synced.secondsLeft, 15);
+  assert.ok(Math.abs(synced.progress - 0.6) < 0.001);
+
+  // Finished game shows 0s
+  assert.deepEqual(
+    computeUnoTurnTimerState({ status: 'finished', elapsedLocalMs: 0 }),
+    { secondsLeft: 0, progress: 0 }
+  );
 });

@@ -1261,6 +1261,7 @@ export function GamePlayArenaOverlay({
 
   // Render the dedicated Portrait 9:16 «أونو • صوتنا» room for active or finished UNO matches
   if (game.gameType === 'uno' && game.status !== 'waiting') {
+    const firstOpponent = game.players.find((p) => p.uid !== currentUser.uid) ?? null;
     return (
       <div className="fixed inset-0 z-[70]">
         <UnoRoom
@@ -1273,11 +1274,212 @@ export function GamePlayArenaOverlay({
           agoraHasActiveSpeaker={agoraHasActiveSpeaker}
           activeSpeakerUids={activeSpeakerUids}
           onToggleMic={onToggleMic}
+          onOpenGifts={
+            firstOpponent ? () => openPlayerGiftPicker(firstOpponent) : undefined
+          }
+          onSelectPlayer={openPlayerProfile}
           onPerformAction={onPerformAction}
           onSendMatchChat={onSendMatchChat}
           onPlayAgain={onPlayAgain}
           onLeaveRoom={handleRequestExitOrForfeit}
         />
+
+        {selectedProfilePlayer && (() => {
+          const isBot = selectedProfilePlayer.uid.startsWith('bot_practice_');
+          const matchedUser = communityUsers.find((u) => u.uid === selectedProfilePlayer.uid);
+          const profileUser: UserProfile = matchedUser ?? {
+            uid: selectedProfilePlayer.uid,
+            displayName: selectedProfilePlayer.displayName,
+            handle: 'sawtna.player',
+            avatarUrl: selectedProfilePlayer.avatarUrl,
+            bio: isBot ? 'منافس ذكاء اصطناعي للتدريب السريع' : 'لاعب في أونو • صوتنا',
+            coins: 0,
+            totalGiftsSent: 0,
+            totalGiftsReceived: 0,
+            level: 5,
+            isOnline: true,
+          };
+          const chosenGift =
+            enabledGifts.find((g) => g.id === selectedGiftId) ?? enabledGifts[0] ?? null;
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`ملف ${profileUser.displayName}`}
+              data-testid="uno-opponent-profile-modal"
+              onClick={() => setSelectedProfilePlayer(null)}
+              className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+              dir="rtl"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-[340px] rounded-3xl border border-amber-300/35 bg-gradient-to-b from-[#2b1354] to-[#120729] p-4 text-white shadow-2xl"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Avatar
+                      src={profileUser.avatarUrl}
+                      name={profileUser.displayName}
+                      size="md"
+                      isOnline={isBot ? false : profileUser.isOnline}
+                      isPrimaryOwner={Boolean(profileUser.isPrimaryOwner)}
+                    />
+                    <div className="min-w-0">
+                      <h3 className="truncate font-display text-sm font-extrabold text-amber-100">
+                        {profileUser.displayName}
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-amber-300/85">
+                        {isBot ? 'بوت تدريبي آلي' : `@${profileUser.handle} · Lv.${profileUser.level}`}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProfilePlayer(null)}
+                    aria-label="إغلاق"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-200 hover:bg-white/20"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {profileFeedback && (
+                  <div
+                    className={`mt-3 rounded-2xl border px-3 py-2 text-[11px] font-bold ${
+                      profileFeedback.type === 'ok'
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                    }`}
+                  >
+                    {profileFeedback.text}
+                  </div>
+                )}
+
+                {isBot ? (
+                  <div className="mt-3 rounded-2xl border border-amber-300/25 bg-white/5 p-3 text-center text-xs text-purple-100">
+                    هذا منافس ذكاء اصطناعي للتدريب. الهدايا متاحة مع اللاعبين الحقيقيين داخل الغرفة.
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-amber-200">
+                        إرسال هدية إلى {profileUser.displayName}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono-num text-amber-300">
+                        <Coins className="h-3 w-3" aria-hidden="true" />
+                        {formatUserCoins(currentUser)}
+                      </span>
+                    </div>
+
+                    {enabledGifts.length === 0 ? (
+                      <p className="rounded-xl bg-white/5 py-4 text-center text-xs text-purple-200/75">
+                        لا توجد هدايا متاحة حالياً.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="grid max-h-44 grid-cols-3 gap-1.5 overflow-y-auto">
+                          {enabledGifts.map((g) => {
+                            const selected = chosenGift?.id === g.id;
+                            return (
+                              <button
+                                key={g.id}
+                                type="button"
+                                onClick={() => setSelectedGiftId(g.id)}
+                                className={`flex flex-col items-center gap-1 rounded-2xl border p-2 text-center transition-all ${
+                                  selected
+                                    ? 'border-amber-300 bg-amber-400/20 ring-1 ring-amber-300'
+                                    : 'border-white/10 bg-white/[0.04] hover:bg-white/10'
+                                }`}
+                              >
+                                <GiftSvg
+                                  giftId={g.id}
+                                  imageUrl={g.imageUrl}
+                                  alt={g.name}
+                                  className="h-9 w-9"
+                                />
+                                <span className="line-clamp-1 text-[10px] font-bold text-white">
+                                  {g.name}
+                                </span>
+                                <span className="font-mono-num text-[9.5px] font-extrabold text-amber-300">
+                                  {g.price}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1">
+                            {[1, 5, 10].map((q) => (
+                              <button
+                                key={q}
+                                type="button"
+                                onClick={() => setGiftQty(q)}
+                                className={`min-h-[30px] rounded-lg px-2.5 font-mono-num text-[11px] font-extrabold ${
+                                  giftQty === q
+                                    ? 'bg-amber-400 text-[#090814]'
+                                    : 'border border-white/12 bg-white/[0.06] text-slate-200'
+                                }`}
+                              >
+                                ×{q}
+                              </button>
+                            ))}
+                          </div>
+                          {chosenGift && (
+                            <span className="font-mono-num text-[11px] font-extrabold text-amber-200">
+                              {(chosenGift.price * giftQty).toLocaleString('en-US')}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={profileActionBusy || !chosenGift || !onSendMatchGift}
+                          onClick={() =>
+                            void (async () => {
+                              if (!chosenGift || !onSendMatchGift) return;
+                              setProfileActionBusy(true);
+                              const res = await onSendMatchGift(
+                                game.id,
+                                chosenGift,
+                                profileUser.uid,
+                                profileUser.displayName,
+                                giftQty
+                              );
+                              setProfileActionBusy(false);
+                              if (res.ok) {
+                                setProfileFeedback({
+                                  type: 'ok',
+                                  text: `تم إرسال ${chosenGift.name} ×${giftQty} بنجاح!`,
+                                });
+                              } else {
+                                setProfileFeedback({
+                                  type: 'err',
+                                  text: res.error || 'تعذر إرسال الهدية.',
+                                });
+                              }
+                            })()
+                          }
+                          className="luxe-gold-btn inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50"
+                        >
+                          {profileActionBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <>
+                              <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>إرسال الهدية</span>
+                            </>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {confirmForfeitOpen && (
           <div

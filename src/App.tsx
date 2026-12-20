@@ -204,6 +204,7 @@ function AppShell() {
   const [authError, setAuthError] = useState('');
   const isFirebaseSignedInRef = useRef(false);
   isFirebaseSignedInRef.current = isFirebaseSignedIn;
+  const isGuestSessionRef = useRef(false);
 
   const [currentUser, setCurrentUser] = useState<UserProfile>(createDefaultGuestUser);
   const [communityUsers, setCommunityUsers] = useState<UserProfile[]>(COMMUNITY_USERS);
@@ -466,7 +467,11 @@ function AppShell() {
           mergedUser,
           isFirebaseSignedInRef.current
         );
-        if (!verified) {
+        const allowGuestEntry =
+          isGuestSessionRef.current &&
+          !mergedUser.isBanned &&
+          mergedUser.uid.startsWith('guest_');
+        if (!verified && !allowGuestEntry) {
           clearAuthUid();
           setIsAuthenticated(false);
           setActiveUid('');
@@ -584,7 +589,7 @@ function AppShell() {
       } else {
         isFirebaseSignedInRef.current = false;
         setIsFirebaseSignedIn(false);
-        if (!readSavedAuthUid()) {
+        if (!readSavedAuthUid() && !isGuestSessionRef.current) {
           setIsAuthenticated(false);
           setAuthInitialized(true);
         }
@@ -2017,6 +2022,7 @@ function AppShell() {
     setAuthError('');
     try {
       await signInWithPopup(auth, googleProvider);
+      isGuestSessionRef.current = false;
       showToast('تم تسجيل الدخول بحساب Google بنجاح');
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -2049,6 +2055,7 @@ function AppShell() {
       handleLeaveRoom();
     }
     setAdminToken('');
+    isGuestSessionRef.current = false;
     setCurrentUser(res.user);
     saveAuthUid(res.user.uid);
     setIsAuthenticated(true);
@@ -2065,6 +2072,7 @@ function AppShell() {
       handleLeaveRoom();
     }
     setAdminToken('');
+    isGuestSessionRef.current = false;
     setCurrentUser(res.user);
     saveAuthUid(res.user.uid);
     setIsAuthenticated(true);
@@ -2072,6 +2080,24 @@ function AppShell() {
     setActiveUid(res.user.uid);
     setActiveTab('rooms');
     showToast('تم تسجيل الدخول بنجاح');
+  };
+
+  const handleGuestSignIn = async () => {
+    setAuthError('');
+    if (activeRoomId) {
+      handleLeaveRoom();
+    }
+    const guestUser = createDefaultGuestUser();
+    setAdminToken('');
+    clearAuthUid();
+    isGuestSessionRef.current = true;
+    setCurrentUser(guestUser);
+    setActiveUid(guestUser.uid);
+    setIsAuthenticated(true);
+    setAuthInitialized(true);
+    setActiveTab('rooms');
+    await loadBootstrap(guestUser.uid);
+    showToast('تم الدخول كزائر بنجاح — بعض ميزات المايك والحفظ تتطلب حساباً');
   };
 
   const handleSignOut = async () => {
@@ -2095,6 +2121,7 @@ function AppShell() {
 
     await signOut(auth).catch(() => {});
     clearAuthUid();
+    isGuestSessionRef.current = false;
     isFirebaseSignedInRef.current = false;
     setIsFirebaseSignedIn(false);
     setIsAuthenticated(false);
@@ -2136,6 +2163,7 @@ function AppShell() {
           onGoogleSignIn={handleGoogleSignIn}
           onEmailLogin={handleEmailLogin}
           onEmailRegister={handleEmailRegister}
+          onGuestSignIn={handleGuestSignIn}
         />
         {toastNotice && (
           <div
