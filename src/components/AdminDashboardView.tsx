@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Ban,
   Check,
@@ -122,6 +122,8 @@ export function AdminDashboardView({
 
   const [giftFilter, setGiftFilter] = useState<GiftFilter>('all');
   const [editingGiftId, setEditingGiftId] = useState<string | null>(null);
+  const editingGiftIdRef = useRef<string | null>(null);
+  editingGiftIdRef.current = editingGiftId;
   const [editGiftName, setEditGiftName] = useState('');
   const [editGiftPrice, setEditGiftPrice] = useState('');
   const [editGiftSubtitle, setEditGiftSubtitle] = useState('');
@@ -1491,7 +1493,12 @@ export function AdminDashboardView({
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             e.target.value = '';
-                            void handleUploadGiftMedia(file, `edit_img_${g.id}`, setEditGiftImageUrl);
+                            const targetGiftId = g.id;
+                            void handleUploadGiftMedia(file, `edit_img_${targetGiftId}`, (url) => {
+                              if (editingGiftIdRef.current === targetGiftId) {
+                                setEditGiftImageUrl(url);
+                              }
+                            });
                           }}
                         />
                       </label>
@@ -1528,7 +1535,12 @@ export function AdminDashboardView({
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             e.target.value = '';
-                            void handleUploadGiftMedia(file, `edit_vid_${g.id}`, setEditGiftVideoUrl);
+                            const targetGiftId = g.id;
+                            void handleUploadGiftMedia(file, `edit_vid_${targetGiftId}`, (url) => {
+                              if (editingGiftIdRef.current === targetGiftId) {
+                                setEditGiftVideoUrl(url);
+                              }
+                            });
                           }}
                         />
                       </label>

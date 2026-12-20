@@ -166,6 +166,16 @@ export function GiftDrawerModal({
   );
 
   useEffect(() => {
+    setSelectedGift((prev) => {
+      const fresh = catalog.find((g) => g.id === prev.id);
+      if (fresh) {
+        return fresh;
+      }
+      return sectionGifts[0] ?? catalog[0] ?? prev;
+    });
+  }, [catalog, sectionGifts]);
+
+  useEffect(() => {
     setActivePage(0);
     pageRefs.current = [];
     if (trackRef.current) {
