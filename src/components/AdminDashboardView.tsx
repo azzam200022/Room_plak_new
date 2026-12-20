@@ -139,6 +139,7 @@ export function AdminDashboardView({
   );
   const [newGiftEnabled, setNewGiftEnabled] = useState(true);
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
 
   const [reportFilter, setReportFilter] = useState<ReportFilter>('open');
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
@@ -319,37 +320,51 @@ export function AdminDashboardView({
   ) => {
     if (!file) return;
     setError('');
+    const isVideo =
+      targetKey.includes('video') ||
+      targetKey.includes('vid') ||
+      file.type.startsWith('video/') ||
+      /\.(mp4|m4v|mov|webm)$/i.test(file.name);
+    const maxBytes = isVideo ? 25 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      const maxMb = isVideo ? 25 : 5;
+      setError(`حجم الملف يتجاوز الحد المسموح (${maxMb} ميجابايت). يرجى اختيار ملف أصغر.`);
+      return;
+    }
+
     setUploadingMediaTarget(targetKey);
+    setUploadProgress(0);
     try {
-      const [res, originalBytes] = await Promise.all([
-        uploadAdminMediaApi(currentUser.uid, adminToken, file),
-        file.arrayBuffer(),
-      ]);
-      let finalMimeType = res.url.toLowerCase().endsWith('.mp4')
-        ? 'video/mp4'
-        : file.type || 'application/octet-stream';
-      let finalBytes = originalBytes;
-      if (res.url.toLowerCase().endsWith('.mp4')) {
-        try {
-          const syncedRes = await fetch(res.url);
-          if (syncedRes.ok) {
-            finalBytes = await syncedRes.arrayBuffer();
-            const hdrType = syncedRes.headers.get('content-type');
-            if (hdrType) finalMimeType = hdrType.split(';')[0].trim();
-          }
-        } catch {
-          // Fall back to original uploaded bytes
-        }
-      }
-      await saveMediaBlobBackup(res.url, finalMimeType, finalBytes);
-      if (auth.currentUser?.emailVerified) {
-        void uploadGiftMediaToFirestore(res.url, finalMimeType, finalBytes).catch((err) =>
-          console.error('Firestore media backup failed:', err)
-        );
-      }
+      const res = await uploadAdminMediaApi(currentUser.uid, adminToken, file, (pct) => {
+        setUploadProgress(pct);
+      });
+      // Immediately attach the uploaded media URL so the gift never waits on secondary backups
       onUrl(res.url);
-      setNotice('تم رفع وحفظ الملف بنجاح في قاعدة البيانات');
-      window.setTimeout(() => setNotice(''), 2500);
+      if (res.persistedToDb === false) {
+        setNotice('تم رفع الملف مؤقتاً — تأكد من اتصال MONGODB_URI لحفظه دائماً بعد إعادة التشغيل');
+      } else {
+        setNotice('تم رفع وحفظ الملف بنجاح في قاعدة البيانات');
+      }
+      window.setTimeout(() => setNotice(''), 3500);
+
+      // Optional non-blocking local/Firestore backup for smaller files only (avoids mobile RAM/IDB stalls)
+      const shouldBackupInBackground = file.size <= 10 * 1024 * 1024;
+      if (shouldBackupInBackground) {
+        void (async () => {
+          try {
+            const finalMimeType = res.url.toLowerCase().endsWith('.mp4')
+              ? 'video/mp4'
+              : file.type || 'application/octet-stream';
+            const backupBytes = await file.arrayBuffer();
+            await saveMediaBlobBackup(res.url, finalMimeType, backupBytes);
+            if (auth.currentUser?.emailVerified) {
+              await uploadGiftMediaToFirestore(res.url, finalMimeType, backupBytes);
+            }
+          } catch (err) {
+            console.warn('Background media backup skipped:', err);
+          }
+        })();
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر رفع الملف.';
       if (msg.includes('انتهت صلاحية') || msg.includes('رمز أمان')) {
@@ -359,6 +374,7 @@ export function AdminDashboardView({
       setError(msg);
     } finally {
       setUploadingMediaTarget(null);
+      setUploadProgress(null);
     }
   };
 
@@ -1202,13 +1218,28 @@ export function AdminDashboardView({
                   <Film className="h-3.5 w-3.5 shrink-0 text-violet-300" />
                   <span className="truncate">فيديو العرض الاحتفالي (MP4 / WebM)</span>
                 </span>
-                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/30">
+                <label
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[10px] font-bold text-violet-200 ${
+                    uploadingMediaTarget === 'new_video'
+                      ? 'cursor-wait opacity-80'
+                      : 'cursor-pointer hover:bg-violet-500/30'
+                  }`}
+                >
                   <Upload className="h-3 w-3" />
-                  <span>{uploadingMediaTarget === 'new_video' ? 'جاري الرفع...' : 'رفع فيديو'}</span>
+                  <span>
+                    {uploadingMediaTarget === 'new_video'
+                      ? uploadProgress !== null && uploadProgress >= 100
+                        ? 'جاري المعالجة...'
+                        : uploadProgress !== null && uploadProgress > 0
+                          ? `جاري الرفع ${uploadProgress}%`
+                          : 'جاري الرفع...'
+                      : 'رفع فيديو'}
+                  </span>
                   <input
                     type="file"
                     accept="video/mp4,video/webm,video/quicktime"
                     data-testid="admin-new-gift-video-file"
+                    disabled={uploadingMediaTarget === 'new_video'}
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -1474,12 +1505,25 @@ export function AdminDashboardView({
                         placeholder="رابط الفيديو الاحتفالي"
                         className="min-h-[32px] min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0A0817] px-2 text-[11px] text-slate-200"
                       />
-                      <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-violet-500/20 px-2 py-1.5 text-[10px] font-bold text-violet-200">
+                      <label
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-500/20 px-2 py-1.5 text-[10px] font-bold text-violet-200 ${
+                          uploadingMediaTarget === `edit_vid_${g.id}`
+                            ? 'cursor-wait opacity-80'
+                            : 'cursor-pointer'
+                        }`}
+                      >
                         <Upload className="h-3 w-3" />
-                        <span>{uploadingMediaTarget === `edit_vid_${g.id}` ? '...' : 'فيديو'}</span>
+                        <span>
+                          {uploadingMediaTarget === `edit_vid_${g.id}`
+                            ? uploadProgress !== null && uploadProgress > 0 && uploadProgress < 100
+                              ? `${uploadProgress}%`
+                              : '...'
+                            : 'فيديو'}
+                        </span>
                         <input
                           type="file"
                           accept="video/mp4,video/webm,video/quicktime"
+                          disabled={uploadingMediaTarget === `edit_vid_${g.id}`}
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0];

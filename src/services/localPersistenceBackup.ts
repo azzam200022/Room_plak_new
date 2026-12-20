@@ -164,9 +164,17 @@ export function markLocalGiftDeleted(giftId: string): void {
 
 function openMediaDb(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = window.setTimeout(() => finish(null), 4000);
     try {
       if (typeof window === 'undefined' || !window.indexedDB) {
-        resolve(null);
+        finish(null);
         return;
       }
       const req = window.indexedDB.open(MEDIA_DB_NAME, 1);
@@ -176,10 +184,11 @@ function openMediaDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(MEDIA_STORE_NAME, { keyPath: 'url' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -192,6 +201,19 @@ export async function saveMediaBlobBackup(
   const db = await openMediaDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 5000);
     try {
       const tx = db.transaction(MEDIA_STORE_NAME, 'readwrite');
       const store = tx.objectStore(MEDIA_STORE_NAME);
@@ -202,17 +224,11 @@ export async function saveMediaBlobBackup(
         updatedAt: Date.now(),
       };
       store.put(record);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      db.close();
-      resolve();
+      finish();
     }
   });
 }

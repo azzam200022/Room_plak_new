@@ -493,6 +493,7 @@ async function streamRequestBodyToTempFile(
     ) => {
       if (settled) return;
       settled = true;
+      clearTimeout(idleTimer);
       if (!result.ok) {
         writeStream.destroy();
         safeUnlink(tmpPath);
@@ -500,8 +501,24 @@ async function streamRequestBodyToTempFile(
       resolve(result);
     };
 
+    let idleTimer = setTimeout(() => {
+      req.unpipe(writeStream);
+      req.resume();
+      finish({ ok: false, status: 408, error: 'انتهت مهلة استقبال بيانات الملف. حاول مجدداً.' });
+    }, 45_000);
+
+    const resetIdleTimer = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        req.unpipe(writeStream);
+        req.resume();
+        finish({ ok: false, status: 408, error: 'انتهت مهلة استقبال بيانات الملف. حاول مجدداً.' });
+      }, 45_000);
+    };
+
     req.on('data', (chunk: Buffer) => {
       if (settled) return;
+      resetIdleTimer();
       totalBytes += chunk.length;
       if (totalBytes > maxBytes) {
         const maxMb = Math.round(maxBytes / (1024 * 1024));
@@ -522,6 +539,11 @@ async function streamRequestBodyToTempFile(
     });
     req.on('aborted', () => {
       finish({ ok: false, status: 400, error: 'تم إلغاء رفع الملف قبل اكتماله.' });
+    });
+    req.on('close', () => {
+      if (!req.complete) {
+        finish({ ok: false, status: 400, error: 'انقطع الاتصال أثناء رفع الملف قبل اكتماله.' });
+      }
     });
     writeStream.on('error', () => {
       finish({ ok: false, status: 500, error: 'تعذر حفظ الملف على القرص مؤقتاً.' });
@@ -566,7 +588,7 @@ async function ensureBrowserCompatibleGiftVideo(
           'json',
           destPath,
         ],
-        { timeout: 15000 }
+        { timeout: 10000 }
       );
     const parsed = JSON.parse(stdout || '{}') as {
       streams?: Array<{
@@ -588,25 +610,13 @@ async function ensureBrowserCompatibleGiftVideo(
     }
     const width = Number(stream.width || 0);
     const height = Number(stream.height || 0);
-    const bitRate = Number(stream.bit_rate || parsed.format?.bit_rate || 0);
-    const maxDim = Math.max(width, height);
-    let fps = 30;
-    if (stream.avg_frame_rate && stream.avg_frame_rate.includes('/')) {
-      const [num, den] = stream.avg_frame_rate.split('/').map(Number);
-      if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
-        fps = num / den;
-      }
-    }
-    const profileLower = String(stream.profile || '').toLowerCase();
+    // H.264 + yuv420p MP4 plays natively on Chrome, Android, Safari & iOS:
+    // skip slow full libx264 re-encoding so uploads on free/low-CPU containers never hang.
     const needsFullTranscode =
       ext === 'mov' ||
       ext === 'webm' ||
       stream.codec_name !== 'h264' ||
       stream.pix_fmt !== 'yuv420p' ||
-      (profileLower !== '' && !profileLower.includes('main') && !profileLower.includes('baseline')) ||
-      fps > 35 ||
-      maxDim > 860 ||
-      bitRate > 1_300_000 ||
       width % 2 !== 0 ||
       height % 2 !== 0;
 
@@ -662,7 +672,7 @@ async function ensureBrowserCompatibleGiftVideo(
           ]
         : ['-y', '-i', destPath, '-c', 'copy', '-movflags', '+faststart', tmpOutPath];
 
-      await execFileAsync('ffmpeg', args, { timeout: 90000 });
+      await execFileAsync('ffmpeg', args, { timeout: 45000 });
       if (fs.existsSync(tmpOutPath) && fs.statSync(tmpOutPath).size > 0) {
         fs.renameSync(tmpOutPath, targetPath);
         if (targetPath !== destPath) {
@@ -1748,37 +1758,58 @@ async function startServer(): Promise<void> {
       }
 
       const tmpUploadPath = `${destPath}.up_${randomUUID().slice(0, 6)}`;
-      const streamed = await streamRequestBodyToTempFile(req, tmpUploadPath, spec.maxBytes);
-      if (!streamed.ok) {
-        res.status(streamed.status).json({ ok: false, error: streamed.error });
-        return;
-      }
-      if (!matchesMediaMagicBytes(spec.ext, streamed.headerBuf)) {
-        safeUnlink(tmpUploadPath);
-        res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق الصيغة المحددة.' });
-        return;
-      }
-
-      fs.renameSync(tmpUploadPath, destPath);
-      const { finalPath, finalFilename } = await ensureBrowserCompatibleGiftVideo(
-        destPath,
-        spec.ext,
-        true
-      );
-      const mediaUrl = `/uploads/gifts/${finalFilename}`;
-      let persistedToDb = false;
       try {
-        const storedContentType = finalFilename.toLowerCase().endsWith('.mp4')
-          ? 'video/mp4'
-          : contentType;
-        persistedToDb = await saveMediaToMongo(mediaUrl, finalPath, storedContentType);
-        if (!persistedToDb) {
-          console.warn('[media] Uploaded gift media was NOT saved to MongoDB (ephemeral disk only):', mediaUrl);
+        const streamed = await streamRequestBodyToTempFile(req, tmpUploadPath, spec.maxBytes);
+        if (!streamed.ok) {
+          res.status(streamed.status).json({ ok: false, error: streamed.error });
+          return;
         }
+        if (!matchesMediaMagicBytes(spec.ext, streamed.headerBuf)) {
+          safeUnlink(tmpUploadPath);
+          res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق الصيغة المحددة.' });
+          return;
+        }
+
+        fs.renameSync(tmpUploadPath, destPath);
+        const { finalPath, finalFilename } = await ensureBrowserCompatibleGiftVideo(
+          destPath,
+          spec.ext,
+          true
+        );
+        const mediaUrl = `/uploads/gifts/${finalFilename}`;
+        let persistedToDb = false;
+        try {
+          const storedContentType = finalFilename.toLowerCase().endsWith('.mp4')
+            ? 'video/mp4'
+            : contentType;
+          const mongoSavePromise = saveMediaToMongo(mediaUrl, finalPath, storedContentType);
+          const timedOut = Symbol('timeout');
+          const result = await Promise.race([
+            mongoSavePromise,
+            new Promise<typeof timedOut>((resolve) => setTimeout(() => resolve(timedOut), 15_000)),
+          ]);
+          if (result === timedOut) {
+            console.warn('[media] MongoDB save timed out after 15s (continuing in background):', mediaUrl);
+            void mongoSavePromise.catch((err) =>
+              console.warn('[media] Background MongoDB save failed:', mediaUrl, err)
+            );
+          } else {
+            persistedToDb = result;
+            if (!persistedToDb) {
+              console.warn('[media] Uploaded gift media was NOT saved to MongoDB (ephemeral disk only):', mediaUrl);
+            }
+          }
+        } catch (err) {
+          console.warn('[media] Failed to persist gift media to MongoDB:', mediaUrl, err);
+        }
+        res.json({ ok: true, url: mediaUrl, persistedToDb });
       } catch (err) {
-        console.warn('[media] Failed to persist gift media to MongoDB:', mediaUrl, err);
+        safeUnlink(tmpUploadPath);
+        console.error('[media] Unexpected error in /api/admin/upload-media:', err);
+        if (!res.headersSent) {
+          res.status(500).json({ ok: false, error: 'حدث خطأ أثناء رفع أو حفظ الفيديو على الخادم.' });
+        }
       }
-      res.json({ ok: true, url: mediaUrl, persistedToDb });
     }
   );
 

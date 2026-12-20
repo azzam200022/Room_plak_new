@@ -570,23 +570,57 @@ function inferUploadMimeType(file: File): string {
 export async function uploadAdminMediaApi(
   uid: string,
   adminToken: string,
-  file: File
-): Promise<{ ok: true; url: string }> {
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<{ ok: true; url: string; persistedToDb?: boolean }> {
   const contentType = inferUploadMimeType(file);
-  const res = await fetch('/api/admin/upload-media', {
-    method: 'POST',
-    headers: {
-      'Content-Type': contentType,
-      'x-sawtna-uid': uid,
-      'x-admin-token': adminToken,
-    },
-    body: file,
+  return await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/admin/upload-media', true);
+    xhr.timeout = 75_000;
+    xhr.setRequestHeader('Content-Type', contentType);
+    xhr.setRequestHeader('x-sawtna-uid', uid);
+    xhr.setRequestHeader('x-admin-token', adminToken);
+
+    xhr.upload.onprogress = (ev) => {
+      if (!onProgress || !ev.lengthComputable || ev.total <= 0) return;
+      onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+    };
+
+    xhr.onload = () => {
+      let data: { ok?: boolean; url?: string; persistedToDb?: boolean; error?: string } = {};
+      try {
+        data = JSON.parse(xhr.responseText || '{}') as typeof data;
+      } catch {
+        // Non-JSON proxy/gateway response (e.g. 502/504/413 HTML)
+      }
+      if (xhr.status < 200 || xhr.status >= 300 || data.ok === false || !data.url) {
+        if (xhr.status === 413) {
+          reject(new Error('حجم الملف كبير جداً على الخادم. يرجى ضغط الفيديو لأقل من 25 ميجابايت.'));
+          return;
+        }
+        if (xhr.status === 502 || xhr.status === 504) {
+          reject(new Error('انتهت مهلة استجابة الخادم أثناء معالجة الفيديو. جرّب فيديو أصغر حجماً.'));
+          return;
+        }
+        reject(new Error(data.error || `تعذر رفع الملف إلى الخادم (رمز ${xhr.status}).`));
+        return;
+      }
+      resolve({ ok: true, url: data.url, persistedToDb: data.persistedToDb });
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('تعذر الاتصال بالخادم أثناء رفع الملف. تحقق من الإنترنت وحاول مجدداً.'));
+    };
+    xhr.ontimeout = () => {
+      reject(new Error('انتهت مهلة رفع أو معالجة الفيديو (75 ثانية). جرّب فيديو أصغر حجماً بصيغة MP4.'));
+    };
+    xhr.onabort = () => {
+      reject(new Error('تم إلغاء رفع الملف.'));
+    };
+
+    xhr.send(file);
   });
-  const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
-  if (!res.ok || data.ok === false || !data.url) {
-    throw new Error(data.error || 'تعذر رفع الملف إلى الخادم.');
-  }
-  return { ok: true, url: data.url };
 }
 
 export async function uploadUserImageApi(
