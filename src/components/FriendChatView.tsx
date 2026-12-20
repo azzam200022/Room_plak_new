@@ -113,11 +113,11 @@ export function FriendChatView({
 
   return (
     <div
-      className="flex h-full flex-col bg-[#080714]"
+      className="flex h-full flex-col bg-[#190836] bg-[linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)]"
       data-testid="friend-chat-page"
     >
       {/* Top Chat Navigation Header */}
-      <header className="sticky top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0918]/95 px-2.5 py-2 backdrop-blur-md">
+      <header className="sticky top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-amber-300/25 bg-[#220b47]/95 px-2.5 py-2 backdrop-blur-md">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -287,7 +287,7 @@ export function FriendChatView({
       </div>
 
       {/* Bottom Sticky Composer */}
-      <footer className="shrink-0 border-t border-white/[0.08] bg-[#0B0918]/95 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur-md">
+      <footer className="shrink-0 border-t border-amber-300/25 bg-[#1b083b]/95 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur-md">
         {uploadError && (
           <p className="mb-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
             {uploadError}
@@ -295,7 +295,7 @@ export function FriendChatView({
         )}
 
         {pendingImageUrl && (
-          <div className="mb-2.5 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#141028] p-2">
+          <div className="mb-2.5 flex items-center justify-between gap-3 rounded-2xl border border-amber-300/20 bg-[#270f50] p-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={pendingImageUrl}

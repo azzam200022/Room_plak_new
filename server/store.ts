@@ -561,12 +561,17 @@ class SawtnaStore {
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      this.data.idempotencyKeys = Array.from(this.idempotencySet).slice(-2000);
+      this.data.idempotencyKeys = Array.from(this.idempotencySet).slice(-1500);
       this.persistNow();
-    }, 350);
+    }, 1200);
+    this.saveTimer.unref?.();
   }
 
   private lastPruneAt = 0;
+
+  pruneIfDue(): void {
+    this.pruneTransientState();
+  }
 
   private pruneTransientState(): void {
     const now = Date.now();
@@ -609,16 +614,25 @@ class SawtnaStore {
       }
     }
 
-    // Cap direct messages list to prevent unbounded RAM & JSON growth
-    if (this.data.directMessages && this.data.directMessages.length > 600) {
-      this.data.directMessages = this.data.directMessages.slice(-600);
+    // Cap direct messages list and logs to keep heap usage flat on 512MB instances
+    if (this.data.directMessages && this.data.directMessages.length > 400) {
+      this.data.directMessages = this.data.directMessages.slice(-400);
+    }
+    if (this.data.giftEvents && this.data.giftEvents.length > 250) {
+      this.data.giftEvents = this.data.giftEvents.slice(-250);
+    }
+    if (this.data.reports && this.data.reports.length > 250) {
+      this.data.reports = this.data.reports.slice(-250);
+    }
+    if (this.data.auditLogs && this.data.auditLogs.length > 250) {
+      this.data.auditLogs = this.data.auditLogs.slice(-250);
     }
 
     // Cap per-user notifications lists
     if (this.data.notificationsByUser) {
       for (const [uid, list] of Object.entries(this.data.notificationsByUser)) {
-        if (Array.isArray(list) && list.length > 60) {
-          this.data.notificationsByUser[uid] = list.slice(0, 60);
+        if (Array.isArray(list) && list.length > 40) {
+          this.data.notificationsByUser[uid] = list.slice(0, 40);
         }
       }
     }
@@ -641,7 +655,7 @@ class SawtnaStore {
     if (!key) return true;
     if (this.idempotencySet.has(key)) return false;
     this.idempotencySet.add(key);
-    if (this.idempotencySet.size > 2000) {
+    if (this.idempotencySet.size > 1500) {
       const oldest = this.idempotencySet.values().next().value;
       if (oldest) this.idempotencySet.delete(oldest);
     }

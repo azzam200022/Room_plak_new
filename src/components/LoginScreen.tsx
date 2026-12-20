@@ -170,7 +170,7 @@ export function LoginScreen({
       <div
         dir="rtl"
         data-testid="auth-loading-screen"
-        className="relative flex min-h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[#06040E] bg-[radial-gradient(ellipse_75%_55%_at_50%_15%,rgba(109,40,217,0.28),transparent_70%),radial-gradient(ellipse_60%_40%_at_50%_100%,rgba(245,158,11,0.12),transparent_65%)] px-6 text-center text-[#F8F7FC]"
+        className="relative flex min-h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[#190836] bg-[radial-gradient(ellipse_90%_50%_at_50%_18%,rgba(124,58,237,0.34),transparent_68%),radial-gradient(ellipse_75%_45%_at_50%_85%,rgba(88,28,135,0.42),transparent_70%),radial-gradient(circle_at_50%_0%,rgba(251,191,36,0.16),transparent_48%),linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)] px-6 text-center text-[#F8F7FC]"
       >
         <SawtnaRoyalEmblem />
         <h1 className="mt-5 font-display text-2xl font-extrabold tracking-tight text-white">
@@ -188,12 +188,12 @@ export function LoginScreen({
     <div
       dir="rtl"
       data-testid="login-screen"
-      className="relative min-h-[100dvh] w-full overflow-x-hidden bg-[#06040E] text-[#F8F7FC]"
+      className="relative min-h-[100dvh] w-full overflow-x-hidden bg-[#190836] bg-[linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)] text-[#F8F7FC]"
     >
-      {/* Royal Velvet Atmospheric Backdrop */}
+      {/* Royal Velvet Atmospheric Backdrop matching Games Hub */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_85%_50%_at_80%_-5%,rgba(245,158,11,0.16),transparent_62%),radial-gradient(ellipse_80%_55%_at_15%_10%,rgba(124,58,237,0.26),transparent_64%),radial-gradient(ellipse_70%_45%_at_50%_105%,rgba(76,29,149,0.24),transparent_65%)]"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_90%_50%_at_50%_18%,rgba(124,58,237,0.34),transparent_68%),radial-gradient(ellipse_75%_45%_at_50%_85%,rgba(88,28,135,0.42),transparent_70%),radial-gradient(circle_at_50%_0%,rgba(251,191,36,0.16),transparent_48%)]"
       />
       <div aria-hidden="true" className="royal-spotlight pointer-events-none fixed inset-x-0 top-0 h-80 opacity-45" />
 
@@ -219,7 +219,7 @@ export function LoginScreen({
           </p>
 
           {/* Desktop Architectural Feature Highlights (Hairline, Clean Icons, Zero Pill Clutter) */}
-          <div className="mt-7 hidden w-full max-w-md divide-y divide-white/[0.08] rounded-3xl border border-amber-200/14 bg-[#120C28]/70 backdrop-blur-md lg:block">
+          <div className="mt-7 hidden w-full max-w-md divide-y divide-amber-200/12 rounded-3xl border border-amber-300/25 bg-[#220b46]/78 backdrop-blur-md lg:block">
             <div className="flex items-center gap-3.5 px-5 py-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/25 bg-amber-400/10 text-amber-300">
                 <Mic className="h-5 w-5" aria-hidden="true" />

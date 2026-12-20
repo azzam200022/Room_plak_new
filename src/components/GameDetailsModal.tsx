@@ -1,0 +1,404 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  Coins,
+  Loader2,
+  Lock,
+  Swords,
+  Trophy,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import type { DominoMatchMode, RoomGameType, UserProfile } from '../types';
+import { formatUserCoins, hasUserUnlimitedCoins } from '../utils/ownerPrivileges';
+import { gameSoundFx } from '../three/soundFx';
+
+export interface HubGameMeta {
+  type: RoomGameType;
+  title: string;
+  shortDesc: string;
+  iconUrl: string;
+  playersBadge: string;
+  supportsFour: boolean;
+}
+
+export interface GameLaunchConfig {
+  maxPlayers: 2 | 4;
+  modeKey: string;
+  matchMode?: DominoMatchMode;
+  targetPoints?: number;
+  entryFee: 0 | 500 | 1000;
+}
+
+interface GameDetailsModalProps {
+  game: HubGameMeta | null;
+  currentUser: UserProfile;
+  busyAction: 'matchmake' | 'practice' | null;
+  onClose: () => void;
+  onMatchmake: (config: GameLaunchConfig) => Promise<void>;
+  onChallengeFriend: (config: GameLaunchConfig) => void;
+  onStartPractice: (config: GameLaunchConfig) => Promise<void>;
+}
+
+const ENTRY_FEE_OPTIONS: ReadonlyArray<{ value: 0 | 500 | 1000; label: string }> = [
+  { value: 0, label: 'مجاني' },
+  { value: 500, label: '500' },
+  { value: 1000, label: '1,000' },
+];
+
+export const GAME_MODE_OPTIONS: Record<
+  RoomGameType,
+  ReadonlyArray<{ key: string; label: string; matchMode?: DominoMatchMode; targetPoints?: number }>
+> = {
+  domino: [
+    { key: 'single_round', label: 'جولة واحدة', matchMode: 'single_round' },
+    { key: 'points_101', label: '101 نقطة', matchMode: 'points', targetPoints: 101 },
+    { key: 'points_201', label: '201 نقطة', matchMode: 'points', targetPoints: 201 },
+  ],
+  chess: [
+    { key: 'blitz_5', label: '5 دقائق' },
+    { key: 'rapid_10', label: '10 دقائق' },
+  ],
+  uno: [
+    { key: 'classic', label: 'كلاسيكي' },
+    { key: 'fast', label: 'سريع' },
+  ],
+  snakes_ladders: [
+    { key: 'classic', label: 'كلاسيكي' },
+    { key: 'fast', label: 'سريع' },
+  ],
+};
+
+export function calculateWinnerPrize(entryFee: 0 | 500 | 1000, maxPlayers: 2 | 4): number {
+  if (entryFee === 0) return 0;
+  return Math.round(entryFee * maxPlayers * 0.9);
+}
+
+export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
+  game,
+  currentUser,
+  busyAction,
+  onClose,
+  onMatchmake,
+  onChallengeFriend,
+  onStartPractice,
+}) => {
+  const [maxPlayers, setMaxPlayers] = useState<2 | 4>(2);
+  const [modeKey, setModeKey] = useState<string>('classic');
+  const [entryFee, setEntryFee] = useState<0 | 500 | 1000>(0);
+
+  // Reset options cleanly whenever the selected game changes
+  useEffect(() => {
+    if (!game) return;
+    setMaxPlayers(2);
+    const defaultMode =
+      game.type === 'domino'
+        ? 'points_101'
+        : GAME_MODE_OPTIONS[game.type][0]?.key ?? 'classic';
+    setModeKey(defaultMode);
+    setEntryFee(0);
+  }, [game]);
+
+  const isUnlimited = hasUserUnlimitedCoins(currentUser);
+  const currentCoins = Number.isFinite(currentUser.coins) ? currentUser.coins : 0;
+  const hasInsufficientBalance = !isUnlimited && entryFee > 0 && currentCoins < entryFee;
+  const effectivePlayers: 2 | 4 = game?.supportsFour ? maxPlayers : 2;
+  const winnerPrize = useMemo(
+    () => calculateWinnerPrize(entryFee, effectivePlayers),
+    [entryFee, effectivePlayers]
+  );
+
+  if (!game) return null;
+
+  const modeOptions = GAME_MODE_OPTIONS[game.type];
+  const selectedModeObj = modeOptions.find((m) => m.key === modeKey) ?? modeOptions[0];
+
+  const currentConfig: GameLaunchConfig = {
+    maxPlayers: effectivePlayers,
+    modeKey: selectedModeObj.key,
+    matchMode: selectedModeObj.matchMode,
+    targetPoints: selectedModeObj.targetPoints,
+    entryFee,
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`تفاصيل لعبة ${game.title}`}
+      data-testid="game-details-modal"
+      dir="rtl"
+      onClick={onClose}
+      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-[440px] max-h-[92dvh] overflow-y-auto overflow-x-hidden rounded-t-[28px] border-2 border-amber-300/60 bg-gradient-to-b from-[#2f1457] via-[#1c0a3a] to-[#0e0420] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-white shadow-[0_-12px_48px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(253,224,71,0.3)] sm:rounded-[28px]"
+      >
+        {/* Subtle handle bar on mobile */}
+        <div
+          aria-hidden="true"
+          className="mx-auto mb-3 h-1 w-12 rounded-full bg-amber-300/35 sm:hidden"
+        />
+
+        {/* Header: Icon + Name + 1-line Description + Close */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-amber-300/45 bg-gradient-to-b from-[#451d7a]/70 to-[#1a0836]/90 p-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.5)]">
+              <img
+                src={game.iconUrl}
+                alt={game.title}
+                className="h-full w-full object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.6)]"
+                draggable={false}
+              />
+            </div>
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-lg font-black text-amber-200">
+                {game.title}
+              </h2>
+              <p className="mt-0.5 line-clamp-1 text-xs text-purple-100/85">
+                {game.shortDesc}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="إغلاق"
+            data-testid="game-details-close-btn"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-amber-300/35 bg-white/10 text-amber-100 transition-colors hover:bg-white/20"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* 1) Player Count Selection */}
+        <div className="mt-4 rounded-2xl border border-amber-300/25 bg-[#120626]/80 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+              <Users className="h-4 w-4 text-amber-300" aria-hidden="true" />
+              <span>عدد اللاعبين المتاح</span>
+            </span>
+            {!game.supportsFour && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                <span>مقفل على لاعبين</span>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="modal-players-2"
+              onClick={() => {
+                gameSoundFx.unlock();
+                gameSoundFx.playUiTap();
+                setMaxPlayers(2);
+              }}
+              className={`min-h-[40px] rounded-xl border text-xs font-black transition-all ${
+                effectivePlayers === 2
+                  ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
+                  : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
+              }`}
+            >
+              لاعبان (1v1)
+            </button>
+
+            <button
+              type="button"
+              disabled={!game.supportsFour}
+              data-testid="modal-players-4"
+              onClick={() => {
+                if (!game.supportsFour) return;
+                gameSoundFx.unlock();
+                gameSoundFx.playUiTap();
+                setMaxPlayers(4);
+              }}
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border text-xs font-black transition-all ${
+                !game.supportsFour
+                  ? 'cursor-not-allowed border-white/10 bg-white/[0.03] text-slate-400 opacity-50'
+                  : effectivePlayers === 4
+                    ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
+                    : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
+              }`}
+            >
+              {!game.supportsFour && <Lock className="h-3.5 w-3.5" aria-hidden="true" />}
+              <span>4 لاعبين</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 2) Game Mode Selection */}
+        <div className="mt-3 rounded-2xl border border-amber-300/25 bg-[#120626]/80 p-3">
+          <p className="mb-2 text-xs font-extrabold text-amber-200">نظام اللعب</p>
+          <div
+            className={`grid gap-2 ${
+              modeOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+            }`}
+          >
+            {modeOptions.map((opt) => {
+              const active = selectedModeObj.key === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  data-testid={`modal-mode-${opt.key}`}
+                  onClick={() => {
+                    gameSoundFx.unlock();
+                    gameSoundFx.playUiTap();
+                    setModeKey(opt.key);
+                  }}
+                  className={`min-h-[38px] rounded-xl border px-2 text-[11px] font-black transition-all ${
+                    active
+                      ? 'border-amber-200 bg-gradient-to-b from-purple-500 to-purple-800 text-amber-100 shadow-[0_4px_12px_rgba(147,51,234,0.38)]'
+                      : 'border-white/12 bg-white/[0.05] text-purple-100/85 hover:bg-white/10'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 3) Entry Fee & Winner Prize Calculator + Current Balance */}
+        <div className="mt-3 rounded-2xl border border-amber-300/30 bg-[#120626]/85 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+              <Coins className="h-4 w-4 text-amber-300" aria-hidden="true" />
+              <span>تكلفة الدخول</span>
+            </span>
+            <span
+              data-testid="modal-user-balance"
+              className="font-mono-num text-[11px] font-bold text-purple-100/90"
+            >
+              رصيدك:{' '}
+              <strong className="text-amber-300">
+                {formatUserCoins(currentUser)}
+              </strong>{' '}
+              {isUnlimited ? '' : 'عملة'}
+            </span>
+          </div>
+
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {ENTRY_FEE_OPTIONS.map((fee) => {
+              const active = entryFee === fee.value;
+              return (
+                <button
+                  key={fee.value}
+                  type="button"
+                  data-testid={`modal-fee-${fee.value}`}
+                  onClick={() => {
+                    gameSoundFx.unlock();
+                    gameSoundFx.playUiTap();
+                    setEntryFee(fee.value);
+                  }}
+                  className={`min-h-[38px] rounded-xl border font-mono-num text-xs font-black transition-all ${
+                    active
+                      ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow'
+                      : 'border-white/12 bg-white/[0.05] text-amber-100/90 hover:bg-white/10'
+                  }`}
+                >
+                  {fee.label}
+                  {fee.value > 0 ? ' عملة' : ''}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Prize summary line */}
+          <div className="mt-2.5 flex items-center justify-between rounded-xl border border-amber-300/25 bg-gradient-to-l from-amber-400/15 to-purple-500/10 px-3 py-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-amber-100">
+              <Trophy className="h-4 w-4 text-amber-300" aria-hidden="true" />
+              <span>جائزة الفائز</span>
+            </span>
+            <span
+              data-testid="modal-winner-prize"
+              className="font-mono-num text-xs font-black text-amber-300"
+            >
+              {entryFee === 0
+                ? 'مكافأة +60 إلى +300 عملة'
+                : `${winnerPrize.toLocaleString('en-US')} عملة`}
+            </span>
+          </div>
+
+          {/* Insufficient Balance Warning */}
+          {hasInsufficientBalance && (
+            <div
+              role="alert"
+              data-testid="modal-insufficient-balance-warning"
+              className="mt-2 flex items-center gap-2 rounded-xl border border-rose-400/50 bg-rose-500/15 px-3 py-2 text-[11px] font-bold text-rose-200"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
+              <span>
+                رصيدك الحالي غير كافٍ لدخول هذه الطاولة. اختر «مجاني» أو العب تجريبياً ضد البوت.
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* 4) Start Action Buttons */}
+        <div className="mt-4 space-y-2">
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={Boolean(busyAction) || hasInsufficientBalance}
+              data-testid={`online-matchmake-${game.type}`}
+              onClick={() => {
+                gameSoundFx.unlock();
+                gameSoundFx.playUiTap();
+                void onMatchmake(currentConfig);
+              }}
+              className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-amber-200/80 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3 text-xs font-black text-[#1b0936] shadow-[0_6px_18px_rgba(245,158,11,0.38)] transition-transform active:scale-95 disabled:opacity-45"
+            >
+              {busyAction === 'matchmake' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Swords className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>مطابقة أونلاين</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(busyAction) || hasInsufficientBalance}
+              data-testid={`challenge-friend-${game.type}`}
+              onClick={() => {
+                gameSoundFx.unlock();
+                gameSoundFx.playUiTap();
+                onChallengeFriend(currentConfig);
+              }}
+              className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-purple-300/60 bg-gradient-to-b from-purple-600 to-purple-800 px-3 text-xs font-black text-white shadow-[0_6px_18px_rgba(126,34,206,0.42)] transition-transform active:scale-95 disabled:opacity-45"
+            >
+              <UserPlus className="h-4 w-4" aria-hidden="true" />
+              <span>تحدي صديق</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            data-testid={`practice-game-${game.type}`}
+            onClick={() => {
+              gameSoundFx.unlock();
+              gameSoundFx.playUiTap();
+              void onStartPractice(currentConfig);
+            }}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-2xl border border-emerald-400/50 bg-gradient-to-b from-emerald-700/90 to-emerald-900/95 px-3 text-xs font-black text-emerald-100 shadow-[0_6px_16px_rgba(5,150,105,0.3)] transition-transform active:scale-95 disabled:opacity-50"
+          >
+            {busyAction === 'practice' ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Bot className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+            )}
+            <span>لعب تجريبي ضد البوت</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

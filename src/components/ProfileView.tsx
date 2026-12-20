@@ -263,7 +263,7 @@ export function ProfileView({
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
                 maxLength={50}
-                className="min-h-[42px] w-full rounded-xl border border-white/15 bg-[#0B0918] px-3.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                className="min-h-[42px] w-full rounded-xl border border-amber-300/25 bg-[#1b083b] px-3.5 text-sm text-white focus:border-amber-400/70 focus:outline-none"
               />
             </div>
             <div>
@@ -276,7 +276,7 @@ export function ProfileView({
                 value={bioInput}
                 onChange={(e) => setBioInput(e.target.value)}
                 maxLength={180}
-                className="min-h-[42px] w-full rounded-xl border border-white/15 bg-[#0B0918] px-3.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                className="min-h-[42px] w-full rounded-xl border border-amber-300/25 bg-[#1b083b] px-3.5 text-sm text-white focus:border-amber-400/70 focus:outline-none"
               />
             </div>
             {validationError && <p className="text-xs text-rose-300">{validationError}</p>}
@@ -740,7 +740,7 @@ export function ProfileView({
                         className={`flex min-h-[36px] items-center justify-between rounded-xl border px-2.5 py-1 text-right text-[10.5px] font-semibold transition-colors ${
                           isSelected
                             ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                            : 'border-white/10 bg-[#15122B] text-slate-300 hover:text-white'
+                            : 'border-amber-300/20 bg-[#250d4d] text-purple-100 hover:text-white'
                         }`}
                       >
                         <span className="truncate">{acc.label}</span>

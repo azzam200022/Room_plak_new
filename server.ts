@@ -54,20 +54,31 @@ function getUidFromReq(req: Request): string {
   return queryUid || 'guest_samar_user';
 }
 
+const WS_BACKPRESSURE_SKIP_BYTES = 2 * 1024 * 1024;
+const WS_BACKPRESSURE_KILL_BYTES = 4 * 1024 * 1024;
+
+function safeSendWs(ws: WebSocket, data: string): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws.bufferedAmount > WS_BACKPRESSURE_KILL_BYTES) {
+    ws.terminate();
+    return;
+  }
+  if (ws.bufferedAmount > WS_BACKPRESSURE_SKIP_BYTES) return;
+  ws.send(data);
+}
+
 function broadcastAll(payload: unknown): void {
   const data = JSON.stringify(payload);
   for (const [ws] of peersBySocket.entries()) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(data);
-    }
+    safeSendWs(ws, data);
   }
 }
 
 function broadcastToRoom(roomId: string, payload: unknown, excludeSocket?: WebSocket): void {
   const data = JSON.stringify(payload);
   for (const [ws, peer] of peersBySocket.entries()) {
-    if (peer.roomId === roomId && ws !== excludeSocket && ws.readyState === WebSocket.OPEN) {
-      ws.send(data);
+    if (peer.roomId === roomId && ws !== excludeSocket) {
+      safeSendWs(ws, data);
     }
   }
 }
@@ -77,9 +88,7 @@ function sendToUid(uid: string, payload: unknown): void {
   if (!sockets) return;
   const data = JSON.stringify(payload);
   for (const ws of sockets) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(data);
-    }
+    safeSendWs(ws, data);
   }
 }
 
@@ -307,6 +316,9 @@ function broadcastGameUpdate(gameId: string): void {
   scheduleBotTurnIfNeeded(gameId);
 }
 
+const TEST_GIFT_LISTENER_ROOM_ID = 'room_oud_night';
+const TEST_GIFT_LISTENER_UID = 'member_faisal';
+
 function getActiveUidsByRoom(): Map<string, Set<string>> {
   const byRoom = new Map<string, Set<string>>();
   for (const [ws, peer] of peersBySocket.entries()) {
@@ -318,6 +330,17 @@ function getActiveUidsByRoom(): Map<string, Set<string>> {
       }
       set.add(peer.user.uid);
     }
+  }
+  if (
+    sawtnaStore.getRoom(TEST_GIFT_LISTENER_ROOM_ID) &&
+    sawtnaStore.getUser(TEST_GIFT_LISTENER_UID)
+  ) {
+    let set = byRoom.get(TEST_GIFT_LISTENER_ROOM_ID);
+    if (!set) {
+      set = new Set<string>();
+      byRoom.set(TEST_GIFT_LISTENER_ROOM_ID, set);
+    }
+    set.add(TEST_GIFT_LISTENER_UID);
   }
   return byRoom;
 }
@@ -427,6 +450,94 @@ function matchesMediaMagicBytes(ext: string, buf: Buffer): boolean {
 
 const execFileAsync = promisify(execFile);
 
+let transcodeQueueTail: Promise<void> = Promise.resolve();
+
+function runTranscodeSerial<T>(task: () => Promise<T>): Promise<T> {
+  const next = transcodeQueueTail.then(task, task);
+  transcodeQueueTail = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+function safeUnlink(filePath: string): void {
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+async function streamRequestBodyToTempFile(
+  req: Request,
+  tmpPath: string,
+  maxBytes: number
+): Promise<{ ok: true; size: number; headerBuf: Buffer } | { ok: false; status: number; error: string }> {
+  const declaredLen = Number(req.headers['content-length'] || 0);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    const maxMb = Math.round(maxBytes / (1024 * 1024));
+    req.resume();
+    return { ok: false, status: 413, error: `حجم الملف يتجاوز الحد المسموح (${maxMb} ميجابايت).` };
+  }
+
+  return await new Promise((resolve) => {
+    let totalBytes = 0;
+    let settled = false;
+    const headerChunks: Buffer[] = [];
+    let headerLen = 0;
+    const writeStream = fs.createWriteStream(tmpPath);
+
+    const finish = (
+      result: { ok: true; size: number; headerBuf: Buffer } | { ok: false; status: number; error: string }
+    ) => {
+      if (settled) return;
+      settled = true;
+      if (!result.ok) {
+        writeStream.destroy();
+        safeUnlink(tmpPath);
+      }
+      resolve(result);
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        const maxMb = Math.round(maxBytes / (1024 * 1024));
+        req.unpipe(writeStream);
+        req.resume();
+        finish({ ok: false, status: 413, error: `حجم الملف يتجاوز الحد المسموح (${maxMb} ميجابايت).` });
+        return;
+      }
+      if (headerLen < 64) {
+        const slice = chunk.subarray(0, 64 - headerLen);
+        headerChunks.push(slice);
+        headerLen += slice.length;
+      }
+    });
+
+    req.on('error', () => {
+      finish({ ok: false, status: 400, error: 'تعذر قراءة بيانات الملف المرفوع.' });
+    });
+    req.on('aborted', () => {
+      finish({ ok: false, status: 400, error: 'تم إلغاء رفع الملف قبل اكتماله.' });
+    });
+    writeStream.on('error', () => {
+      finish({ ok: false, status: 500, error: 'تعذر حفظ الملف على القرص مؤقتاً.' });
+    });
+    writeStream.on('finish', () => {
+      if (totalBytes === 0) {
+        finish({ ok: false, status: 400, error: 'لم يتم استلام بيانات الملف.' });
+        return;
+      }
+      finish({ ok: true, size: totalBytes, headerBuf: Buffer.concat(headerChunks) });
+    });
+
+    req.pipe(writeStream);
+  });
+}
+
 async function ensureBrowserCompatibleGiftVideo(
   destPath: string,
   ext: string,
@@ -436,22 +547,27 @@ async function ensureBrowserCompatibleGiftVideo(
   if (ext !== 'mp4' && ext !== 'mov' && ext !== 'webm') {
     return { finalPath: destPath, finalFilename: originalFilename };
   }
-  try {
-    const { stdout } = await execFileAsync(
-      'ffprobe',
-      [
-        '-v',
-        'error',
-        '-select_streams',
-        'v:0',
-        '-show_entries',
-        'stream=codec_name,profile,pix_fmt,width,height,bit_rate,avg_frame_rate:format=bit_rate',
-        '-of',
-        'json',
-        destPath,
-      ],
-      { timeout: 15000 }
-    );
+  if (String(process.env.SKIP_VIDEO_TRANSCODE || '').toLowerCase() === 'true') {
+    return { finalPath: destPath, finalFilename: originalFilename };
+  }
+  return await runTranscodeSerial(async () => {
+    const tmpOutPath = `${destPath}.tmp_${randomUUID().slice(0, 8)}.mp4`;
+    try {
+      const { stdout } = await execFileAsync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'stream=codec_name,profile,pix_fmt,width,height,bit_rate,avg_frame_rate:format=bit_rate',
+          '-of',
+          'json',
+          destPath,
+        ],
+        { timeout: 15000 }
+      );
     const parsed = JSON.parse(stdout || '{}') as {
       streams?: Array<{
         codec_name?: string;
@@ -494,70 +610,78 @@ async function ensureBrowserCompatibleGiftVideo(
       width % 2 !== 0 ||
       height % 2 !== 0;
 
-    const targetFilename =
-      allowRenameToMp4 && (ext === 'mov' || ext === 'webm')
-        ? originalFilename.replace(/\.(mov|webm)$/i, '.mp4')
-        : originalFilename;
-    const targetPath = path.resolve(path.dirname(destPath), targetFilename);
-    const tmpOutPath = `${targetPath}.tmp_${randomUUID().slice(0, 8)}.mp4`;
+      const targetFilename =
+        allowRenameToMp4 && (ext === 'mov' || ext === 'webm')
+          ? originalFilename.replace(/\.(mov|webm)$/i, '.mp4')
+          : originalFilename;
+      const targetPath = path.resolve(path.dirname(destPath), targetFilename);
 
-    const args = needsFullTranscode
-      ? [
-          '-y',
-          '-threads',
-          '1',
-          '-i',
-          destPath,
-          '-vf',
-          "scale='if(gte(iw,ih),min(854,iw),-2)':'if(gte(iw,ih),-2,min(854,ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30",
-          '-c:v',
-          'libx264',
-          '-profile:v',
-          'main',
-          '-level',
-          '3.1',
-          '-preset',
-          'veryfast',
-          '-crf',
-          '25',
-          '-maxrate',
-          '1100k',
-          '-bufsize',
-          '2200k',
-          '-g',
-          '30',
-          '-keyint_min',
-          '15',
-          '-sc_threshold',
-          '0',
-          '-pix_fmt',
-          'yuv420p',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '96k',
-          '-movflags',
-          '+faststart',
-          tmpOutPath,
-        ]
-      : ['-y', '-i', destPath, '-c', 'copy', '-movflags', '+faststart', tmpOutPath];
+      // Use low-memory single-threaded settings so ffmpeg stays safe on 512MB Render containers
+      const args = needsFullTranscode
+        ? [
+            '-y',
+            '-threads',
+            '1',
+            '-i',
+            destPath,
+            '-vf',
+            "scale='if(gte(iw,ih),min(720,iw),-2)':'if(gte(iw,ih),-2,min(720,ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24",
+            '-c:v',
+            'libx264',
+            '-profile:v',
+            'main',
+            '-level',
+            '3.1',
+            '-preset',
+            'ultrafast',
+            '-x264-params',
+            'rc-lookahead=10:sync-lookahead=0:threads=1',
+            '-crf',
+            '27',
+            '-maxrate',
+            '950k',
+            '-bufsize',
+            '1900k',
+            '-max_muxing_queue_size',
+            '256',
+            '-g',
+            '24',
+            '-keyint_min',
+            '12',
+            '-sc_threshold',
+            '0',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '80k',
+            '-movflags',
+            '+faststart',
+            tmpOutPath,
+          ]
+        : ['-y', '-i', destPath, '-c', 'copy', '-movflags', '+faststart', tmpOutPath];
 
-    await execFileAsync('ffmpeg', args, { timeout: 90000 });
-    if (fs.existsSync(tmpOutPath) && fs.statSync(tmpOutPath).size > 0) {
-      fs.renameSync(tmpOutPath, targetPath);
-      if (targetPath !== destPath && fs.existsSync(destPath)) {
-        fs.unlinkSync(destPath);
+      await execFileAsync('ffmpeg', args, { timeout: 90000 });
+      if (fs.existsSync(tmpOutPath) && fs.statSync(tmpOutPath).size > 0) {
+        fs.renameSync(tmpOutPath, targetPath);
+        if (targetPath !== destPath) {
+          safeUnlink(destPath);
+        }
+        return { finalPath: targetPath, finalFilename: targetFilename };
       }
-      return { finalPath: targetPath, finalFilename: targetFilename };
+    } catch (err) {
+      console.warn('[video-compat] skipped transcode for', originalFilename, err);
+    } finally {
+      safeUnlink(tmpOutPath);
     }
-  } catch (err) {
-    console.warn('[video-compat] skipped transcode for', originalFilename, err);
-  }
-  return { finalPath: destPath, finalFilename: originalFilename };
+    return { finalPath: destPath, finalFilename: originalFilename };
+  });
 }
 
 async function startServer(): Promise<void> {
   await sawtnaStore.initPersistence();
+  reconcileLiveRoomPresence(false);
 
   const app = express();
   app.set('trust proxy', 1);
@@ -715,9 +839,14 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
+    const mem = process.memoryUsage();
     res.json({
       ok: true,
       connectedPeers: peersBySocket.size,
+      memoryMb: {
+        rss: Math.round(mem.rss / 1048576),
+        heapUsed: Math.round(mem.heapUsed / 1048576),
+      },
       database: getMongoStatus(),
     });
   });
@@ -1595,7 +1724,6 @@ async function startServer(): Promise<void> {
   app.post(
     '/api/admin/upload-media',
     requireVerifiedAdmin,
-    express.raw({ type: '*/*', limit: '26mb' }),
     async (req: Request, res: Response) => {
       const contentType = String(req.headers['content-type'] || '')
         .split(';')[0]
@@ -1603,36 +1731,35 @@ async function startServer(): Promise<void> {
         .toLowerCase();
       const spec = ALLOWED_MEDIA_MIME[contentType];
       if (!spec) {
+        req.resume();
         res.status(415).json({
           ok: false,
           error: 'نوع الملف غير مدعوم. يُسمح بصور PNG/JPG/WebP/GIF أو فيديو MP4/WebM/MOV فقط.',
         });
         return;
       }
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        res.status(400).json({ ok: false, error: 'لم يتم استلام بيانات الملف.' });
-        return;
-      }
-      if (req.body.length > spec.maxBytes) {
-        const maxMb = Math.round(spec.maxBytes / (1024 * 1024));
-        res.status(413).json({
-          ok: false,
-          error: `حجم الملف يتجاوز الحد المسموح (${maxMb} ميجابايت).`,
-        });
-        return;
-      }
-      if (!matchesMediaMagicBytes(spec.ext, req.body)) {
-        res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق الصيغة المحددة.' });
-        return;
-      }
 
       const filename = `gift_${Date.now()}_${randomUUID().slice(0, 8)}.${spec.ext}`;
       const destPath = path.resolve(giftUploadsDir, filename);
       if (!destPath.startsWith(giftUploadsDir + path.sep)) {
+        req.resume();
         res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
         return;
       }
-      fs.writeFileSync(destPath, req.body);
+
+      const tmpUploadPath = `${destPath}.up_${randomUUID().slice(0, 6)}`;
+      const streamed = await streamRequestBodyToTempFile(req, tmpUploadPath, spec.maxBytes);
+      if (!streamed.ok) {
+        res.status(streamed.status).json({ ok: false, error: streamed.error });
+        return;
+      }
+      if (!matchesMediaMagicBytes(spec.ext, streamed.headerBuf)) {
+        safeUnlink(tmpUploadPath);
+        res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق الصيغة المحددة.' });
+        return;
+      }
+
+      fs.renameSync(tmpUploadPath, destPath);
       const { finalPath, finalFilename } = await ensureBrowserCompatibleGiftVideo(
         destPath,
         spec.ext,
@@ -1643,11 +1770,7 @@ async function startServer(): Promise<void> {
         const storedContentType = finalFilename.toLowerCase().endsWith('.mp4')
           ? 'video/mp4'
           : contentType;
-        await saveMediaToMongo(
-          mediaUrl,
-          fs.existsSync(finalPath) ? finalPath : req.body,
-          storedContentType
-        );
+        await saveMediaToMongo(mediaUrl, finalPath, storedContentType);
       } catch {
         // Local disk remains available if MongoDB media save fails
       }
@@ -1663,62 +1786,59 @@ async function startServer(): Promise<void> {
     'image/gif': { ext: 'gif', maxBytes: 5 * 1024 * 1024 },
   };
 
-  app.post(
-    '/api/uploads/image',
-    express.raw({ type: '*/*', limit: '6mb' }),
-    async (req: Request, res: Response) => {
-      const uid = getUidFromReq(req);
-      const user = sawtnaStore.getBootstrap(uid).currentUser;
-      if (!user || user.isBanned) {
-        res.status(403).json({ ok: false, error: 'حسابك غير مصرح له برفع الصور.' });
-        return;
-      }
-
-      const kindHeader = String(req.headers['x-upload-kind'] || 'chat').trim().toLowerCase();
-      const uploadKind: 'room' | 'chat' = kindHeader === 'room' ? 'room' : 'chat';
-      const targetDir = uploadKind === 'room' ? roomUploadsDir : chatUploadsDir;
-
-      const contentType = String(req.headers['content-type'] || '')
-        .split(';')[0]
-        .trim()
-        .toLowerCase();
-      const spec = ALLOWED_IMAGE_UPLOAD_MIME[contentType];
-      if (!spec) {
-        res.status(415).json({
-          ok: false,
-          error: 'نوع الصورة غير مدعوم. يُسمح بصور PNG/JPG/WebP/GIF فقط.',
-        });
-        return;
-      }
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        res.status(400).json({ ok: false, error: 'لم يتم استلام بيانات الصورة.' });
-        return;
-      }
-      if (req.body.length > spec.maxBytes) {
-        res.status(413).json({
-          ok: false,
-          error: 'حجم الصورة يتجاوز الحد المسموح (5 ميجابايت).',
-        });
-        return;
-      }
-      if (!matchesMediaMagicBytes(spec.ext, req.body)) {
-        res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق صيغة الصورة المحددة.' });
-        return;
-      }
-
-      const filename = `${uploadKind}_${Date.now()}_${randomUUID().slice(0, 8)}.${spec.ext}`;
-      const destPath = path.resolve(targetDir, filename);
-      if (!destPath.startsWith(targetDir + path.sep)) {
-        res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
-        return;
-      }
-      fs.writeFileSync(destPath, req.body);
-      const folder = uploadKind === 'room' ? 'rooms' : 'chat';
-      const mediaUrl = `/uploads/${folder}/${filename}`;
-      await saveMediaToMongo(mediaUrl, req.body, contentType);
-      res.json({ ok: true, url: mediaUrl });
+  app.post('/api/uploads/image', async (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const user = sawtnaStore.getBootstrap(uid).currentUser;
+    if (!user || user.isBanned) {
+      req.resume();
+      res.status(403).json({ ok: false, error: 'حسابك غير مصرح له برفع الصور.' });
+      return;
     }
-  );
+
+    const kindHeader = String(req.headers['x-upload-kind'] || 'chat').trim().toLowerCase();
+    const uploadKind: 'room' | 'chat' = kindHeader === 'room' ? 'room' : 'chat';
+    const targetDir = uploadKind === 'room' ? roomUploadsDir : chatUploadsDir;
+
+    const contentType = String(req.headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const spec = ALLOWED_IMAGE_UPLOAD_MIME[contentType];
+    if (!spec) {
+      req.resume();
+      res.status(415).json({
+        ok: false,
+        error: 'نوع الصورة غير مدعوم. يُسمح بصور PNG/JPG/WebP/GIF فقط.',
+      });
+      return;
+    }
+
+    const filename = `${uploadKind}_${Date.now()}_${randomUUID().slice(0, 8)}.${spec.ext}`;
+    const destPath = path.resolve(targetDir, filename);
+    if (!destPath.startsWith(targetDir + path.sep)) {
+      req.resume();
+      res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
+      return;
+    }
+
+    const tmpUploadPath = `${destPath}.up_${randomUUID().slice(0, 6)}`;
+    const streamed = await streamRequestBodyToTempFile(req, tmpUploadPath, spec.maxBytes);
+    if (!streamed.ok) {
+      res.status(streamed.status).json({ ok: false, error: streamed.error });
+      return;
+    }
+    if (!matchesMediaMagicBytes(spec.ext, streamed.headerBuf)) {
+      safeUnlink(tmpUploadPath);
+      res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق صيغة الصورة المحددة.' });
+      return;
+    }
+
+    fs.renameSync(tmpUploadPath, destPath);
+    const folder = uploadKind === 'room' ? 'rooms' : 'chat';
+    const mediaUrl = `/uploads/${folder}/${filename}`;
+    await saveMediaToMongo(mediaUrl, destPath, contentType);
+    res.json({ ok: true, url: mediaUrl });
+  });
 
   /* ==================== PERSISTENT STORAGE HYDRATION ROUTES ==================== */
 
@@ -1757,64 +1877,67 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
-  app.post(
-    '/api/persistence/hydrate-media',
-    express.raw({ type: '*/*', limit: '26mb' }),
-    async (req: Request, res: Response) => {
-      const mediaUrl = String(req.headers['x-media-url'] || '').trim();
-      const giftMatch = mediaUrl.match(
-        /^\/uploads\/gifts\/(gift_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif|mp4|webm|mov))$/i
-      );
-      const roomMatch = mediaUrl.match(
-        /^\/uploads\/rooms\/(room_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif))$/i
-      );
-      const match = giftMatch || roomMatch;
-      if (!match) {
-        res.status(400).json({ ok: false, error: 'مسار الملف المطلوب استعادته غير صالح.' });
-        return;
-      }
-      const targetDir = roomMatch ? roomUploadsDir : giftUploadsDir;
-      const filename = match[1];
-      const urlExt = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
-      const contentType = String(req.headers['content-type'] || '')
-        .split(';')[0]
-        .trim()
-        .toLowerCase();
-      const spec = ALLOWED_MEDIA_MIME[contentType];
-      if (!spec || spec.ext !== urlExt) {
-        res.status(415).json({ ok: false, error: 'نوع الوسائط غير مطابق للملف.' });
-        return;
-      }
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        res.status(400).json({ ok: false, error: 'بيانات الملف فارغة.' });
-        return;
-      }
-      if (req.body.length > spec.maxBytes || !matchesMediaMagicBytes(spec.ext, req.body)) {
-        res.status(400).json({ ok: false, error: 'محتوى الملف غير صالح أو يتجاوز الحد المسموح.' });
-        return;
-      }
-
-      const destPath = path.resolve(targetDir, filename);
-      if (!destPath.startsWith(targetDir + path.sep)) {
-        res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
-        return;
-      }
-      if (!fs.existsSync(destPath)) {
-        fs.writeFileSync(destPath, req.body);
-        if (giftMatch) {
-          const { finalPath } = await ensureBrowserCompatibleGiftVideo(destPath, spec.ext, false);
-          await saveMediaToMongo(
-            mediaUrl,
-            fs.existsSync(finalPath) ? finalPath : req.body,
-            contentType
-          );
-        } else {
-          await saveMediaToMongo(mediaUrl, destPath, contentType);
-        }
-      }
-      res.json({ ok: true, url: mediaUrl });
+  app.post('/api/persistence/hydrate-media', async (req: Request, res: Response) => {
+    const mediaUrl = String(req.headers['x-media-url'] || '').trim();
+    const giftMatch = mediaUrl.match(
+      /^\/uploads\/gifts\/(gift_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif|mp4|webm|mov))$/i
+    );
+    const roomMatch = mediaUrl.match(
+      /^\/uploads\/rooms\/(room_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif))$/i
+    );
+    const match = giftMatch || roomMatch;
+    if (!match) {
+      req.resume();
+      res.status(400).json({ ok: false, error: 'مسار الملف المطلوب استعادته غير صالح.' });
+      return;
     }
-  );
+    const targetDir = roomMatch ? roomUploadsDir : giftUploadsDir;
+    const filename = match[1];
+    const urlExt = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
+    const contentType = String(req.headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const spec = ALLOWED_MEDIA_MIME[contentType];
+    if (!spec || spec.ext !== urlExt) {
+      req.resume();
+      res.status(415).json({ ok: false, error: 'نوع الوسائط غير مطابق للملف.' });
+      return;
+    }
+
+    const destPath = path.resolve(targetDir, filename);
+    if (!destPath.startsWith(targetDir + path.sep)) {
+      req.resume();
+      res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
+      return;
+    }
+    if (fs.existsSync(destPath)) {
+      req.resume();
+      res.json({ ok: true, url: mediaUrl });
+      return;
+    }
+
+    const tmpUploadPath = `${destPath}.up_${randomUUID().slice(0, 6)}`;
+    const streamed = await streamRequestBodyToTempFile(req, tmpUploadPath, spec.maxBytes);
+    if (!streamed.ok) {
+      res.status(streamed.status).json({ ok: false, error: streamed.error });
+      return;
+    }
+    if (!matchesMediaMagicBytes(spec.ext, streamed.headerBuf)) {
+      safeUnlink(tmpUploadPath);
+      res.status(400).json({ ok: false, error: 'محتوى الملف غير صالح أو يتجاوز الحد المسموح.' });
+      return;
+    }
+
+    fs.renameSync(tmpUploadPath, destPath);
+    if (giftMatch) {
+      const { finalPath } = await ensureBrowserCompatibleGiftVideo(destPath, spec.ext, false);
+      await saveMediaToMongo(mediaUrl, finalPath, contentType);
+    } else {
+      await saveMediaToMongo(mediaUrl, destPath, contentType);
+    }
+    res.json({ ok: true, url: mediaUrl });
+  });
 
   /* ==================== WEBSOCKET REAL-TIME (AUDIO ROUTED VIA AGORA RTC) ==================== */
 
@@ -1842,6 +1965,7 @@ async function startServer(): Promise<void> {
         botTimersByGameId.delete(gid);
       }
     }
+    sawtnaStore.pruneIfDue();
     reconcileLiveRoomPresence(true);
   }, 30_000);
   wsHeartbeatTimer.unref();

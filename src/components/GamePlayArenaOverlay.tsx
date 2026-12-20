@@ -49,6 +49,8 @@ import type {
 } from '../types';
 import { gameSoundFx } from '../three/soundFx';
 import { UnoRoom } from './UnoRoom';
+import { ChessRoom } from './ChessRoom';
+import { getChessPieceAsset } from '../utils/chessAssets';
 import {
   computeExactLegalChessMoves,
   type ChessBoardSnapshot,
@@ -86,7 +88,7 @@ class WebGLSafeBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#090814] p-6 text-center">
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#190836] bg-[linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)] p-6 text-center">
           <p className="text-sm font-bold text-amber-200">
             تعذر عرض المشهد ثلاثي الأبعاد على هذا المتصفح حالياً
           </p>
@@ -1548,10 +1550,455 @@ export function GamePlayArenaOverlay({
     );
   }
 
+  // Render the dedicated Portrait 9:16 Royal Purple & Gold «الشطرنج 3D» room
+  if (game.gameType === 'chess' && game.status !== 'waiting') {
+    const firstOpponent = game.players.find((p) => p.uid !== currentUser.uid) ?? null;
+    const myChessColor: 'w' | 'b' =
+      game.players.find((p) => p.uid === currentUser.uid)?.color === 'black' ? 'b' : 'w';
+    const isFinished = game.status === 'finished';
+    const isWinner = isFinished && game.winnerUid === currentUser.uid;
+    const isDraw = isFinished && !game.winnerUid;
+    const chessOutcome = (game.state as { outcome?: string })?.outcome;
+
+    return (
+      <div className="fixed inset-0 z-[70]">
+        <ChessRoom
+          game={game}
+          currentUser={currentUser}
+          contextTitle={contextTitle}
+          mySeat={mySeat}
+          matchChatMessages={matchChatMessages}
+          wsReady={wsReady}
+          isSpectating={spectatorMode}
+          agoraHasActiveSpeaker={agoraHasActiveSpeaker}
+          activeSpeakerUids={activeSpeakerUids}
+          sfxMuted={sfxMuted}
+          selectedSquare={selectedSquare}
+          busy={busy}
+          errorMsg={errorMsg}
+          onSelectSquare={setSelectedSquare}
+          onToggleSfx={handleToggleSfx}
+          onToggleMic={onToggleMic}
+          onOpenChat={() => setChatOpen((v) => !v)}
+          onOpenGifts={
+            firstOpponent ? () => openPlayerGiftPicker(firstOpponent) : undefined
+          }
+          onSelectPlayer={openPlayerProfile}
+          onPerformMove={(from, to) => {
+            void runAction({ type: 'move', from, to });
+          }}
+          onRequestPromotion={(from, to) => {
+            setPendingPromotionMove({ from, to });
+          }}
+          onRequestExitOrForfeit={handleRequestExitOrForfeit}
+        />
+
+        {/* Chess Promotion Chooser Modal (using carved gold/ivory or black/gold sprites) */}
+        {pendingPromotionMove && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="اختر قطعة الترقية"
+            className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            dir="rtl"
+          >
+            <div className="w-full max-w-[320px] rounded-3xl border border-amber-300/50 bg-gradient-to-b from-[#2f1557] to-[#130626] p-4 text-center shadow-2xl">
+              <h3 className="font-display text-sm font-black text-amber-200">
+                اختر قطعة الترقية
+              </h3>
+              <div className="mt-3 grid grid-cols-4 gap-2">
+                {(
+                  [
+                    ['Q', 'وزير'],
+                    ['R', 'قلعة'],
+                    ['B', 'فيل'],
+                    ['N', 'حصان'],
+                  ] as const
+                ).map(([code, label]) => {
+                  const asset = getChessPieceAsset(`${myChessColor}${code}`);
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => {
+                        const mv = pendingPromotionMove;
+                        setPendingPromotionMove(null);
+                        void runAction({
+                          type: 'move',
+                          from: mv.from,
+                          to: mv.to,
+                          promotion: code,
+                        });
+                      }}
+                      className="flex min-h-[74px] flex-col items-center justify-center gap-1 rounded-2xl border border-amber-300/45 bg-amber-400/10 p-1.5 text-[11px] font-black text-amber-100 transition-transform hover:bg-amber-400/20 active:scale-95"
+                    >
+                      {asset && (
+                        <img
+                          src={asset}
+                          alt={label}
+                          className="h-10 w-10 object-contain drop-shadow"
+                          draggable={false}
+                        />
+                      )}
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* In-Match Live Chat Drawer */}
+        {chatOpen && onSendMatchChat && (
+          <div
+            data-testid="match-chat-drawer"
+            dir="rtl"
+            className="pointer-events-auto fixed inset-x-2 bottom-20 z-[82] mx-auto w-full max-w-[380px] rounded-3xl border border-amber-300/35 bg-[#15082e]/97 p-3 shadow-[0_24px_60px_rgba(4,4,16,0.94)] backdrop-blur-md"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <h3 className="font-display text-xs font-extrabold text-white">دردشة الشطرنج</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                aria-label="إغلاق الدردشة"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-2 max-h-44 space-y-1.5 overflow-y-auto px-0.5">
+              {matchChatMessages.length === 0 ? (
+                <p className="py-5 text-center text-[11px] text-purple-200/70">
+                  لا توجد رسائل بعد. ألقِ التحية على منافسك!
+                </p>
+              ) : (
+                matchChatMessages.map((msg) => {
+                  const isMine = msg.senderUid === currentUser.uid;
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex items-start gap-2 ${isMine ? 'flex-row-reverse' : ''}`}
+                    >
+                      <Avatar src={msg.senderAvatar || ''} name={msg.senderName} size="xs" />
+                      <div
+                        className={`max-w-[78%] rounded-2xl px-2.5 py-1.5 text-[11.5px] ${
+                          isMine
+                            ? 'border border-amber-300/30 bg-violet-600/45 text-white'
+                            : 'border border-white/10 bg-white/[0.08] text-slate-100'
+                        }`}
+                      >
+                        {!isMine && (
+                          <p className="mb-0.5 text-[9.5px] font-extrabold text-amber-300">
+                            {msg.senderName}
+                          </p>
+                        )}
+                        <p className="break-words leading-snug">{msg.text}</p>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1">
+              {MATCH_QUICK_CHAT_PHRASES.map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  disabled={chatSending}
+                  onClick={() => void handleSendChatSubmit(phrase)}
+                  className="shrink-0 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[10px] font-bold text-amber-100 hover:border-amber-300/40"
+                >
+                  {phrase}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSendChatSubmit();
+              }}
+              className="mt-1.5 flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                maxLength={300}
+                placeholder="اكتب رسالة..."
+                className="min-h-[38px] flex-1 rounded-xl border border-white/15 bg-[#0a0418] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/55 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={chatSending || !chatInput.trim()}
+                aria-label="إرسال"
+                className="luxe-gold-btn inline-flex h-[38px] w-10 shrink-0 items-center justify-center rounded-xl disabled:opacity-45"
+              >
+                {chatSending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Opponent Profile / Gift Modal */}
+        {selectedProfilePlayer && (() => {
+          const isBot = selectedProfilePlayer.uid.startsWith('bot_practice_');
+          const matchedUser = communityUsers.find((u) => u.uid === selectedProfilePlayer.uid);
+          const profileUser: UserProfile = matchedUser ?? {
+            uid: selectedProfilePlayer.uid,
+            displayName: selectedProfilePlayer.displayName,
+            handle: 'sawtna.player',
+            avatarUrl: selectedProfilePlayer.avatarUrl,
+            bio: isBot ? 'منافس ذكاء اصطناعي للشطرنج 3D' : 'لاعب في الشطرنج • صوتنا',
+            coins: 0,
+            totalGiftsSent: 0,
+            totalGiftsReceived: 0,
+            level: 5,
+            isOnline: true,
+          };
+          const chosenGift =
+            enabledGifts.find((g) => g.id === selectedGiftId) ?? enabledGifts[0] ?? null;
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={() => setSelectedProfilePlayer(null)}
+              className="fixed inset-0 z-[86] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+              dir="rtl"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-[340px] rounded-3xl border border-amber-300/40 bg-gradient-to-b from-[#2b1354] to-[#120729] p-4 text-white shadow-2xl"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar
+                      src={profileUser.avatarUrl}
+                      name={profileUser.displayName}
+                      size="md"
+                      isOnline={isBot ? false : profileUser.isOnline}
+                      isPrimaryOwner={Boolean(profileUser.isPrimaryOwner)}
+                    />
+                    <div className="min-w-0">
+                      <h3 className="truncate font-display text-sm font-extrabold text-amber-100">
+                        {profileUser.displayName}
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-amber-300/85">
+                        {isBot ? 'بوت تدريبي آلي' : `@${profileUser.handle} · Lv.${profileUser.level}`}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProfilePlayer(null)}
+                    aria-label="إغلاق"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-200 hover:bg-white/20"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {profileFeedback && (
+                  <div
+                    className={`mt-3 rounded-2xl border px-3 py-2 text-[11px] font-bold ${
+                      profileFeedback.type === 'ok'
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                    }`}
+                  >
+                    {profileFeedback.text}
+                  </div>
+                )}
+
+                {isBot ? (
+                  <div className="mt-3 rounded-2xl border border-amber-300/25 bg-white/5 p-3 text-center text-xs text-purple-100">
+                    هذا منافس ذكاء اصطناعي للتدريب. الهدايا متاحة مع اللاعبين الحقيقيين داخل الغرفة.
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-amber-200">
+                        إرسال هدية إلى {profileUser.displayName}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono-num text-amber-300">
+                        <Coins className="h-3 w-3" aria-hidden="true" />
+                        {formatUserCoins(currentUser)}
+                      </span>
+                    </div>
+                    {enabledGifts.length > 0 && (
+                      <>
+                        <div className="grid max-h-40 grid-cols-3 gap-1.5 overflow-y-auto">
+                          {enabledGifts.map((g) => (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => setSelectedGiftId(g.id)}
+                              className={`flex flex-col items-center gap-1 rounded-2xl border p-2 text-center ${
+                                chosenGift?.id === g.id
+                                  ? 'border-amber-300 bg-amber-400/20'
+                                  : 'border-white/10 bg-white/[0.04]'
+                              }`}
+                            >
+                              <GiftSvg giftId={g.id} imageUrl={g.imageUrl} alt={g.name} className="h-8 w-8" />
+                              <span className="line-clamp-1 text-[10px] font-bold">{g.name}</span>
+                              <span className="font-mono-num text-[9.5px] font-extrabold text-amber-300">{g.price}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={profileActionBusy || !chosenGift || !onSendMatchGift}
+                          onClick={() =>
+                            void (async () => {
+                              if (!chosenGift || !onSendMatchGift) return;
+                              setProfileActionBusy(true);
+                              const res = await onSendMatchGift(
+                                game.id,
+                                chosenGift,
+                                profileUser.uid,
+                                profileUser.displayName,
+                                giftQty
+                              );
+                              setProfileActionBusy(false);
+                              setProfileFeedback(
+                                res.ok
+                                  ? { type: 'ok', text: `تم إرسال ${chosenGift.name} بنجاح!` }
+                                  : { type: 'err', text: res.error || 'تعذر إرسال الهدية.' }
+                              );
+                            })()
+                          }
+                          className="luxe-gold-btn inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50"
+                        >
+                          {profileActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <span>إرسال الهدية</span>}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Forfeit Confirm Modal */}
+        {confirmForfeitOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تأكيد الخروج والانسحاب"
+            data-testid="forfeit-confirm-modal"
+            className="pointer-events-auto fixed inset-0 z-[84] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            dir="rtl"
+          >
+            <div className="w-full max-w-sm rounded-3xl border-2 border-rose-400/55 bg-gradient-to-b from-[#2b1046] via-[#1b0933] to-[#110524] p-5 text-center text-white shadow-[0_24px_70px_rgba(4,2,14,0.92)]">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-rose-400/55 bg-rose-500/20 text-rose-300">
+                <AlertTriangle className="h-7 w-7" aria-hidden="true" />
+              </div>
+              <h3 className="mt-3 font-display text-base font-black text-rose-100">
+                تنبيه: ستخسر هذه الجولة
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-slate-200">
+                في حال الانسحاب الآن ستُحتسب مباراة الشطرنج خسارة عليك.
+              </p>
+              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="confirm-forfeit-btn"
+                  onClick={() =>
+                    void (async () => {
+                      await runAction({ type: 'forfeit' });
+                      setConfirmForfeitOpen(false);
+                    })()
+                  }
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg"
+                >
+                  <Flag className="h-4 w-4" aria-hidden="true" />
+                  <span>تأكيد الانسحاب</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="cancel-forfeit-btn"
+                  onClick={() => {
+                    gameSoundFx.playUiTap();
+                    setConfirmForfeitOpen(false);
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-2xl border border-white/20 bg-white/10 px-3 text-xs font-extrabold text-white"
+                >
+                  متابعة اللعب
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Finished Match Royal Result Modal */}
+        {isFinished && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="نتيجة مباراة الشطرنج"
+            data-testid="chess-result-modal"
+            className="fixed inset-0 z-[83] flex items-center justify-center bg-black/72 p-4 backdrop-blur-sm"
+            dir="rtl"
+          >
+            <div className="w-full max-w-[330px] rounded-3xl border-2 border-amber-300/60 bg-gradient-to-b from-[#331460] via-[#1c0938] to-[#0f0422] p-5 text-center shadow-[0_24px_70px_rgba(0,0,0,0.85)]">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-amber-300/80 bg-amber-400/15 shadow-[0_0_24px_rgba(251,191,36,0.4)]">
+                <Trophy className="h-8 w-8 text-amber-300" aria-hidden="true" />
+              </div>
+              <h3 className="mt-3 font-display text-lg font-black text-amber-200">
+                {isDraw ? 'تعادل متكافئ!' : isWinner ? 'مبروك! فزت بالمباراة' : 'انتهت الجولة'}
+              </h3>
+              <p className="mt-1.5 text-xs text-purple-100/90">
+                {chessOutcome === 'checkmate'
+                  ? 'كش مات حاسمة على الرقعة الملكية.'
+                  : chessOutcome === 'resigned'
+                    ? 'انتهت المباراة بالانسحاب.'
+                    : chessOutcome === 'stalemate'
+                      ? 'تعادل بسبب عدم توفر نقلات قانونية.'
+                      : 'مواجهة شطرنج رائعة!'}
+              </p>
+              <div className="mt-4 flex flex-col gap-2">
+                {onPlayAgain && (
+                  <button
+                    type="button"
+                    onClick={() => void onPlayAgain(game)}
+                    className="luxe-gold-btn min-h-[44px] w-full rounded-2xl text-xs font-black"
+                  >
+                    جولة جديدة
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onCloseView}
+                  className="min-h-[42px] w-full rounded-2xl border border-white/20 bg-white/10 text-xs font-bold text-white hover:bg-white/20"
+                >
+                  العودة للغرفة
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="game-play-arena-3d"
-      className="fixed inset-0 z-[70] flex h-[100dvh] w-full flex-col overflow-hidden bg-[#090814] text-white"
+      className="fixed inset-0 z-[70] flex h-[100dvh] w-full flex-col overflow-hidden bg-[#190836] bg-[linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)] text-white"
     >
       {/* Full-Viewport Interactive Arena */}
       <div className="relative flex-1 min-h-0">

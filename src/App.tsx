@@ -2137,12 +2137,13 @@ function AppShell() {
     id: AppTab;
     label: string;
     Icon: typeof Headphones;
+    iconUrl: string;
   }[] = [
-    { id: 'rooms', label: 'الغرف', Icon: Headphones },
-    { id: 'friends', label: 'الأصدقاء', Icon: Users },
-    { id: 'games', label: 'الألعاب', Icon: Gamepad2 },
-    { id: 'store', label: 'المتجر', Icon: ShoppingBag },
-    { id: 'profile', label: 'الملف الشخصي', Icon: User },
+    { id: 'rooms', label: 'الغرف', Icon: Headphones, iconUrl: '/assets/games-hub/ui/nav_rooms.webp' },
+    { id: 'friends', label: 'الأصدقاء', Icon: Users, iconUrl: '/assets/games-hub/ui/nav_friends.webp' },
+    { id: 'games', label: 'الألعاب', Icon: Gamepad2, iconUrl: '/assets/games-hub/ui/nav_games.webp' },
+    { id: 'store', label: 'المتجر', Icon: ShoppingBag, iconUrl: '/assets/games-hub/ui/nav_store.webp' },
+    { id: 'profile', label: 'الملف الشخصي', Icon: User, iconUrl: '/assets/games-hub/ui/nav_profile.webp' },
   ];
 
   const handleSelectBottomTab = (tabId: AppTab) => {
@@ -2169,7 +2170,7 @@ function AppShell() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none fixed bottom-8 left-1/2 z-50 max-w-[390px] -translate-x-1/2 rounded-xl border border-amber-300/25 bg-[#1B1638]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md"
+            className="pointer-events-none fixed bottom-8 left-1/2 z-50 max-w-[390px] -translate-x-1/2 rounded-xl border border-amber-300/35 bg-[#240d49]/95 px-4 py-2.5 text-xs font-medium text-amber-50 shadow-2xl backdrop-blur-md"
           >
             {toastNotice}
           </div>
@@ -2179,13 +2180,13 @@ function AppShell() {
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#04030B] bg-[radial-gradient(ellipse_65%_50%_at_50%_0%,rgba(124,58,237,0.14),transparent_70%)] flex justify-center md:items-center md:p-4">
+    <div className="min-h-screen w-full bg-[#0e0420] bg-[radial-gradient(ellipse_75%_55%_at_50%_0%,rgba(124,58,237,0.28),transparent_70%),radial-gradient(ellipse_60%_45%_at_50%_100%,rgba(245,158,11,0.10),transparent_68%)] flex justify-center md:items-center md:p-4">
       {/* Authentic Smartphone Viewport Shell */}
       <div
         ref={appShellRef}
         data-testid="mobile-app-shell"
-        className={`relative flex h-[100dvh] w-full max-w-[430px] flex-col bg-[#080714] bg-[radial-gradient(ellipse_95%_40%_at_80%_0%,rgba(245,158,11,0.16),transparent_65%),radial-gradient(ellipse_80%_35%_at_15%_12%,rgba(139,92,246,0.15),transparent_60%),radial-gradient(ellipse_70%_35%_at_50%_100%,rgba(14,165,233,0.08),transparent_65%)] text-[#F8F7FC] md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem] md:border md:border-amber-200/18 md:shadow-[0_32px_96px_rgba(4,2,18,0.92)] ${
-          (showStageScreen && activeRoom) || isFullPageFriendChat ? 'overflow-hidden' : 'overflow-y-auto'
+        className={`relative flex h-[100dvh] w-full max-w-[430px] flex-col bg-[#190836] bg-[radial-gradient(ellipse_90%_50%_at_50%_18%,rgba(124,58,237,0.34),transparent_68%),radial-gradient(ellipse_75%_45%_at_50%_85%,rgba(88,28,135,0.42),transparent_70%),radial-gradient(circle_at_50%_0%,rgba(251,191,36,0.16),transparent_48%),linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)] text-[#F8F7FC] md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem] md:border md:border-amber-200/25 md:shadow-[0_32px_96px_rgba(4,2,18,0.92)] ${
+          (showStageScreen && activeRoom) || isFullPageFriendChat ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'
         }`}
       >
         {showStageScreen && activeRoom ? (
@@ -2258,57 +2259,63 @@ function AppShell() {
           />
         ) : (
           <>
-            {/* Mobile Top App Bar (56px) */}
-            <header className="sticky top-0 z-30 shrink-0 border-b border-amber-200/10 bg-[#0A0818]/90 backdrop-blur-md">
-              <div className="flex h-14 items-center justify-between gap-1.5 px-3">
+            {/* Mobile Top App Bar (58px) styled to match the royal purple & gold mockup */}
+            <header className="sticky top-0 z-30 shrink-0 border-b border-amber-300/45 bg-gradient-to-b from-[#361669] via-[#270f4f] to-[#1a0836] shadow-[0_6px_22px_rgba(251,191,36,0.14)] backdrop-blur-md">
+              <div className="flex h-[58px] items-center justify-between gap-1.5 px-2.5">
                 <button
                   type="button"
                   onClick={() => handleSelectBottomTab('rooms')}
-                  className="flex items-center gap-1.5 text-base font-display font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+                  className="flex shrink-0 items-center gap-1.5 rounded-lg font-display text-[17px] font-black tracking-tight whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
                 >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300/25 via-amber-500/20 to-violet-500/25 border border-amber-300/30">
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 text-amber-300" fill="none" aria-hidden="true">
-                      <rect x="3" y="8" width="3" height="8" rx="1.5" fill="currentColor" />
-                      <rect x="8.5" y="4" width="3" height="16" rx="1.5" fill="currentColor" />
-                      <rect x="14" y="7" width="3" height="10" rx="1.5" fill="currentColor" />
-                      <rect x="19.5" y="10" width="2.5" height="4" rx="1.25" fill="currentColor" />
-                    </svg>
-                  </span>
-                  <span className="bg-gradient-to-l from-amber-200 via-white to-amber-100 bg-clip-text text-transparent">
-                    صَوتنا
+                  <img
+                    src="/assets/games-hub/ui/logo_sawtna.webp"
+                    alt="صوتنا"
+                    className="h-9 w-9 shrink-0 object-contain drop-shadow-[0_2px_8px_rgba(251,191,36,0.45)]"
+                    draggable={false}
+                  />
+                  <span className="bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500 bg-clip-text text-transparent drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]">
+                    صوتنا
                   </span>
                 </button>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectBottomTab('store')}
+                    aria-label="رصيد العملات والمتجر"
+                    className="inline-flex h-[34px] items-center gap-1.5 rounded-full border border-amber-300/50 bg-[#180734]/95 pl-1 pr-2 text-xs font-extrabold text-amber-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_2px_8px_rgba(0,0,0,0.3)] transition-colors hover:border-amber-300/80 whitespace-nowrap"
+                  >
+                    {isUserPrimaryOwner(currentUser) ? (
+                      <OwnerEmblem variant="icon" />
+                    ) : (
+                      <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-[#451d02] shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
+                        <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                    )}
+                    <span className="font-mono-num text-[12px] font-black tracking-tight" data-testid="topbar-coins-balance">
+                      {formatUserCoins(currentUser, { withLabel: true })}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 text-[#3c1a03] shadow-[0_1px_3px_rgba(0,0,0,0.45)]"
+                    >
+                      <Plus className="h-3.5 w-3.5 stroke-[3]" />
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     data-testid="open-notifications-btn"
                     onClick={() => setShowNotificationsModal(true)}
                     aria-label="الإشعارات"
-                    className="relative flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-white/15 bg-[#15122B] text-amber-200 hover:bg-white/10"
+                    className="relative flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-amber-300 transition-transform hover:scale-105 active:scale-95"
                   >
-                    <Bell className="h-4 w-4" aria-hidden="true" />
+                    <Bell className="h-[22px] w-[22px] fill-amber-300/85 text-amber-200 drop-shadow-[0_2px_6px_rgba(251,191,36,0.45)]" aria-hidden="true" />
                     {unreadNotificationsCount > 0 && (
-                      <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white">
+                      <span className="font-mono-num absolute right-0 top-0 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-1 text-[9px] font-black text-white shadow">
                         {unreadNotificationsCount}
                       </span>
                     )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectBottomTab('store')}
-                    aria-label="رصيد العملات والمتجر"
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-amber-400/35 bg-[#181432] px-2.5 py-1 text-xs font-bold text-amber-300 shadow-[inset_0_1px_0_rgba(253,230,138,0.16)] transition-colors hover:border-amber-400/60 whitespace-nowrap"
-                  >
-                    {isUserPrimaryOwner(currentUser) ? (
-                      <OwnerEmblem variant="icon" />
-                    ) : (
-                      <Coins className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                    )}
-                    <span className="font-mono-num" data-testid="topbar-coins-balance">
-                      {formatUserCoins(currentUser, { withLabel: true })}
-                    </span>
                   </button>
 
                   {ownedRooms.length === 0 && (
@@ -2316,18 +2323,30 @@ function AppShell() {
                       type="button"
                       data-testid="open-create-room-btn"
                       onClick={() => setShowCreateRoomModal(true)}
-                      className="luxe-gold-btn inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-extrabold transition-all whitespace-nowrap shrink-0"
+                      className="inline-flex h-[34px] shrink-0 items-center gap-1 rounded-xl border border-amber-100/75 bg-gradient-to-b from-[#fde07d] via-[#eab33e] to-[#c48118] px-2.5 text-[12px] font-black text-[#311502] shadow-[0_4px_12px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.55)] transition-transform active:scale-95 whitespace-nowrap"
                     >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>إنشاء</span>
+                      <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-[#3b1a04] text-amber-200">
+                        <Plus className="h-3 w-3 stroke-[3]" aria-hidden="true" />
+                      </span>
                     </button>
                   )}
                 </div>
               </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[2px] bg-gradient-to-r from-transparent via-amber-200 to-transparent opacity-85"
+              />
             </header>
 
             {/* Scrollable Phone Content */}
-            <main className="flex-1 px-4 py-4 pb-6">
+            <main
+              className={
+                activeTab === 'games'
+                  ? 'flex min-h-0 flex-1 flex-col px-2.5 pt-3 pb-3'
+                  : 'flex-1 px-4 py-4 pb-6'
+              }
+            >
               {activeTab === 'rooms' ? (
                 <RoomsView
                   currentUserUid={currentUser.uid}
@@ -2435,7 +2454,7 @@ function AppShell() {
 
             {/* Persistent Mini Room Audio Bar (when browsing away from an active room) */}
             {activeRoom && (
-              <div className="sticky bottom-[66px] z-30 mx-3 mb-2 rounded-2xl border border-amber-400/40 bg-[#181433]/96 px-3.5 py-2.5 shadow-[0_18px_36px_rgba(6,4,20,0.85)] backdrop-blur-md">
+              <div className="sticky bottom-[84px] z-30 mx-3 mb-2 rounded-2xl border border-amber-300/45 bg-[#240d49]/95 px-3.5 py-2.5 shadow-[0_18px_36px_rgba(8,2,22,0.85)] backdrop-blur-md">
                 <div className="flex items-center justify-between gap-2.5">
                   <button
                     type="button"
@@ -2480,36 +2499,108 @@ function AppShell() {
               </div>
             )}
 
-            {/* Sticky 5-Tab Phone Bottom Navigation Bar */}
+            {/* Sticky 5-Tab Curved Royal Purple & Gold Bottom Navigation Bar (matching mockup) */}
             <nav
               aria-label="التنقل السفلي"
               data-testid="mobile-bottom-nav"
-              className="sticky bottom-0 z-30 mt-auto grid h-[60px] w-full shrink-0 grid-cols-5 border-t border-amber-200/12 bg-[#0D0B1E]/95 backdrop-blur-md"
+              className="sticky bottom-0 z-30 mt-auto w-full shrink-0 pt-3 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
             >
-              {bottomTabs.map(({ id, label, Icon }) => {
-                const isActive = activeTab === id || (id === 'profile' && activeTab === 'admin');
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    data-testid={`nav-tab-${id}`}
-                    onClick={() => handleSelectBottomTab(id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
-                      isActive ? 'text-amber-300 font-bold' : 'text-slate-400 hover:text-amber-100'
-                    }`}
-                  >
-                    {isActive && (
+              {/* Curved Arched Royal Purple Backdrop with Glowing Gold Rim */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 430 84"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-full w-full drop-shadow-[0_-8px_22px_rgba(6,2,18,0.85)]"
+              >
+                <defs>
+                  <linearGradient id="sawtnaBottomBarFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#3c1b70" />
+                    <stop offset="48%" stopColor="#240e49" />
+                    <stop offset="100%" stopColor="#14062b" />
+                  </linearGradient>
+                  <linearGradient id="sawtnaBottomBarRim" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#b07c26" stopOpacity="0.85" />
+                    <stop offset="32%" stopColor="#e6ba58" />
+                    <stop offset="50%" stopColor="#fff3b8" />
+                    <stop offset="68%" stopColor="#e6ba58" />
+                    <stop offset="100%" stopColor="#b07c26" stopOpacity="0.85" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M0,18 L142,18 C164,18 178,2 215,2 C252,2 266,18 288,18 L430,18 L430,84 L0,84 Z"
+                  fill="url(#sawtnaBottomBarFill)"
+                />
+                <path
+                  d="M0,18 L142,18 C164,18 178,2 215,2 C252,2 266,18 288,18 L430,18"
+                  fill="none"
+                  stroke="url(#sawtnaBottomBarRim)"
+                  strokeWidth="2.4"
+                />
+              </svg>
+
+              {/* Soft golden spotlight under the center arch */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-0 h-16 w-28 -translate-x-1/2 rounded-full bg-[radial-gradient(circle,rgba(253,224,71,0.42)_0%,rgba(245,158,11,0.16)_46%,transparent_72%)] blur-md"
+              />
+
+              <div className="relative z-10 grid w-full grid-cols-5 items-end px-1 pt-1">
+                {bottomTabs.map(({ id, label, iconUrl }) => {
+                  const isActive = activeTab === id || (id === 'profile' && activeTab === 'admin');
+                  const isCenter = id === 'games';
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`nav-tab-${id}`}
+                      onClick={() => handleSelectBottomTab(id)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`group relative flex min-h-[50px] flex-col items-center justify-end gap-0.5 px-0.5 transition-transform active:scale-95 ${
+                        isCenter ? '-mt-2.5 pb-0.5' : 'pb-0.5'
+                      }`}
+                    >
                       <span
-                        aria-hidden="true"
-                        className="absolute top-0 inset-x-4 h-0.5 rounded-full bg-gradient-to-l from-amber-300 via-amber-400 to-orange-400 shadow-[0_0_10px_rgba(251,191,36,0.75)]"
-                      />
-                    )}
-                    <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
-                    <span className="text-[10px] leading-tight whitespace-nowrap">{label}</span>
-                  </button>
-                );
-              })}
+                        className={`relative flex items-center justify-center transition-transform duration-200 ${
+                          isCenter ? 'h-[40px] w-[52px]' : 'h-[28px] w-[32px]'
+                        } ${isActive ? 'scale-105' : 'opacity-90 group-hover:opacity-100'}`}
+                      >
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute rounded-full blur-md ${
+                              isCenter
+                                ? '-inset-2 bg-amber-300/55'
+                                : '-inset-1 bg-amber-300/30'
+                            }`}
+                          />
+                        )}
+                        <img
+                          src={iconUrl}
+                          alt=""
+                          aria-hidden="true"
+                          draggable={false}
+                          className={`relative object-contain transition-all ${
+                            isCenter ? 'h-[36px] w-[48px]' : 'h-[26px] w-[28px]'
+                          } ${
+                            isActive
+                              ? 'drop-shadow-[0_0_12px_rgba(253,224,71,0.85)]'
+                              : 'drop-shadow-[0_2px_4px_rgba(0,0,0,0.55)]'
+                          }`}
+                        />
+                      </span>
+                      <span
+                        className={`whitespace-nowrap text-[10.5px] leading-tight transition-colors ${
+                          isActive
+                            ? 'font-black text-amber-200 drop-shadow-[0_1px_6px_rgba(251,191,36,0.55)]'
+                            : 'font-bold text-amber-100/80 group-hover:text-amber-100'
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </nav>
           </>
         )}
@@ -2975,7 +3066,7 @@ function AppShell() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed bottom-28 left-1/2 z-50 max-w-[390px] -translate-x-1/2 rounded-xl border border-amber-300/25 bg-[#1B1638]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md"
+          className="pointer-events-none fixed bottom-28 left-1/2 z-50 max-w-[390px] -translate-x-1/2 rounded-xl border border-amber-300/35 bg-[#240d49]/95 px-4 py-2.5 text-xs font-medium text-amber-50 shadow-2xl backdrop-blur-md"
         >
           {toastNotice}
         </div>

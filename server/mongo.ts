@@ -190,6 +190,7 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
 let pendingStoreDirty = false;
 let pendingStoreGetter: (() => PersistedStore) | null = null;
 let flushInProgress = false;
+let mongoDebounceTimer: NodeJS.Timeout | null = null;
 
 function buildSlices(target: PersistedStore): StateSliceDoc[] {
   const now = Date.now();
@@ -203,7 +204,7 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
         roomPasswordHashes: target.roomPasswordHashes,
         categories: target.categories,
         dailyClaimDates: target.dailyClaimDates,
-        idempotencyKeys: target.idempotencyKeys.slice(-2000),
+        idempotencyKeys: target.idempotencyKeys.slice(-1500),
         unlockedRoomsByUser: target.unlockedRoomsByUser,
         adminPasscodeHash: target.adminPasscodeHash,
         userCredentials: target.userCredentials ?? {},
@@ -231,7 +232,7 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       updatedAt: now,
       payload: {
         giftCatalog: target.giftCatalog,
-        giftEvents: target.giftEvents.slice(-500),
+        giftEvents: target.giftEvents.slice(-250),
       },
     },
     {
@@ -246,7 +247,7 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       updatedAt: now,
       payload: {
         friendships: target.friendships,
-        directMessages: target.directMessages.slice(-1000),
+        directMessages: target.directMessages.slice(-400),
         notificationsByUser: target.notificationsByUser,
       },
     },
@@ -254,8 +255,8 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       _id: 'moderation',
       updatedAt: now,
       payload: {
-        reports: target.reports.slice(-500),
-        auditLogs: target.auditLogs.slice(-500),
+        reports: target.reports.slice(-250),
+        auditLogs: target.auditLogs.slice(-250),
       },
     },
     {
@@ -275,37 +276,35 @@ async function flushPendingToMongo(): Promise<void> {
   try {
     while (pendingStoreDirty && pendingStoreGetter && db && connected) {
       pendingStoreDirty = false;
-      const snapshot = structuredClone(pendingStoreGetter());
-      const slices = buildSlices(snapshot);
-      const sliceOps: AnyBulkWriteOperation<StateSliceDoc>[] = slices.map((doc) => ({
-        replaceOne: {
-          filter: { _id: doc._id },
-          replacement: doc,
-          upsert: true,
-        },
-      }));
-      await db.collection<StateSliceDoc>(STATE_COLLECTION).bulkWrite(sliceOps, { ordered: false });
+      const storeRef = pendingStoreGetter();
+      // Write bounded slices directly without full-store structuredClone() to avoid 2x-3x RAM spikes
+      const slices = buildSlices(storeRef);
+      const stateCol = db.collection<StateSliceDoc>(STATE_COLLECTION);
+      for (const doc of slices) {
+        await stateCol.replaceOne({ _id: doc._id }, doc, { upsert: true });
+      }
 
       const now = Date.now();
-      const roomIds = Object.keys(snapshot.messagesByRoom || {});
+      const roomIds = Object.keys(storeRef.messagesByRoom || {});
+      const msgCol = db.collection<RoomMessagesDoc>(ROOM_MESSAGES_COLLECTION);
       if (roomIds.length > 0) {
-        const msgOps: AnyBulkWriteOperation<RoomMessagesDoc>[] = roomIds.map((roomId) => ({
-          replaceOne: {
-            filter: { _id: roomId },
-            replacement: {
-              _id: roomId,
-              messages: (snapshot.messagesByRoom[roomId] || []).slice(-300),
-              updatedAt: now,
+        const BATCH_SIZE = 20;
+        for (let i = 0; i < roomIds.length; i += BATCH_SIZE) {
+          const batchIds = roomIds.slice(i, i + BATCH_SIZE);
+          const msgOps: AnyBulkWriteOperation<RoomMessagesDoc>[] = batchIds.map((roomId) => ({
+            replaceOne: {
+              filter: { _id: roomId },
+              replacement: {
+                _id: roomId,
+                messages: (storeRef.messagesByRoom[roomId] || []).slice(-150),
+                updatedAt: now,
+              },
+              upsert: true,
             },
-            upsert: true,
-          },
-        }));
-        await db
-          .collection<RoomMessagesDoc>(ROOM_MESSAGES_COLLECTION)
-          .bulkWrite(msgOps, { ordered: false });
-        await db
-          .collection<RoomMessagesDoc>(ROOM_MESSAGES_COLLECTION)
-          .deleteMany({ _id: { $nin: roomIds } });
+          }));
+          await msgCol.bulkWrite(msgOps, { ordered: false });
+        }
+        await msgCol.deleteMany({ _id: { $nin: roomIds } });
       }
     }
   } catch (err) {
@@ -322,10 +321,19 @@ export function queueSaveStoreToMongo(getStore: () => PersistedStore): void {
   if (!db || !connected) return;
   pendingStoreGetter = getStore;
   pendingStoreDirty = true;
-  void flushPendingToMongo();
+  if (mongoDebounceTimer) return;
+  mongoDebounceTimer = setTimeout(() => {
+    mongoDebounceTimer = null;
+    void flushPendingToMongo();
+  }, 1500);
+  mongoDebounceTimer.unref?.();
 }
 
 export async function saveStoreToMongoNow(getStore: () => PersistedStore): Promise<void> {
+  if (mongoDebounceTimer) {
+    clearTimeout(mongoDebounceTimer);
+    mongoDebounceTimer = null;
+  }
   if (!db || !connected) return;
   pendingStoreGetter = getStore;
   pendingStoreDirty = true;
@@ -422,6 +430,10 @@ export async function hasMediaInMongo(urlPath: string): Promise<boolean> {
 }
 
 export async function closeMongo(): Promise<void> {
+  if (mongoDebounceTimer) {
+    clearTimeout(mongoDebounceTimer);
+    mongoDebounceTimer = null;
+  }
   try {
     if (pendingStoreDirty && pendingStoreGetter) {
       await flushPendingToMongo();
@@ -433,6 +445,8 @@ export async function closeMongo(): Promise<void> {
   } catch {
     // Ignore close errors
   } finally {
+    pendingStoreGetter = null;
+    pendingStoreDirty = false;
     connected = false;
     db = null;
     mediaBucket = null;

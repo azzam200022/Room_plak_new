@@ -164,7 +164,7 @@ export function FriendsView({
           </p>
         </div>
 
-        <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-2xl border border-white/[0.06] bg-[#0B0918] p-1">
+        <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-2xl border border-amber-300/20 bg-[#1a0838]/90 p-1">
           <button
             type="button"
             onClick={() => setSubTab('friends')}
@@ -227,7 +227,7 @@ export function FriendsView({
         <div>
           {friendsList.length === 0 ? (
             <div className="studio-panel rounded-3xl px-6 py-10 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#15122B] text-amber-300">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-300/25 bg-[#290f54] text-amber-300">
                 <MessageSquare className="h-5 w-5" aria-hidden="true" />
               </div>
               <p className="mt-3.5 font-display text-sm font-bold text-white">
