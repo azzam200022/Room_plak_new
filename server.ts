@@ -712,17 +712,17 @@ async function startServer(): Promise<void> {
 
   const cachingMediaUrls = new Set<string>();
 
-  app.get('/uploads/:folder/:filename', async (req: Request, res: Response, next: NextFunction) => {
+  app.get('/uploads/:folder/:filename', async (req: Request, res: Response) => {
     const folder = String(req.params.folder || '').trim();
     const filename = String(req.params.filename || '').trim();
     if (!['gifts', 'rooms', 'chat'].includes(folder) || !/^[a-zA-Z0-9_.\-]+$/.test(filename) || filename.includes('..')) {
-      next();
+      res.status(404).end();
       return;
     }
     const targetDir = path.resolve(uploadsRoot, folder);
     const destPath = path.resolve(targetDir, filename);
     if (!destPath.startsWith(targetDir + path.sep)) {
-      next();
+      res.status(404).end();
       return;
     }
     const cacheHeader =
@@ -735,7 +735,7 @@ async function startServer(): Promise<void> {
     const mediaUrl = `/uploads/${folder}/${filename}`;
     const meta = await findMediaMetaFromMongo(mediaUrl);
     if (!meta || meta.length <= 0) {
-      next();
+      res.status(404).end();
       return;
     }
 
@@ -803,7 +803,7 @@ async function startServer(): Promise<void> {
       const chunkLength = end - start + 1;
       const stream = openMediaDownloadStream(meta.fileId, { start, end });
       if (!stream) {
-        next();
+        res.status(404).end();
         return;
       }
       res.status(206);
@@ -822,7 +822,7 @@ async function startServer(): Promise<void> {
 
     const fullStream = openMediaDownloadStream(meta.fileId);
     if (!fullStream) {
-      next();
+      res.status(404).end();
       return;
     }
     res.setHeader('Content-Length', String(meta.length));
@@ -1766,15 +1766,19 @@ async function startServer(): Promise<void> {
         true
       );
       const mediaUrl = `/uploads/gifts/${finalFilename}`;
+      let persistedToDb = false;
       try {
         const storedContentType = finalFilename.toLowerCase().endsWith('.mp4')
           ? 'video/mp4'
           : contentType;
-        await saveMediaToMongo(mediaUrl, finalPath, storedContentType);
-      } catch {
-        // Local disk remains available if MongoDB media save fails
+        persistedToDb = await saveMediaToMongo(mediaUrl, finalPath, storedContentType);
+        if (!persistedToDb) {
+          console.warn('[media] Uploaded gift media was NOT saved to MongoDB (ephemeral disk only):', mediaUrl);
+        }
+      } catch (err) {
+        console.warn('[media] Failed to persist gift media to MongoDB:', mediaUrl, err);
       }
-      res.json({ ok: true, url: mediaUrl });
+      res.json({ ok: true, url: mediaUrl, persistedToDb });
     }
   );
 

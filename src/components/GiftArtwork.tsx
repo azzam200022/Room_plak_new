@@ -862,16 +862,40 @@ export function GiftCelebrationOverlay({
     setImageFailed(false);
   }, [activeVip?.event.id, activeVip?.startedAt, activeVip?.videoUrl, activeVip?.event.gift.imageUrl]);
 
+  const showVideoShowcase = Boolean(activeVip?.videoUrl && !videoDecodeFailed);
+
   useEffect(() => {
-    if (!activeVip?.videoUrl || videoDims) return;
-    const timer = window.setTimeout(() => {
+    if (!showVideoShowcase || videoDims) return;
+    const checkVideoHealth = (allowBuffering: boolean) => {
       const el = videoRef.current;
-      if (el && el.readyState >= 2 && el.videoWidth === 0 && (el.currentTime > 0.25 || el.ended)) {
+      if (!el) return;
+      if (el.videoWidth > 0 && el.videoHeight > 0) {
+        setVideoDims({ width: el.videoWidth, height: el.videoHeight });
+        return;
+      }
+      if (el.error || el.networkState === 3 /* NETWORK_NO_SOURCE */) {
+        setVideoDecodeFailed(true);
+        return;
+      }
+      if (el.readyState === 0) {
+        setVideoDecodeFailed(true);
+        return;
+      }
+      if (el.readyState >= 2 && el.videoWidth === 0) {
+        setVideoDecodeFailed(true);
+        return;
+      }
+      if (!allowBuffering && el.videoWidth === 0) {
         setVideoDecodeFailed(true);
       }
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [activeVip?.videoUrl, activeVip?.startedAt, videoDims]);
+    };
+    const fastTimer = window.setTimeout(() => checkVideoHealth(true), 3500);
+    const hardTimer = window.setTimeout(() => checkVideoHealth(false), 6500);
+    return () => {
+      window.clearTimeout(fastTimer);
+      window.clearTimeout(hardTimer);
+    };
+  }, [showVideoShowcase, activeVip?.startedAt, videoDims]);
 
   // Sync VIP video mute/volume & smooth hardware-accelerated autoplay fallback
   useEffect(() => {
@@ -901,7 +925,7 @@ export function GiftCelebrationOverlay({
   useEffect(() => {
     if (!activeVip) return;
 
-    const cancelSfx = activeVip.videoUrl
+    const cancelSfx = showVideoShowcase
       ? () => {}
       : scheduleGiftSfx(
           activeVip.soundEffect,
@@ -912,7 +936,7 @@ export function GiftCelebrationOverlay({
 
     const osReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const canvas = canvasRef.current;
-    if (!canvas || activeVip.videoUrl || preferences.reducedEffects || osReducedMotion) {
+    if (!canvas || showVideoShowcase || preferences.reducedEffects || osReducedMotion) {
       return cancelSfx;
     }
 
@@ -1016,7 +1040,7 @@ export function GiftCelebrationOverlay({
   }, [
     activeVip?.event.id,
     activeVip?.startedAt,
-    activeVip?.videoUrl,
+    showVideoShowcase,
     activeVip?.soundEffect,
     activeVip?.soundPeakDelayMs,
     activeVip?.event.quantity,
@@ -1060,11 +1084,24 @@ export function GiftCelebrationOverlay({
       })
     : null;
 
-  const showVideoShowcase = Boolean(activeVip?.videoUrl && !videoDecodeFailed);
-  const safeCustomImageUrl = showVideoShowcase
-    ? null
-    : sanitizeDisplayMediaUrl(activeVip?.event.gift.imageUrl);
-  const showCustomImageShowcase = Boolean(safeCustomImageUrl && !imageFailed);
+  const safeCustomImageUrl = sanitizeDisplayMediaUrl(activeVip?.event.gift.imageUrl);
+  const showCustomImageShowcase = Boolean(!showVideoShowcase && safeCustomImageUrl && !imageFailed);
+  const showVideoPosterArtwork = Boolean(showVideoShowcase && !videoFrame);
+  const syncVideoElement = (el: HTMLVideoElement, useRemainingDuration = false) => {
+    if (el.videoWidth > 0 && el.videoHeight > 0) {
+      setVideoDims((prev) =>
+        prev && prev.width === el.videoWidth && prev.height === el.videoHeight
+          ? prev
+          : { width: el.videoWidth, height: el.videoHeight }
+      );
+    }
+    if (Number.isFinite(el.duration) && el.duration > 0 && activeVip) {
+      const nextMs = useRemainingDuration
+        ? Math.ceil(Math.max(1.5, el.duration - el.currentTime) * 1000)
+        : Math.ceil(el.duration * 1000);
+      onSyncVipDuration?.(activeVip.startedAt, nextMs);
+    }
+  };
   const imageOrientation = imageDims
     ? detectGiftMediaOrientation(imageDims.width, imageDims.height)
     : 'landscape';
@@ -1114,8 +1151,8 @@ export function GiftCelebrationOverlay({
               data-testid="gift-stage-bottom-fade"
               className="pointer-events-none absolute inset-0 overflow-hidden bg-transparent"
             >
-              {/* Particle Canvas (disabled automatically for video gifts or reducedEffects mode) */}
-              {!activeVip.videoUrl && !preferences.reducedEffects && (
+              {/* Particle Canvas (disabled while a valid video showcase is active or in reducedEffects mode) */}
+              {!showVideoShowcase && !preferences.reducedEffects && (
                 <canvas
                   ref={canvasRef}
                   className="pointer-events-none absolute inset-0 h-full w-full"
@@ -1134,64 +1171,59 @@ export function GiftCelebrationOverlay({
 
               {showVideoShowcase && activeVip.videoUrl ? (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <video
-                    ref={videoRef}
-                    key={`${activeVip.videoUrl}_${activeVip.startedAt}`}
-                    src={activeVip.videoUrl}
-                    data-testid="vip-gift-video"
-                    data-orientation={videoOrientation}
-                    autoPlay
-                    playsInline
-                    disablePictureInPicture
-                    disableRemotePlayback
-                    controls={false}
-                    tabIndex={-1}
-                    aria-hidden="true"
-                    preload="auto"
+                  {/* Show gift image/SVG while video buffers so the screen never flashes empty */}
+                  {showVideoPosterArtwork && (
+                    <div
+                      className="pointer-events-none absolute inset-0 flex items-center justify-center px-6"
+                      data-testid="vip-gift-video-loading-poster"
+                    >
+                      <GiftSvg
+                        giftId={activeVip.event.gift.id}
+                        imageUrl={activeVip.event.gift.imageUrl}
+                        alt={activeVip.event.gift.name}
+                        fillMode="contain"
+                        className="h-44 w-44 opacity-85 drop-shadow-[0_24px_48px_rgba(245,158,11,0.4)]"
+                      />
+                    </div>
+                  )}
+                  <div
+                    className="pointer-events-none flex items-center justify-center"
                     style={{
                       ...(videoFrame
                         ? { width: `${videoFrame.width}px`, height: `${videoFrame.height}px` }
                         : {}),
                       ...getGiftShowcaseMaskStyle(videoOrientation),
-                      transform: 'translateZ(0)',
-                      willChange: 'transform, opacity',
-                      backfaceVisibility: 'hidden',
                     }}
-                    onLoadedMetadata={(e) => {
-                      const el = e.currentTarget;
-                      if (el.videoWidth > 0 && el.videoHeight > 0) {
-                        setVideoDims({ width: el.videoWidth, height: el.videoHeight });
+                  >
+                    <video
+                      ref={videoRef}
+                      key={`${activeVip.videoUrl}_${activeVip.startedAt}`}
+                      src={activeVip.videoUrl}
+                      data-testid="vip-gift-video"
+                      data-orientation={videoOrientation}
+                      autoPlay
+                      muted={preferences.sfxMuted}
+                      playsInline
+                      disablePictureInPicture
+                      disableRemotePlayback
+                      controls={false}
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      preload="auto"
+                      onLoadedMetadata={(e) => syncVideoElement(e.currentTarget)}
+                      onLoadedData={(e) => syncVideoElement(e.currentTarget)}
+                      onCanPlay={(e) => syncVideoElement(e.currentTarget)}
+                      onDurationChange={(e) => syncVideoElement(e.currentTarget)}
+                      onPlaying={(e) => syncVideoElement(e.currentTarget, true)}
+                      onError={() => setVideoDecodeFailed(true)}
+                      onEnded={() => onSkipVip?.()}
+                      className={
+                        videoFrame
+                          ? 'pointer-events-none block h-full w-full opacity-100 transition-opacity duration-200 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                          : 'pointer-events-none max-h-full max-w-full w-auto h-auto opacity-0 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
                       }
-                      if (Number.isFinite(el.duration) && el.duration > 0 && activeVip) {
-                        onSyncVipDuration?.(activeVip.startedAt, Math.ceil(el.duration * 1000));
-                      }
-                    }}
-                    onDurationChange={(e) => {
-                      const el = e.currentTarget;
-                      if (Number.isFinite(el.duration) && el.duration > 0 && activeVip) {
-                        onSyncVipDuration?.(activeVip.startedAt, Math.ceil(el.duration * 1000));
-                      }
-                    }}
-                    onPlaying={(e) => {
-                      const el = e.currentTarget;
-                      if (el.videoWidth > 0 && el.videoHeight > 0) {
-                        setVideoDims({ width: el.videoWidth, height: el.videoHeight });
-                      }
-                      if (Number.isFinite(el.duration) && el.duration > 0 && activeVip) {
-                        const remainingMs = Math.ceil(
-                          Math.max(1.5, el.duration - el.currentTime) * 1000
-                        );
-                        onSyncVipDuration?.(activeVip.startedAt, remainingMs);
-                      }
-                    }}
-                    onError={() => setVideoDecodeFailed(true)}
-                    onEnded={() => onSkipVip?.()}
-                    className={
-                      videoFrame
-                        ? 'pointer-events-none block opacity-100 transition-opacity duration-200 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
-                        : 'pointer-events-none max-h-full max-w-full w-auto h-auto opacity-0 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
-                    }
-                  />
+                    />
+                  </div>
                 </div>
               ) : showCustomImageShowcase && safeCustomImageUrl ? (
                 /* Custom Uploaded Gift Image: transparent over mics at top and gradually transparent at bottom */
@@ -1334,7 +1366,7 @@ export function GiftCelebrationOverlay({
             >
               {/* Gift Title Badge + Skip & Queue Controls (stacked cleanly above bottom chat bar & last message) */}
               <div className="pointer-events-none absolute inset-x-0 bottom-[174px] z-30 flex flex-col items-center gap-1.5 px-4">
-                {(activeVip.videoUrl || showCustomImageShowcase) && (
+                {(showVideoShowcase || showCustomImageShowcase) && (
                   <motion.div
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
