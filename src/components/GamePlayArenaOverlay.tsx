@@ -160,7 +160,7 @@ export interface GamePlayArenaOverlayProps {
     recipientUid: string,
     recipientName: string,
     quantity: number
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
   onReportUser?: (payload: {
     targetType: 'user';
     targetId: string;
@@ -1431,6 +1431,12 @@ export function GamePlayArenaOverlay({
                           {chosenGift && (
                             <span className="font-mono-num text-[11px] font-extrabold text-amber-200">
                               {(chosenGift.price * giftQty).toLocaleString('en-US')}
+                              {!currentUser.hasUnlimitedCoins && (
+                                <span className="mr-1.5 text-[10px] font-semibold text-slate-300">
+                                  · المتبقي:{' '}
+                                  {Math.max(0, currentUser.coins - chosenGift.price * giftQty).toLocaleString('en-US')}
+                                </span>
+                              )}
                             </span>
                           )}
                         </div>
@@ -1441,6 +1447,7 @@ export function GamePlayArenaOverlay({
                           onClick={() =>
                             void (async () => {
                               if (!chosenGift || !onSendMatchGift) return;
+                              const giftTotal = chosenGift.price * giftQty;
                               setProfileActionBusy(true);
                               const res = await onSendMatchGift(
                                 game.id,
@@ -1451,9 +1458,15 @@ export function GamePlayArenaOverlay({
                               );
                               setProfileActionBusy(false);
                               if (res.ok) {
+                                const remCoins =
+                                  typeof res.remainingCoins === 'number'
+                                    ? res.remainingCoins
+                                    : Math.max(0, currentUser.coins - giftTotal);
                                 setProfileFeedback({
                                   type: 'ok',
-                                  text: `تم إرسال ${chosenGift.name} ×${giftQty} بنجاح!`,
+                                  text: currentUser.hasUnlimitedCoins
+                                    ? `تم إرسال ${chosenGift.name} ×${giftQty} بنجاح! · الرصيد: ∞ بلا حدود`
+                                    : `تم إرسال ${chosenGift.name} ×${giftQty} (خُصم ${(res.deductedAmount ?? giftTotal).toLocaleString('en-US')}) · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`,
                                 });
                               } else {
                                 setProfileFeedback({
@@ -1862,6 +1875,7 @@ export function GamePlayArenaOverlay({
                           onClick={() =>
                             void (async () => {
                               if (!chosenGift || !onSendMatchGift) return;
+                              const giftTotal = chosenGift.price * giftQty;
                               setProfileActionBusy(true);
                               const res = await onSendMatchGift(
                                 game.id,
@@ -1871,11 +1885,23 @@ export function GamePlayArenaOverlay({
                                 giftQty
                               );
                               setProfileActionBusy(false);
-                              setProfileFeedback(
-                                res.ok
-                                  ? { type: 'ok', text: `تم إرسال ${chosenGift.name} بنجاح!` }
-                                  : { type: 'err', text: res.error || 'تعذر إرسال الهدية.' }
-                              );
+                              if (res.ok) {
+                                const remCoins =
+                                  typeof res.remainingCoins === 'number'
+                                    ? res.remainingCoins
+                                    : Math.max(0, currentUser.coins - giftTotal);
+                                setProfileFeedback({
+                                  type: 'ok',
+                                  text: currentUser.hasUnlimitedCoins
+                                    ? `تم إرسال ${chosenGift.name} بنجاح! · الرصيد: ∞ بلا حدود`
+                                    : `تم إرسال ${chosenGift.name} (خُصم ${(res.deductedAmount ?? giftTotal).toLocaleString('en-US')}) · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`,
+                                });
+                              } else {
+                                setProfileFeedback({
+                                  type: 'err',
+                                  text: res.error || 'تعذر إرسال الهدية.',
+                                });
+                              }
                             })()
                           }
                           className="luxe-gold-btn inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50"
@@ -4639,6 +4665,12 @@ export function GamePlayArenaOverlay({
                       {chosenGift && (
                         <span className="font-mono-num text-[11px] font-extrabold text-amber-200">
                           الإجمالي: {(chosenGift.price * giftQty).toLocaleString('en-US')}
+                          {!currentUser.hasUnlimitedCoins && (
+                            <span className="mr-1.5 text-[10px] font-semibold text-slate-300">
+                              · المتبقي:{' '}
+                              {Math.max(0, currentUser.coins - chosenGift.price * giftQty).toLocaleString('en-US')}
+                            </span>
+                          )}
                         </span>
                       )}
                     </div>
@@ -4650,6 +4682,7 @@ export function GamePlayArenaOverlay({
                         onClick={() =>
                           void (async () => {
                             if (!chosenGift || !onSendMatchGift) return;
+                            const giftTotal = chosenGift.price * giftQty;
                             setProfileActionBusy(true);
                             const res = await onSendMatchGift(
                               game.id,
@@ -4660,9 +4693,15 @@ export function GamePlayArenaOverlay({
                             );
                             setProfileActionBusy(false);
                             if (res.ok) {
+                              const remCoins =
+                                typeof res.remainingCoins === 'number'
+                                  ? res.remainingCoins
+                                  : Math.max(0, currentUser.coins - giftTotal);
                               setProfileFeedback({
                                 type: 'ok',
-                                text: `تم إرسال ${chosenGift.name} ×${giftQty} بنجاح!`,
+                                text: currentUser.hasUnlimitedCoins
+                                  ? `تم إرسال ${chosenGift.name} ×${giftQty} بنجاح! · الرصيد: ∞ بلا حدود`
+                                  : `تم إرسال ${chosenGift.name} ×${giftQty} (خُصم ${(res.deductedAmount ?? giftTotal).toLocaleString('en-US')}) · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`,
                               });
                               setProfileViewMode('profile');
                             } else {

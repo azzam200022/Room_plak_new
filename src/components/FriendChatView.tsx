@@ -1,17 +1,26 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowRight,
+  Crown,
   Headphones,
   ImageOff,
   ImagePlus,
   Loader2,
   Send,
+  Sticker,
   UserPlus,
   X,
 } from 'lucide-react';
 import type { DirectMessage, UserProfile, VoiceRoom } from '../types';
 import { uploadUserImageApi } from '../services/apiClient';
+import { getUserOwnedStickerPacks } from '../data/cosmeticsRegistry';
+import { isUserPrimaryOwner } from '../utils/ownerPrivileges';
 import { Avatar } from './Avatar';
+import {
+  UserVerifyBadge,
+  getChatFrameStyle,
+  getChatWallpaperStyle,
+} from './CosmeticVisuals';
 import { OwnerEmblem } from './OwnerEmblem';
 
 interface FriendChatViewProps {
@@ -25,9 +34,11 @@ interface FriendChatViewProps {
     friendUid: string,
     text: string,
     inviteRoom?: VoiceRoom | null,
-    imageUrl?: string
+    imageUrl?: string,
+    stickerUrl?: string
   ) => Promise<void> | void;
   onJoinRoom: (roomId: string) => void;
+  onVisitProfile?: (uid: string) => void;
 }
 
 function formatMessageTime(ts: number): string {
@@ -50,6 +61,7 @@ export function FriendChatView({
   onBack,
   onSendMessage,
   onJoinRoom,
+  onVisitProfile,
 }: FriendChatViewProps) {
   const [text, setText] = useState('');
   const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null);
@@ -58,9 +70,15 @@ export function FriendChatView({
   const [uploadError, setUploadError] = useState('');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [showStickerPicker, setShowStickerPicker] = useState(false);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const ownedStickerPacks = getUserOwnedStickerPacks(
+    currentUser.ownedCosmetics,
+    isUserPrimaryOwner(currentUser)
+  );
+  const chatWallpaper = getChatWallpaperStyle(currentUser.equippedChatWallpaper);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -111,9 +129,15 @@ export function FriendChatView({
 
   const canSend = Boolean((text.trim() || pendingImageUrl) && !uploadingImage && !sending);
 
+  const hasCustomWallpaper = Boolean(chatWallpaper.imageUrl || chatWallpaper.style);
+
   return (
     <div
-      className="flex h-full flex-col bg-[#190836] bg-[linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)]"
+      className={`flex h-full flex-col ${
+        hasCustomWallpaper
+          ? 'bg-[#09090d]'
+          : 'bg-[#190836] bg-[linear-gradient(180deg,#250d4d_0%,#170733_52%,#110528_100%)]'
+      }`}
       data-testid="friend-chat-page"
     >
       {/* Top Chat Navigation Header */}
@@ -128,29 +152,38 @@ export function FriendChatView({
             <ArrowRight className="h-5 w-5" aria-hidden="true" />
           </button>
 
-          <Avatar
-            src={friend.avatarUrl}
-            name={friend.displayName}
-            size="sm"
-            isOnline={friend.isOnline}
-            isPrimaryOwner={Boolean(friend.isPrimaryOwner)}
-          />
+          <button
+            type="button"
+            onClick={() => onVisitProfile?.(friend.uid)}
+            aria-label={`زيارة الملف الشخصي لـ ${friend.displayName}`}
+            className="flex min-w-0 items-center gap-2 rounded-xl px-1 py-0.5 text-right transition-colors hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-amber-400"
+          >
+            <Avatar
+              src={friend.avatarUrl}
+              name={friend.displayName}
+              size="sm"
+              isOnline={friend.isOnline}
+              isPrimaryOwner={Boolean(friend.isPrimaryOwner)}
+              avatarFrameId={friend.equippedAvatarFrame}
+            />
 
-          <div className="min-w-0 pr-1">
-            <div className="flex items-center gap-1.5">
-              <h1 className="truncate font-display text-sm font-bold text-white">
-                {friend.displayName}
-              </h1>
-              {friend.isPrimaryOwner && <OwnerEmblem variant="mark" />}
+            <div className="min-w-0 pr-0.5">
+              <div className="flex items-center gap-1.5">
+                <UserVerifyBadge badgeId={friend.equippedVerifyBadge} size="xs" />
+                <h1 className="truncate font-display text-sm font-bold text-white">
+                  {friend.displayName}
+                </h1>
+                {friend.isPrimaryOwner && <OwnerEmblem variant="mark" />}
+              </div>
+              <p className="truncate text-[11px] text-slate-400">
+                {friendRoom
+                  ? `في غرفة: ${friendRoom.title}`
+                  : friend.isOnline
+                    ? 'متصل الآن'
+                    : 'غير متصل'}
+              </p>
             </div>
-            <p className="truncate text-[11px] text-slate-400">
-              {friendRoom
-                ? `في غرفة: ${friendRoom.title}`
-                : friend.isOnline
-                  ? 'متصل الآن'
-                  : 'غير متصل'}
-            </p>
-          </div>
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -183,7 +216,23 @@ export function FriendChatView({
       </header>
 
       {/* Scrollable Conversation Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+      <div className="relative flex-1 min-h-0 overflow-hidden bg-transparent">
+        {chatWallpaper.imageUrl ? (
+          <img
+            src={chatWallpaper.imageUrl}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-100"
+          />
+        ) : chatWallpaper.style ? (
+          <div
+            aria-hidden="true"
+            style={chatWallpaper.style}
+            className="pointer-events-none absolute inset-0 z-0 opacity-100"
+          />
+        ) : null}
+
+        <div className="relative z-[1] h-full overflow-y-auto px-4 py-4 space-y-3">
         {messages.length === 0 ? (
           <div className="mx-auto mt-10 max-w-xs rounded-2xl border border-white/[0.07] bg-[#100D22]/80 px-5 py-6 text-center">
             <div className="mx-auto flex justify-center">
@@ -193,11 +242,15 @@ export function FriendChatView({
                 size="lg"
                 isOnline={friend.isOnline}
                 isPrimaryOwner={Boolean(friend.isPrimaryOwner)}
+                avatarFrameId={friend.equippedAvatarFrame}
               />
             </div>
-            <h2 className="mt-3 font-display text-sm font-bold text-white">
-              {friend.displayName}
-            </h2>
+            <div className="mt-3 flex items-center justify-center gap-1.5">
+              <UserVerifyBadge badgeId={friend.equippedVerifyBadge} size="xs" />
+              <h2 className="font-display text-sm font-bold text-white">
+                {friend.displayName}
+              </h2>
+            </div>
             <p className="mt-0.5 text-[11px] text-slate-400">
               @{friend.handle} · المستوى <span className="font-mono-num">{friend.level}</span>
             </p>
@@ -205,85 +258,162 @@ export function FriendChatView({
               <p className="mt-2.5 text-xs leading-relaxed text-slate-300">{friend.bio}</p>
             )}
             <p className="mt-4 border-t border-white/[0.06] pt-3 text-[11px] text-slate-400">
-              ابدأ محادثة خاصة برسالة نصية أو صورة.
+              ابدأ محادثة خاصة برسالة نصية أو صورة أو ملصق.
             </p>
           </div>
         ) : (
           messages.map((msg) => {
             const isMe = msg.senderUid === currentUser.uid;
+            const senderProfile = isMe ? currentUser : friend;
+            const senderIsOwner = Boolean(senderProfile.isPrimaryOwner);
             const hasImage = Boolean(msg.imageUrl);
-            const showCaption = Boolean(msg.text && (!hasImage || msg.text !== 'صورة'));
+            const hasSticker = Boolean(msg.stickerUrl);
+            const showCaption = Boolean(
+              msg.text &&
+                (!hasImage || msg.text !== 'صورة') &&
+                (!hasSticker || msg.text !== 'ملصق')
+            );
             const imageBroken = Boolean(failedImages[msg.id]);
+            const frameStyle = getChatFrameStyle(msg.senderChatFrame);
+            const stickerOnly =
+              hasSticker && Boolean(msg.stickerUrl) && !showCaption && !hasImage && !msg.inviteRoomId;
 
             return (
               <div
                 key={msg.id}
-                className={`flex flex-col ${isMe ? 'items-start' : 'items-end'}`}
+                data-testid={`dm-msg-${msg.id}`}
+                className="flex items-start gap-2.5"
               >
-                <div
-                  className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                    isMe
-                      ? 'rounded-tr-sm border border-amber-300/25 bg-[#211A3A] text-[#FAF7F0]'
-                      : 'rounded-tl-sm border border-white/[0.08] bg-[#120F24] text-slate-100'
-                  }`}
+                {/* Right-side circular avatar with thin gold ring & crown for owner */}
+                <button
+                  type="button"
+                  onClick={() => onVisitProfile?.(senderProfile.uid)}
+                  aria-label={`زيارة ملف ${senderProfile.displayName}`}
+                  className="relative mt-0.5 shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-amber-400"
                 >
-                  {hasImage && msg.imageUrl && (
-                    <div className={showCaption || msg.inviteRoomId ? 'mb-2' : ''}>
-                      {imageBroken ? (
-                        <div className="flex h-36 w-52 flex-col items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0A0817] text-slate-400">
-                          <ImageOff className="h-5 w-5" aria-hidden="true" />
-                          <span className="text-[11px]">تعذر عرض الصورة</span>
+                  <div className="rounded-full bg-[linear-gradient(135deg,#f8df94_0%,#b88a32_55%,#edd07a_100%)] p-[1.5px] shadow-[0_2px_8px_rgba(0,0,0,0.45)]">
+                    <Avatar
+                      src={senderProfile.avatarUrl}
+                      name={senderProfile.displayName}
+                      size="sm"
+                      isPrimaryOwner={false}
+                      showOwnerBadge={false}
+                      avatarFrameId={senderProfile.equippedAvatarFrame}
+                    />
+                  </div>
+                  {senderIsOwner && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -bottom-1 -left-1 z-10 inline-flex h-[18px] w-[18px] items-center justify-center rounded-full bg-[#1a0a32]/90 shadow-[0_2px_6px_rgba(0,0,0,0.6)]"
+                    >
+                      <Crown className="h-3.5 w-3.5 fill-[#f3cb64] text-[#fce395]" />
+                    </span>
+                  )}
+                </button>
+
+                {/* Sender name outside above the rounded-2xl dark-plum gold-bordered bubble */}
+                <div className="flex min-w-0 flex-1 flex-col items-start">
+                  <div className="mb-1 flex w-full items-center justify-between gap-2 px-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onVisitProfile?.(senderProfile.uid)}
+                      className="flex min-w-0 items-center gap-1 text-right hover:opacity-90"
+                    >
+                      {senderIsOwner && <OwnerEmblem variant="icon" />}
+                      <UserVerifyBadge badgeId={senderProfile.equippedVerifyBadge} size="xs" />
+                      <span className="truncate text-[12.5px] font-bold text-[#e8d5a8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                        {senderProfile.displayName}
+                        {senderIsOwner && (
+                          <span className="mr-1 font-extrabold text-[#f5d57a]">(المالك)</span>
+                        )}
+                      </span>
+                    </button>
+                    <span className="shrink-0 text-[10px] tabular-nums text-[#e8d5a8]/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                      {formatMessageTime(msg.createdAt)}
+                    </span>
+                  </div>
+
+                  {stickerOnly ? (
+                    <img
+                      src={msg.stickerUrl}
+                      alt="ملصق"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-24 w-24 object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.5)]"
+                    />
+                  ) : (
+                    <div
+                      style={frameStyle}
+                      className={`max-w-[95%] rounded-2xl border px-3.5 py-2.5 text-[13.5px] leading-relaxed text-[#f8f5f0] shadow-[0_2px_10px_rgba(0,0,0,0.28)] backdrop-blur-[4px] ${
+                        isMe
+                          ? 'border-[#e0b85c]/75 bg-[#311f4a]/90'
+                          : 'border-[#c8a355]/55 bg-[#2b1b41]/88'
+                      }`}
+                    >
+                      {hasSticker && msg.stickerUrl && (
+                        <img
+                          src={msg.stickerUrl}
+                          alt="ملصق"
+                          loading="lazy"
+                          decoding="async"
+                          className="mb-1.5 h-24 w-24 object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.4)]"
+                        />
+                      )}
+
+                      {hasImage && msg.imageUrl && (
+                        <div className={showCaption || msg.inviteRoomId ? 'mb-2' : ''}>
+                          {imageBroken ? (
+                            <div className="flex h-36 w-52 flex-col items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0A0817] text-slate-400">
+                              <ImageOff className="h-5 w-5" aria-hidden="true" />
+                              <span className="text-[11px]">تعذر عرض الصورة</span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setLightboxUrl(msg.imageUrl!)}
+                              aria-label="عرض الصورة بالحجم الكامل"
+                              className="block overflow-hidden rounded-xl border border-white/10 focus-visible:outline-2 focus-visible:outline-amber-400"
+                            >
+                              <img
+                                src={msg.imageUrl}
+                                alt="صورة مرسلة في المحادثة"
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedImages((prev) => ({ ...prev, [msg.id]: true }))
+                                }
+                                className="max-h-64 w-auto max-w-full object-cover transition-transform duration-150 hover:scale-[1.02]"
+                              />
+                            </button>
+                          )}
                         </div>
-                      ) : (
+                      )}
+
+                      {showCaption && (
+                        <p className="whitespace-pre-wrap break-words font-medium">{msg.text}</p>
+                      )}
+
+                      {msg.inviteRoomId && msg.inviteRoomTitle && (
                         <button
                           type="button"
-                          onClick={() => setLightboxUrl(msg.imageUrl!)}
-                          aria-label="عرض الصورة بالحجم الكامل"
-                          className="block overflow-hidden rounded-xl border border-white/10 focus-visible:outline-2 focus-visible:outline-amber-400"
+                          onClick={() => onJoinRoom(msg.inviteRoomId!)}
+                          className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/12 px-3 py-2 text-right text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/20"
                         >
-                          <img
-                            src={msg.imageUrl}
-                            alt="صورة مرسلة في المحادثة"
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedImages((prev) => ({ ...prev, [msg.id]: true }))
-                            }
-                            className="max-h-64 w-auto max-w-full object-cover transition-transform duration-150 hover:scale-[1.02]"
-                          />
+                          <span className="flex items-center gap-1.5 truncate">
+                            <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{msg.inviteRoomTitle}</span>
+                          </span>
+                          <span className="shrink-0 text-[11px] font-bold text-amber-300">دخول</span>
                         </button>
                       )}
                     </div>
                   )}
-
-                  {showCaption && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
-
-                  {msg.inviteRoomId && msg.inviteRoomTitle && (
-                    <button
-                      type="button"
-                      onClick={() => onJoinRoom(msg.inviteRoomId!)}
-                      className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/12 px-3 py-2 text-right text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/20"
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{msg.inviteRoomTitle}</span>
-                      </span>
-                      <span className="shrink-0 text-[11px] font-bold text-amber-300">دخول</span>
-                    </button>
-                  )}
-
-                  <div
-                    className={`mt-1 flex items-center text-[10px] tabular-nums ${
-                      isMe ? 'justify-start text-amber-200/60' : 'justify-end text-slate-500'
-                    }`}
-                  >
-                    <span>{formatMessageTime(msg.createdAt)}</span>
-                  </div>
                 </div>
               </div>
             );
           })
         )}
         <div ref={threadEndRef} />
+        </div>
       </div>
 
       {/* Bottom Sticky Composer */}
@@ -316,6 +446,48 @@ export function FriendChatView({
           </div>
         )}
 
+        {showStickerPicker && (
+          <div className="mb-2.5 max-h-48 overflow-y-auto rounded-2xl border border-amber-300/25 bg-[#1a0a36] p-2.5 space-y-2.5">
+            {ownedStickerPacks.length === 0 ? (
+              <p className="py-4 text-center text-[11.5px] text-purple-200/85">
+                لا تملك حزم ملصقات بعد. اشترِ حزمة من قسم «الملصقات» في المتجر لإرسالها هنا.
+              </p>
+            ) : (
+              ownedStickerPacks.map((pack) => (
+                <div key={pack.id}>
+                  <p className="mb-1.5 text-[10.5px] font-bold text-amber-200">{pack.name}</p>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(pack.stickers ?? []).map((url) => (
+                      <button
+                        key={url}
+                        type="button"
+                        disabled={sending}
+                        onClick={async () => {
+                          setShowStickerPicker(false);
+                          setSending(true);
+                          try {
+                            await onSendMessage(friend.uid, 'ملصق', null, undefined, url);
+                          } finally {
+                            setSending(false);
+                          }
+                        }}
+                        className="flex aspect-square items-center justify-center rounded-xl border border-white/10 bg-[#27104c]/75 p-1 transition-transform hover:border-amber-300/50 active:scale-95"
+                      >
+                        <img
+                          src={url}
+                          alt={pack.name}
+                          loading="lazy"
+                          className="h-full w-full object-contain"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
         <form onSubmit={(e) => void handleSubmit(e)} className="flex items-center gap-2">
           <input
             ref={fileInputRef}
@@ -325,6 +497,20 @@ export function FriendChatView({
             className="hidden"
             aria-hidden="true"
           />
+
+          <button
+            type="button"
+            onClick={() => setShowStickerPicker((v) => !v)}
+            disabled={sending}
+            aria-label="إرسال ملصق"
+            className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
+              showStickerPicker
+                ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
+                : 'border-white/10 bg-[#141028] text-slate-300 hover:border-amber-300/35 hover:text-amber-200'
+            }`}
+          >
+            <Sticker className="h-4 w-4" aria-hidden="true" />
+          </button>
 
           <button
             type="button"

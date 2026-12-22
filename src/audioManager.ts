@@ -155,20 +155,29 @@ export class UnoAudioManager {
 
     const bgm = new Audio(SFX_PATHS.bgm_royal_loop);
     bgm.loop = true;
-    bgm.preload = 'auto';
+    bgm.preload = 'metadata';
     bgm.volume = this.getTargetBgmVolume();
     this.bgmElement = bgm;
 
-    (Object.keys(SFX_PATHS) as UnoAudioKey[]).forEach((key) => {
-      if (key === 'bgm_royal_loop') return;
-      try {
-        const el = new Audio(SFX_PATHS[key]);
-        el.preload = 'auto';
-        this.sfxElements.set(key, el);
-      } catch {
-        // Fallback synthesizer will handle playback if audio object creation fails
-      }
-    });
+    const loadSfx = () => {
+      (Object.keys(SFX_PATHS) as UnoAudioKey[]).forEach((key) => {
+        if (key === 'bgm_royal_loop' || this.sfxElements.has(key)) return;
+        try {
+          const el = new Audio(SFX_PATHS[key]);
+          el.preload = 'metadata';
+          this.sfxElements.set(key, el);
+        } catch {
+          // Fallback synthesizer will handle playback if audio object creation fails
+        }
+      });
+    };
+
+    const win = window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+    if (typeof win.requestIdleCallback === 'function') {
+      win.requestIdleCallback(loadSfx, { timeout: 600 });
+    } else {
+      window.setTimeout(loadSfx, 180);
+    }
   }
 
   private getAudioContext(): AudioContext | null {

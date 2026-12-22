@@ -181,6 +181,28 @@
   animation: domino-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
+@keyframes room-title-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(50%);
+  }
+}
+
+.room-title-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  align-items: center;
+  animation: room-title-marquee 12s linear infinite;
+  will-change: transform;
+}
+
+.room-title-marquee-wrap:hover .room-title-marquee-track,
+.room-title-marquee-wrap:focus-within .room-title-marquee-track {
+  animation-play-state: paused;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -199,6 +221,81 @@
   background: rgba(245, 158, 11, 0.38);
 }
 
+@keyframes entry-glass-sheen {
+  0% {
+    transform: translateX(-130%) skewX(-24deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  55% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(260%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes entry-rays-burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-8deg);
+  }
+  30% {
+    opacity: 0.95;
+    transform: scale(1.12) rotate(0deg);
+  }
+  100% {
+    opacity: 0.38;
+    transform: scale(1.0) rotate(6deg);
+  }
+}
+
+@keyframes entry-sparkle-float {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.35);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.45);
+  }
+}
+
+@keyframes entry-ring-flare {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.14);
+  }
+}
+
+.animate-entry-sheen {
+  animation: entry-glass-sheen 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-entry-rays {
+  animation: entry-rays-burst 1.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-entry-sparkle {
+  animation: entry-sparkle-float 1.9s ease-in-out infinite;
+}
+
+.animate-entry-ring-flare {
+  animation: entry-ring-flare 1.7s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -206,5 +303,10 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .room-title-marquee-track {
+    animation: none !important;
+    transform: none !important;
   }
 }

@@ -401,9 +401,16 @@ export function RoomsView({
                   <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(8,6,18,0.08)_0%,rgba(8,6,18,0.35)_48%,rgba(6,4,14,0.92)_100%)]" />
 
                   <div className="absolute inset-x-2.5 bottom-2.5 space-y-1">
-                    <h3 className="font-display text-xs font-extrabold leading-snug text-white line-clamp-2 drop-shadow">
-                      {room.title}
-                    </h3>
+                    <div className="room-title-marquee-wrap w-full overflow-hidden">
+                      <h3 className="sr-only">{room.title}</h3>
+                      <div
+                        aria-hidden="true"
+                        className="room-title-marquee-track font-display text-xs font-extrabold leading-snug text-white drop-shadow"
+                      >
+                        <span className="whitespace-nowrap pl-6">{room.title}</span>
+                        <span className="whitespace-nowrap pl-6">{room.title}</span>
+                      </div>
+                    </div>
                     <div className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-bold text-amber-200 backdrop-blur-sm">
                       <Users className="h-3 w-3 text-amber-300" aria-hidden="true" />
                       <span className="font-mono-num">{room.listenerCount}</span>

@@ -1,33 +1,50 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   Check,
   ChevronDown,
+  Copy,
   Crown,
   Edit3,
+  Gamepad2,
   Headphones,
+  History,
   LogIn,
   LogOut,
   Plus,
   Radio,
   Shield,
   Sparkles,
+  Star,
+  Trash2,
   UserCheck,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { GiftItem, GiftPreferences, UserProfile, VoiceRoom, WalletTransaction } from '../types';
+import type {
+  AppNotification,
+  GiftItem,
+  GiftPreferences,
+  UserActivityCategory,
+  UserActivityEntry,
+  UserProfile,
+  VoiceRoom,
+  WalletTransaction,
+} from '../types';
 import { GIFT_CATALOG } from '../data/seedData';
-import { Avatar } from './Avatar';
+import { findCosmeticItem } from '../data/cosmeticsRegistry';
+import { UserVerifyBadge } from './CosmeticVisuals';
 import { GiftSvg } from './GiftArtwork';
-import { OwnerEmblem } from './OwnerEmblem';
 import {
-  formatUserCoins,
   hasUserUnlimitedCoins,
   isUserPrimaryOwner,
-  PRIMARY_OWNER_EMAIL,
 } from '../utils/ownerPrivileges';
+import {
+  formatRelativeArabicTime,
+  mergeUserActivityTimeline,
+} from '../utils/userActivityLog';
 
 interface ProfileViewProps {
   currentUser: UserProfile;
@@ -36,6 +53,9 @@ interface ProfileViewProps {
   isFirebaseSignedIn: boolean;
   authError: string;
   transactions: WalletTransaction[];
+  activityLog?: UserActivityEntry[];
+  notifications?: AppNotification[];
+  onClearActivityLog?: () => void;
   dailyClaimed: boolean;
   giftPreferences: GiftPreferences;
   onUpdateGiftPreferences: (next: GiftPreferences) => void;
@@ -53,7 +73,7 @@ interface ProfileViewProps {
   onOpenCreateRoom: () => void;
 }
 
-type ProfileTab = 'overview' | 'wallet' | 'settings';
+type ProfileTab = 'overview' | 'history' | 'settings';
 
 const DEMO_ACCOUNTS = [
   { uid: 'guest_samar_user', label: 'خالد العتيبي (VIP)' },
@@ -64,6 +84,99 @@ const DEMO_ACCOUNTS = [
 
 const HIGHLIGHT_GIFT_IDS = ['rose', 'coffee', 'mic_gold', 'crown'];
 
+const HISTORY_FILTERS: Array<{ id: UserActivityCategory; label: string }> = [
+  { id: 'all', label: 'الكل' },
+  { id: 'wallet', label: 'المالية والهدايا' },
+  { id: 'games', label: 'الألعاب' },
+  { id: 'rooms', label: 'الغرف' },
+  { id: 'social', label: 'اجتماعي' },
+  { id: 'account', label: 'الحساب' },
+];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`;
+  return (name.trim().slice(0, 2) || 'س').toUpperCase();
+}
+
+function FiligreeCorner({ className }: { className: string }) {
+  return (
+    <svg
+      viewBox="0 0 42 42"
+      aria-hidden="true"
+      className={`pointer-events-none absolute h-8 w-8 text-[#e5ba56]/85 ${className}`}
+      fill="none"
+    >
+      <path
+        d="M2 38V14C2 7.37258 7.37258 2 14 2H38"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M7 22C7 13.7 13.7 7 22 7M12 12C15 12 15 15 12 15C9 15 9 12 12 12Z"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function ActivityIcon({ item }: { item: UserActivityEntry }) {
+  if (typeof item.amount === 'number' && item.amount !== 0) {
+    const isPositive = item.amount > 0;
+    return (
+      <span
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+          isPositive
+            ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+            : 'border-rose-400/35 bg-rose-500/15 text-rose-300'
+        }`}
+      >
+        {isPositive ? (
+          <ArrowDownLeft className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+        )}
+      </span>
+    );
+  }
+
+  switch (item.category) {
+    case 'games':
+      return (
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-400/15 text-amber-200">
+          <Gamepad2 className="h-4 w-4" aria-hidden="true" />
+        </span>
+      );
+    case 'rooms':
+      return (
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-violet-300/35 bg-violet-500/20 text-violet-200">
+          <Radio className="h-4 w-4" aria-hidden="true" />
+        </span>
+      );
+    case 'social':
+      return (
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300/35 bg-sky-500/15 text-sky-200">
+          <Users className="h-4 w-4" aria-hidden="true" />
+        </span>
+      );
+    case 'account':
+      return (
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-200/30 bg-white/10 text-amber-100">
+          <History className="h-4 w-4" aria-hidden="true" />
+        </span>
+      );
+    default:
+      return (
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-500/15 text-amber-300">
+          <Sparkles className="h-4 w-4" aria-hidden="true" />
+        </span>
+      );
+  }
+}
+
 export function ProfileView({
   currentUser,
   ownedRooms,
@@ -71,6 +184,9 @@ export function ProfileView({
   isFirebaseSignedIn,
   authError,
   transactions,
+  activityLog = [],
+  notifications = [],
+  onClearActivityLog,
   dailyClaimed,
   giftPreferences,
   onUpdateGiftPreferences,
@@ -89,10 +205,12 @@ export function ProfileView({
 }: ProfileViewProps) {
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');
   const [isEditing, setIsEditing] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [nameInput, setNameInput] = useState(currentUser.displayName);
   const [bioInput, setBioInput] = useState(currentUser.bio);
   const [validationError, setValidationError] = useState('');
-  const [showAllTransactions, setShowAllTransactions] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<UserActivityCategory>('all');
+  const [showAllHistory, setShowAllHistory] = useState(false);
   const [showDemoSwitcher, setShowDemoSwitcher] = useState(false);
   const [emailAuthMode, setEmailAuthMode] = useState<'login' | 'register'>('login');
   const [authDisplayName, setAuthDisplayName] = useState('');
@@ -100,24 +218,71 @@ export function ProfileView({
   const [authPassword, setAuthPassword] = useState('');
   const [emailAuthError, setEmailAuthError] = useState('');
   const [emailAuthSubmitting, setEmailAuthSubmitting] = useState(false);
+  const [copiedUserCode, setCopiedUserCode] = useState(false);
 
-  const visibleTransactions = showAllTransactions ? transactions : transactions.slice(0, 6);
-  const levelProgressPct = Math.min(
-    94,
-    Math.max(18, ((currentUser.totalGiftsSent % 1000) / 1000) * 100)
-  );
+  const handleCopyMyCode = async () => {
+    const code = currentUser.userCode;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedUserCode(true);
+      window.setTimeout(() => setCopiedUserCode(false), 2000);
+    } catch {
+      const input = document.createElement('input');
+      input.value = code;
+      document.body.appendChild(input);
+      input.select();
+      try {
+        document.execCommand('copy');
+        setCopiedUserCode(true);
+        window.setTimeout(() => setCopiedUserCode(false), 2000);
+      } finally {
+        document.body.removeChild(input);
+      }
+    }
+  };
 
-  const vipLabel =
+  const isOwner = isUserPrimaryOwner(currentUser);
+  const primaryRoom = ownedRooms[0];
+  const equippedFrame = findCosmeticItem(currentUser.equippedAvatarFrame);
+
+  const vipBadgeLabel =
     currentUser.vipTier === 'royal'
-      ? 'VIP الملكية'
+      ? 'VIP'
       : currentUser.vipTier === 'gold'
-        ? 'VIP الذهبية'
+        ? 'VIP'
         : currentUser.vipTier === 'silver'
-          ? 'VIP الفضية'
-          : null;
+          ? 'VIP'
+          : isOwner
+            ? 'VIP'
+            : null;
 
   const sourceCatalog = giftCatalog && giftCatalog.length > 0 ? giftCatalog : GIFT_CATALOG;
-  const highlightGifts = sourceCatalog.filter((g) => HIGHLIGHT_GIFT_IDS.includes(g.id)).slice(0, 4);
+  const highlightGifts = useMemo(() => {
+    const picked = sourceCatalog.filter((g) => HIGHLIGHT_GIFT_IDS.includes(g.id));
+    return (picked.length > 0 ? picked : sourceCatalog).slice(0, 4);
+  }, [sourceCatalog]);
+
+  const fullTimeline = useMemo(
+    () =>
+      mergeUserActivityTimeline({
+        uid: currentUser.uid,
+        localEntries: activityLog,
+        transactions,
+        notifications,
+      }),
+    [currentUser.uid, activityLog, transactions, notifications]
+  );
+
+  const filteredTimeline = useMemo(
+    () =>
+      historyFilter === 'all'
+        ? fullTimeline
+        : fullTimeline.filter((item) => item.category === historyFilter),
+    [fullTimeline, historyFilter]
+  );
+
+  const visibleHistory = showAllHistory ? filteredTimeline : filteredTimeline.slice(0, 10);
 
   const handleOpenEdit = () => {
     setNameInput(currentUser.displayName);
@@ -139,122 +304,158 @@ export function ProfileView({
   };
 
   return (
-    <div className="space-y-4" data-testid="profile-view">
-      {/* 1. Calm Unified Identity Header (Zero Box-Inside-Box Clutter) */}
-      <section className="studio-panel rounded-3xl p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <Avatar
-              src={currentUser.avatarUrl}
-              name={currentUser.displayName}
-              size="lg"
-              isOnline
-              isPrimaryOwner={isUserPrimaryOwner(currentUser)}
-            />
-            <div className="min-w-0">
-              <h1 className="truncate font-display text-lg font-extrabold text-white">
+    <div className="space-y-3.5 pb-4" data-testid="profile-view">
+      {/* 1. Royal Purple & Gold Identity Card (matching reference design) */}
+      <section className="relative overflow-hidden rounded-[26px] border border-[#e3b857]/65 bg-[linear-gradient(155deg,#351464_0%,#210a44_55%,#14062b_100%)] p-4 shadow-[0_18px_40px_-14px_rgba(4,1,12,0.92),inset_0_1px_0_rgba(255,235,175,0.22)]">
+        {/* Ornate Double Filigree Gold Border & Corners */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[6px] rounded-[20px] border border-[#d7a948]/35"
+        />
+        <FiligreeCorner className="top-1 right-1 scale-x-[-1]" />
+        <FiligreeCorner className="top-1 left-1" />
+        <FiligreeCorner className="bottom-1 right-1 scale-[-1]" />
+        <FiligreeCorner className="bottom-1 left-1 scale-y-[-1]" />
+
+        {/* Subtle royal top-left edit button */}
+        <button
+          type="button"
+          onClick={() => (isEditing ? setIsEditing(false) : handleOpenEdit())}
+          aria-label={isEditing ? 'إلغاء تعديل الملف' : 'تعديل الملف الشخصي'}
+          className="absolute top-3.5 left-3.5 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-300/35 bg-[#1a0836]/80 text-amber-200 transition-colors hover:border-amber-300/75 hover:bg-[#2a0e54]"
+        >
+          <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+
+        <div className="relative z-10 flex items-center gap-3.5 pl-8">
+          {/* Right: Crowned Royal Gold Avatar Frame */}
+          <div className="relative flex shrink-0 flex-col items-center">
+            <div className="relative h-[94px] w-[86px]">
+              <div
+                className="absolute left-1/2 top-[56%] h-[60px] w-[60px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0a38] ring-2 ring-[#f3cb6c]/75"
+                style={
+                  equippedFrame?.category === 'avatar_frame' && equippedFrame.ringCss
+                    ? {
+                        padding: '3px',
+                        background: equippedFrame.ringCss,
+                        boxShadow: equippedFrame.glowCss,
+                      }
+                    : undefined
+                }
+              >
+                <div className="h-full w-full overflow-hidden rounded-full bg-[#1a0a38]">
+                  {currentUser.avatarUrl && !avatarFailed ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.displayName}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#4d2490] to-[#1d0a3c] text-lg font-black text-amber-200">
+                      {getInitials(currentUser.displayName)}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <img
+                src="/assets/uno/ui_v3/frame_crown_v3.png"
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                decoding="async"
+                className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
+              />
+            </div>
+
+            {isOwner ? (
+              <span className="-mt-2.5 z-20 rounded-full border border-[#fff2bf] bg-gradient-to-b from-[#ffe58f] via-[#e9b644] to-[#bd8116] px-3.5 py-0.5 text-[10.5px] font-black text-[#261102] shadow-md whitespace-nowrap">
+                مالك
+              </span>
+            ) : currentUser.isAdmin ? (
+              <span className="-mt-2.5 z-20 rounded-full border border-emerald-200/80 bg-gradient-to-b from-emerald-400 to-emerald-700 px-3 py-0.5 text-[10px] font-black text-white shadow-md whitespace-nowrap">
+                مشرف
+              </span>
+            ) : null}
+          </div>
+
+          {/* Left of Avatar: Name, VIP Pill, Level/Room Metadata */}
+          <div className="min-w-0 flex-1 space-y-1.5 text-right">
+            <div className="flex flex-wrap items-center gap-2">
+              <UserVerifyBadge badgeId={currentUser.equippedVerifyBadge} size="sm" />
+              <h1 className="truncate font-display text-xl font-black text-[#ffe49a] drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]">
                 {currentUser.displayName}
               </h1>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-300">
-                <span className="whitespace-nowrap">@{currentUser.handle}</span>
-                <span className="text-slate-500" aria-hidden="true">·</span>
-                <span className="whitespace-nowrap font-semibold text-amber-300">
-                  المستوى <span className="font-mono-num">{currentUser.level}</span>
+              {vipBadgeLabel && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#f0c762]/85 bg-[#2d124e]/90 px-2.5 py-0.5 text-[11px] font-black tracking-wide text-[#ffe082] shadow-[0_0_12px_rgba(245,198,92,0.22)]">
+                  <Crown className="h-3 w-3 text-[#ffd65c]" aria-hidden="true" />
+                  <span>{vipBadgeLabel}</span>
                 </span>
-                {vipLabel && (
-                  <>
-                    <span className="text-slate-500" aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-semibold text-amber-200">
-                      <Crown className="h-3 w-3 text-amber-300" aria-hidden="true" />
-                      {vipLabel}
-                    </span>
-                  </>
-                )}
-                {isUserPrimaryOwner(currentUser) ? (
-                  <OwnerEmblem variant="mark" />
-                ) : currentUser.isAdmin ? (
-                  <>
-                    <span className="text-slate-500" aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-bold text-emerald-300">
-                      <Shield className="h-3 w-3" aria-hidden="true" />
-                      مشرف عام
-                    </span>
-                  </>
-                ) : null}
-              </div>
-              <p className="mt-1 line-clamp-1 text-[11px] text-slate-400">
-                {currentUser.bio || 'مستمع متفاعل في غرف صَوتنا الصوتية.'}
-              </p>
+              )}
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => (isEditing ? setIsEditing(false) : handleOpenEdit())}
-            aria-label={isEditing ? 'إلغاء تعديل الملف' : 'تعديل الملف الشخصي'}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 text-[11px] font-semibold text-slate-200 hover:bg-white/10 shrink-0"
-          >
-            <Edit3 className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-            <span>{isEditing ? 'إغلاق' : 'تعديل'}</span>
-          </button>
-        </div>
-
-        {isUserPrimaryOwner(currentUser) && (
-          <OwnerEmblem
-            variant="seal"
-            email={currentUser.email || PRIMARY_OWNER_EMAIL}
-            className="mt-3.5"
-          />
-        )}
-
-        {/* Quiet Level Bar */}
-        <div className="mt-4">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>تقدم المستوى</span>
-            <span className="font-mono-num text-amber-300">
-              {Math.round(levelProgressPct)}%
-            </span>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full rounded-full bg-gradient-to-l from-amber-400 to-violet-400 transition-all duration-300"
-              style={{ width: `${levelProgressPct}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Clean Hairline-Divided 3-Metric Row (No nested colorful boxes) */}
-        <div className="mt-4 grid grid-cols-3 divide-x divide-x-reverse divide-white/10 border-t border-white/10 pt-3.5 text-center">
-          <div className="px-2">
-            <p className="text-[11px] text-slate-400">الرصيد</p>
-            <p
-              className="mt-0.5 font-mono-num text-sm font-bold text-amber-300 tabular-nums"
-              data-testid="profile-coins-balance"
-            >
-              {formatUserCoins(currentUser, { withLabel: true })}
+            <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-purple-100/90">
+              <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>
+                المستوى <span className="font-mono-num text-amber-200">{currentUser.level}</span>
+              </span>
+              {primaryRoom ? (
+                <>
+                  <span className="text-amber-300/60" aria-hidden="true">•</span>
+                  <span className="whitespace-nowrap">{primaryRoom.maxSeats} مايك</span>
+                  <span className="text-amber-300/60" aria-hidden="true">•</span>
+                  <span className="font-mono-num text-amber-200">
+                    #{primaryRoom.roomNumber ?? 10001}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-amber-300/60" aria-hidden="true">•</span>
+                  <span className="truncate text-purple-200/80">@{currentUser.handle}</span>
+                </>
+              )}
             </p>
-          </div>
-          <div className="px-2">
-            <p className="text-[11px] text-slate-400">هدايا مُرسلة</p>
-            <p className="mt-0.5 font-mono-num text-sm font-bold text-white tabular-nums">
-              {currentUser.totalGiftsSent.toLocaleString('en-US')}
-            </p>
-          </div>
-          <div className="px-2">
-            <p className="text-[11px] text-slate-400">هدايا مُستلمة</p>
-            <p className="mt-0.5 font-mono-num text-sm font-bold text-emerald-300 tabular-nums">
-              {currentUser.totalGiftsReceived.toLocaleString('en-US')}
-            </p>
+
+            {currentUser.userCode && (
+              <div className="pt-0.5">
+                <button
+                  type="button"
+                  data-testid="profile-copy-user-code-btn"
+                  onClick={() => void handleCopyMyCode()}
+                  aria-label={`نسخ المعرف ${currentUser.userCode}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#f0c762]/55 bg-[#16062e]/85 px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-[#ffe596] transition-colors hover:border-amber-200 hover:bg-amber-400/15"
+                >
+                  <span dir="ltr">ID: {currentUser.userCode}</span>
+                  {copiedUserCode ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                      <span className="font-sans text-[10px] font-semibold text-emerald-200">
+                        تم النسخ
+                      </span>
+                    </>
+                  ) : (
+                    <Copy className="h-3 w-3 text-amber-300/90" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Quick Quiet Bio */}
+            {currentUser.bio && (
+              <p className="line-clamp-1 text-[11px] text-purple-200/75">{currentUser.bio}</p>
+            )}
           </div>
         </div>
 
+        {/* Inline Edit Profile Form */}
         {isEditing && (
           <form
             onSubmit={handleSaveProfile}
-            className="mt-4 space-y-3 border-t border-white/10 pt-4"
+            className="relative z-10 mt-3.5 space-y-2.5 border-t border-amber-300/20 pt-3.5"
           >
             <div>
-              <label htmlFor="profile-page-name" className="mb-1 block text-xs font-medium text-slate-200">
+              <label htmlFor="profile-page-name" className="mb-1 block text-xs font-semibold text-amber-100">
                 الاسم المعروض
               </label>
               <input
@@ -263,11 +464,11 @@ export function ProfileView({
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
                 maxLength={50}
-                className="min-h-[42px] w-full rounded-xl border border-amber-300/25 bg-[#1b083b] px-3.5 text-sm text-white focus:border-amber-400/70 focus:outline-none"
+                className="min-h-[42px] w-full rounded-xl border border-amber-300/35 bg-[#120624]/90 px-3.5 text-sm text-white focus:border-amber-300 focus:outline-none"
               />
             </div>
             <div>
-              <label htmlFor="profile-page-bio" className="mb-1 block text-xs font-medium text-slate-200">
+              <label htmlFor="profile-page-bio" className="mb-1 block text-xs font-semibold text-amber-100">
                 النبذة التعريفية
               </label>
               <input
@@ -276,13 +477,13 @@ export function ProfileView({
                 value={bioInput}
                 onChange={(e) => setBioInput(e.target.value)}
                 maxLength={180}
-                className="min-h-[42px] w-full rounded-xl border border-amber-300/25 bg-[#1b083b] px-3.5 text-sm text-white focus:border-amber-400/70 focus:outline-none"
+                className="min-h-[42px] w-full rounded-xl border border-amber-300/35 bg-[#120624]/90 px-3.5 text-sm text-white focus:border-amber-300 focus:outline-none"
               />
             </div>
             {validationError && <p className="text-xs text-rose-300">{validationError}</p>}
             <button
               type="submit"
-              className="luxe-gold-btn inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold"
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-[#fff0b8]/70 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] px-4 text-xs font-black text-[#261102] shadow-lg"
             >
               <Check className="h-4 w-4" aria-hidden="true" />
               <span>حفظ التعديلات</span>
@@ -290,28 +491,29 @@ export function ProfileView({
           </form>
         )}
 
+        {/* Full-Width Warm Gold/Bronze Admin Dashboard Button */}
         {currentUser.isAdmin && onOpenAdminDashboard && (
           <button
             type="button"
             onClick={onOpenAdminDashboard}
             data-testid="open-admin-dashboard-btn"
-            className="luxe-violet-btn mt-4 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold text-white"
+            className="relative z-10 mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-[#f2ca68]/75 bg-[linear-gradient(180deg,rgba(120,86,44,0.58)_0%,rgba(68,42,36,0.72)_100%)] px-4 text-[13px] font-extrabold text-[#ffe9a8] shadow-[inset_0_1px_0_rgba(255,235,175,0.28),0_8px_18px_rgba(0,0,0,0.45)] transition-all hover:brightness-110 active:scale-[0.99]"
           >
-            <Shield className="h-4 w-4 text-amber-300" aria-hidden="true" />
+            <Shield className="h-4 w-4 text-[#f5cb62]" aria-hidden="true" />
             <span>فتح لوحة الإدارة العامة</span>
           </button>
         )}
       </section>
 
-      {/* 2. Calm 3-Tab Profile Organizer (نظرة عامة · المحفظة · الإعدادات) */}
+      {/* 2. Luxury 3-Tab Segmented Pill Bar (نظرة عامة · السجل · الإعدادات) */}
       <div
         role="tablist"
         aria-label="أقسام الملف الشخصي"
-        className="grid grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-[#0E0B1D] p-1"
+        className="grid grid-cols-3 gap-1 rounded-full border border-amber-300/20 bg-[#170930]/95 p-1 shadow-[inset_0_2px_8px_rgba(0,0,0,0.5)]"
       >
         {[
           { id: 'overview', label: 'نظرة عامة' },
-          { id: 'wallet', label: 'المحفظة' },
+          { id: 'history', label: 'السجل' },
           { id: 'settings', label: 'الإعدادات' },
         ].map((t) => {
           const active = profileTab === t.id;
@@ -323,10 +525,10 @@ export function ProfileView({
               aria-selected={active}
               data-testid={`profile-tab-${t.id}`}
               onClick={() => setProfileTab(t.id as ProfileTab)}
-              className={`min-h-[36px] rounded-xl text-xs font-bold transition-colors ${
+              className={`min-h-[38px] rounded-full text-[13px] font-black transition-all ${
                 active
-                  ? 'bg-amber-400 text-[#090712]'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'border border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe899] via-[#e8b443] to-[#c18418] text-[#281202] shadow-[0_6px_16px_rgba(234,179,62,0.42),inset_0_1px_0_rgba(255,255,255,0.55)]'
+                  : 'text-purple-100/80 hover:text-amber-200'
               }`}
             >
               {t.label}
@@ -335,44 +537,65 @@ export function ProfileView({
         })}
       </div>
 
-      {/* Tab Content */}
+      {/* 3. Tab Panels */}
       {profileTab === 'overview' ? (
-        <div className="space-y-3.5">
-          {/* Permanent Saved Room Row */}
-          <section className="studio-panel rounded-3xl p-4" data-testid="profile-my-rooms">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-white">غرفتي الدائمة</h2>
-              <Radio className="h-4 w-4 text-amber-300" aria-hidden="true" />
+        <div className="space-y-3">
+          {/* Card: غرفتي الدائمة */}
+          <section
+            data-testid="profile-my-rooms"
+            className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-black text-white">غرفتي الدائمة</h2>
+              {primaryRoom?.status === 'live' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/75 bg-rose-600/25 px-3 py-0.5 text-[11px] font-extrabold text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.3)]">
+                  <span>مباشر</span>
+                  <Radio className="h-3.5 w-3.5 text-rose-300" aria-hidden="true" />
+                </span>
+              ) : (
+                <Radio className="h-4 w-4 text-amber-300/80" aria-hidden="true" />
+              )}
             </div>
 
             {ownedRooms.length === 0 ? (
               <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/10 pt-3">
-                <p className="text-xs text-slate-400">لم تقم بإنشاء غرفتك الخاصة بعد</p>
+                <p className="text-xs text-purple-200/80">لم تقم بإنشاء غرفتك الخاصة بعد</p>
                 <button
                   type="button"
                   onClick={onOpenCreateRoom}
-                  className="luxe-gold-btn inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-3 text-xs font-extrabold"
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[#fff0b8]/75 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] px-4 text-xs font-black text-[#281202] shadow-md"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>إنشاء غرفتي</span>
                 </button>
               </div>
             ) : (
-              <div className="mt-3 divide-y divide-white/[0.07] border-t border-white/10">
+              <div className="mt-3 divide-y divide-white/[0.08]">
                 {ownedRooms.map((room) => (
-                  <div key={room.id} className="flex items-center justify-between gap-3 pt-3">
+                  <div key={room.id} className="flex items-center justify-between gap-3 pt-1">
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-white">{room.title}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-400">
-                        المستوى {room.roomLevel ?? 1} · {room.maxSeats} مايك ·{' '}
-                        <span className="font-mono-num">#{room.roomNumber ?? 10001}</span>
+                      <div className="room-title-marquee-wrap max-w-[175px] overflow-hidden sm:max-w-[230px]">
+                        <p className="sr-only">{room.title}</p>
+                        <div
+                          aria-hidden="true"
+                          className="room-title-marquee-track text-sm font-black text-white"
+                        >
+                          <span className="whitespace-nowrap pl-6">{room.title}</span>
+                          <span className="whitespace-nowrap pl-6">{room.title}</span>
+                        </div>
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] font-medium text-purple-200/80">
+                        المستوى {room.roomLevel ?? 1} • {room.maxSeats} مايك •{' '}
+                        <span className="font-mono-num text-amber-200">
+                          #{room.roomNumber ?? 10001}
+                        </span>
                       </p>
                     </div>
                     {room.status === 'live' ? (
                       <button
                         type="button"
                         onClick={() => onEnterRoom(room.id)}
-                        className="luxe-gold-btn inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-3 text-[11px] font-extrabold"
+                        className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe797] via-[#e8b443] to-[#be8116] px-5 text-xs font-black text-[#281202] shadow-[0_6px_16px_rgba(234,179,62,0.38)] transition-transform active:scale-95"
                       >
                         <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>دخول</span>
@@ -381,7 +604,7 @@ export function ProfileView({
                       <button
                         type="button"
                         onClick={() => void onReopenRoom(room.id)}
-                        className="luxe-violet-btn inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-3 text-[11px] font-extrabold text-white"
+                        className="luxe-violet-btn inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-extrabold text-white"
                       >
                         <span>إعادة فتح</span>
                       </button>
@@ -392,23 +615,28 @@ export function ProfileView({
             )}
           </section>
 
-          {/* Daily Reward Row */}
-          <section className="studio-panel rounded-3xl p-4">
+          {/* Card: المكافأة اليومية */}
+          <section className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-sm font-bold text-white">المكافأة اليومية</h2>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  {dailyClaimed ? 'تمت إضافة 300 عملة إلى رصيدك اليوم' : 'احصل على 300 عملة مجانية'}
+                <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
+                  <Sparkles className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  <span>المكافأة اليومية</span>
+                </h2>
+                <p className="mt-1 text-xs text-purple-200/80">
+                  {dailyClaimed
+                    ? 'تمت إضافة 300 عملة إلى رصيدك اليوم'
+                    : 'احصل على 300 عملة مجانية'}
                 </p>
               </div>
               <button
                 type="button"
                 disabled={dailyClaimed}
                 onClick={onClaimDailyReward}
-                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold ${
+                className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-5 text-xs font-black transition-transform active:scale-95 ${
                   dailyClaimed
-                    ? 'border border-emerald-400/25 bg-emerald-500/15 text-emerald-300 cursor-default'
-                    : 'luxe-gold-btn'
+                    ? 'cursor-default border border-emerald-400/35 bg-emerald-500/20 text-emerald-200'
+                    : 'border border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe797] via-[#e8b443] to-[#be8116] text-[#281202] shadow-[0_6px_16px_rgba(234,179,62,0.38)]'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -417,11 +645,11 @@ export function ProfileView({
             </div>
           </section>
 
-          {/* Curated 4-Item Signature Gift Strip (Replaces giant noisy 69-card wall) */}
-          <section className="studio-panel rounded-3xl p-4">
+          {/* Card: معرض مختار للهدايا (4 Royal Mini Cards) */}
+          <section className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-white">معرض مختار للهدايا</h2>
-              <span className="text-[11px] text-slate-400">اضغط للمعاينة</span>
+              <h2 className="font-display text-base font-black text-white">معرض مختار للهدايا</h2>
+              <span className="text-[11px] font-medium text-purple-200/75">اضغط للمعاينة</span>
             </div>
             <div className="mt-3 grid grid-cols-4 gap-2">
               {highlightGifts.map((gift) => (
@@ -429,105 +657,147 @@ export function ProfileView({
                   key={gift.id}
                   type="button"
                   onClick={() => onPreviewGift(gift)}
-                  className={`flex flex-col items-center justify-between overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] text-center hover:border-amber-300/40 hover:bg-white/[0.06] ${
-                    gift.imageUrl ? 'p-0 pb-2' : 'px-1.5 py-2.5'
-                  }`}
+                  className="group flex flex-col items-center justify-between overflow-hidden rounded-2xl border border-[#d8ab52]/30 bg-[linear-gradient(180deg,rgba(65,30,115,0.65)_0%,rgba(30,12,60,0.88)_100%)] px-1.5 py-2.5 text-center transition-all hover:border-amber-300/70 hover:-translate-y-0.5 active:scale-95"
                 >
-                  {gift.imageUrl ? (
-                    <div className="h-14 w-full overflow-hidden bg-black/25">
-                      <GiftSvg
-                        giftId={gift.id}
-                        imageUrl={gift.imageUrl}
-                        alt={gift.name}
-                        fillMode="cover"
-                        className="h-full w-full"
-                      />
-                    </div>
-                  ) : (
-                    <GiftSvg giftId={gift.id} imageUrl={gift.imageUrl} alt={gift.name} className="h-11 w-11" />
-                  )}
-                  <span className="mt-1.5 w-full truncate px-1 text-[10px] font-semibold text-white">
+                  <div className="flex h-12 w-full items-center justify-center overflow-hidden">
+                    <GiftSvg
+                      giftId={gift.id}
+                      imageUrl={gift.imageUrl}
+                      alt={gift.name}
+                      fillMode={gift.imageUrl ? 'cover' : 'contain'}
+                      className={gift.imageUrl ? 'h-12 w-12 rounded-xl' : 'h-11 w-11'}
+                    />
+                  </div>
+                  <span className="mt-1.5 w-full truncate text-[10.5px] font-bold text-white">
                     {gift.name}
                   </span>
-                  <span className="mt-0.5 font-mono-num text-[10px] font-bold text-amber-300">
-                    {gift.price.toLocaleString('en-US')}
+                  <span className="mt-1 inline-flex items-center gap-1 font-mono-num text-[10px] font-black text-amber-200">
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-gradient-to-b from-[#ffe58f] to-[#c48312] text-[8px] font-black text-[#2a1202]"
+                    >
+                      $
+                    </span>
+                    <span>{gift.price.toLocaleString('en-US')}</span>
                   </span>
                 </button>
               ))}
             </div>
           </section>
         </div>
-      ) : profileTab === 'wallet' ? (
-        <section className="studio-panel rounded-3xl p-4">
-          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+      ) : profileTab === 'history' ? (
+        /* ══ Tab 2: السجل الشامل لكل نشاطات المستخدم ══ */
+        <section
+          data-testid="profile-history-panel"
+          className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82)]"
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-amber-300/15 pb-3">
             <div>
-              <h2 className="font-display text-sm font-bold text-white">سجل المحفظة</h2>
-              <p className="mt-0.5 text-[11px] text-slate-400">
+              <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
+                <History className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span>سجل النشاط الكامل</span>
+              </h2>
+              <p className="mt-0.5 text-[11px] text-purple-200/80">
                 الرصيد الحالي:{' '}
-                {hasUserUnlimitedCoins(currentUser)
-                  ? '∞ بلا حدود'
-                  : `${currentUser.coins.toLocaleString('en-US')} عملة`}
+                <strong className="font-mono-num text-amber-200" data-testid="profile-coins-balance">
+                  {hasUserUnlimitedCoins(currentUser)
+                    ? '∞ بلا حدود'
+                    : `${currentUser.coins.toLocaleString('en-US')} عملة`}
+                </strong>{' '}
+                · <span className="font-mono-num">{fullTimeline.length}</span> حدث
               </p>
             </div>
-            {transactions.length > 6 && (
+            {onClearActivityLog && activityLog.length > 0 && (
               <button
                 type="button"
-                onClick={() => setShowAllTransactions((v) => !v)}
-                className="text-xs font-semibold text-amber-300 hover:text-amber-200"
+                onClick={onClearActivityLog}
+                aria-label="مسح السجل المحلي"
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border border-rose-400/35 bg-rose-500/12 px-2.5 text-[10.5px] font-bold text-rose-200 hover:bg-rose-500/20"
               >
-                {showAllTransactions ? 'عرض أقل' : 'عرض الكل'}
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                <span>مسح</span>
               </button>
             )}
           </div>
 
-          {visibleTransactions.length === 0 ? (
-            <p className="py-6 text-center text-xs text-slate-400">لا توجد عمليات مسجلة بعد.</p>
+          {/* Filter Chips */}
+          <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+            {HISTORY_FILTERS.map((f) => {
+              const active = historyFilter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setHistoryFilter(f.id)}
+                  className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'border-amber-200/80 bg-amber-400/25 text-amber-100'
+                      : 'border-white/10 bg-white/[0.04] text-purple-200/80 hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {visibleHistory.length === 0 ? (
+            <p className="py-8 text-center text-xs text-purple-200/70">
+              لا توجد أنشطة مسجلة ضمن هذا التصنيف بعد.
+            </p>
           ) : (
-            <div className="divide-y divide-white/[0.07]">
-              {visibleTransactions.map((tx) => {
-                const isPositive = tx.amount > 0;
+            <div className="mt-2 divide-y divide-white/[0.08]">
+              {visibleHistory.map((item) => {
+                const hasAmount = typeof item.amount === 'number' && item.amount !== 0;
+                const isPositive = (item.amount ?? 0) > 0;
                 return (
-                  <div key={tx.id} className="flex items-center justify-between gap-3 py-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                  <div key={item.id} className="flex items-center justify-between gap-2.5 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ActivityIcon item={item} />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-white">{item.title}</p>
+                        <p className="truncate text-[10.5px] text-purple-200/75">
+                          {item.detail ? `${item.detail} · ` : ''}
+                          {formatRelativeArabicTime(item.createdAt)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {hasAmount && (
                       <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                        className={`font-mono-num shrink-0 rounded-full px-2 py-0.5 text-[11px] font-black tabular-nums ${
                           isPositive
                             ? 'bg-emerald-500/15 text-emerald-300'
                             : 'bg-rose-500/15 text-rose-300'
                         }`}
                       >
-                        {isPositive ? (
-                          <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
+                        {isPositive
+                          ? `+${item.amount!.toLocaleString('en-US')}`
+                          : item.amount!.toLocaleString('en-US')}
                       </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-white">{tx.title}</p>
-                        <p className="truncate text-[11px] text-slate-400">
-                          {tx.counterpartyName ? `مع ${tx.counterpartyName}` : 'عملية محفظة'}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`font-mono-num shrink-0 text-xs font-bold tabular-nums ${
-                        isPositive ? 'text-emerald-300' : 'text-rose-300'
-                      }`}
-                    >
-                      {isPositive
-                        ? `+${tx.amount.toLocaleString('en-US')}`
-                        : tx.amount.toLocaleString('en-US')}
-                    </span>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
+
+          {filteredTimeline.length > 10 && (
+            <button
+              type="button"
+              onClick={() => setShowAllHistory((v) => !v)}
+              className="mt-3 w-full rounded-full border border-amber-300/30 bg-white/[0.05] py-2 text-xs font-bold text-amber-200 hover:bg-white/[0.09]"
+            >
+              {showAllHistory
+                ? 'عرض أقل'
+                : `عرض كل الأنشطة (${filteredTimeline.length})`}
+            </button>
+          )}
         </section>
       ) : (
-        <section className="studio-panel rounded-3xl p-4 space-y-3">
-          {/* Clean Hairline Preferences List */}
-          <div className="divide-y divide-white/[0.07]">
+        /* ══ Tab 3: الإعدادات والحساب ══ */
+        <section className="space-y-3 rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82)]">
+          <div className="divide-y divide-white/[0.08]">
             <button
               type="button"
               role="switch"
@@ -549,7 +819,7 @@ export function ProfileView({
                 )}
                 <div>
                   <p className="text-xs font-semibold text-white">صوت المؤثرات والهدايا</p>
-                  <p className="text-[11px] text-slate-400">تشغيل أو كتم مؤثرات الهدايا</p>
+                  <p className="text-[11px] text-purple-200/75">تشغيل أو كتم مؤثرات الهدايا</p>
                 </div>
               </div>
               <span
@@ -578,12 +848,12 @@ export function ProfileView({
                 <Sparkles className="h-4 w-4 text-violet-300 shrink-0" aria-hidden="true" />
                 <div>
                   <p className="text-xs font-semibold text-white">تقليل المؤثرات البصرية</p>
-                  <p className="text-[11px] text-slate-400">أداء أخف وتوفير البطارية</p>
+                  <p className="text-[11px] text-purple-200/75">أداء أخف وتوفير البطارية</p>
                 </div>
               </div>
               <span
                 className={`text-xs font-bold ${
-                  giftPreferences.reducedEffects ? 'text-amber-300' : 'text-slate-300'
+                  giftPreferences.reducedEffects ? 'text-amber-300' : 'text-purple-100/80'
                 }`}
               >
                 {giftPreferences.reducedEffects ? 'مفعّل' : 'كامل'}
@@ -591,13 +861,13 @@ export function ProfileView({
             </button>
           </div>
 
-          <div className="border-t border-white/10 pt-3 space-y-3">
+          <div className="space-y-3 border-t border-white/10 pt-3">
             {isFirebaseSignedIn ? (
               <button
                 type="button"
                 data-testid="profile-signout-btn"
                 onClick={() => void onSignOut()}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/12 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-rose-500/35 bg-rose-500/15 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
               >
                 <LogOut className="h-4 w-4" aria-hidden="true" />
                 <span>تسجيل الخروج</span>
@@ -607,7 +877,7 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={() => void onGoogleSignIn()}
-                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-amber-100 via-white to-amber-50 text-xs font-bold text-[#090712] hover:brightness-95"
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full bg-gradient-to-l from-amber-100 via-white to-amber-50 text-xs font-bold text-[#090712] hover:brightness-95"
                 >
                   <LogIn className="h-4 w-4" aria-hidden="true" />
                   <span>تسجيل الدخول والمزامنة عبر Google</span>
@@ -639,7 +909,7 @@ export function ProfileView({
                         setEmailAuthSubmitting(false);
                       }
                     }}
-                    className="space-y-2.5 rounded-2xl border border-white/10 bg-[#120F24] p-3"
+                    className="space-y-2.5 rounded-2xl border border-amber-300/20 bg-[#120724] p-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-bold text-white">
@@ -696,7 +966,7 @@ export function ProfileView({
                     <button
                       type="submit"
                       disabled={emailAuthSubmitting}
-                      className="luxe-gold-btn min-h-[40px] w-full rounded-xl text-xs font-extrabold disabled:opacity-60"
+                      className="min-h-[40px] w-full rounded-full border border-[#fff0b8]/70 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] text-xs font-black text-[#261102] disabled:opacity-60"
                     >
                       {emailAuthSubmitting
                         ? 'جاري التنفيذ...'
@@ -715,7 +985,7 @@ export function ProfileView({
               <button
                 type="button"
                 onClick={() => setShowDemoSwitcher((v) => !v)}
-                className="flex w-full items-center justify-between py-1 text-xs font-semibold text-slate-300 hover:text-white"
+                className="flex w-full items-center justify-between py-1 text-xs font-semibold text-purple-100 hover:text-white"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <UserCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />

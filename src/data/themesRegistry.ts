@@ -89,7 +89,11 @@ export const VIP_PACKAGES: VipPackage[] = [
     name: 'VIP الفضية',
     priceCoins: 1500,
     badgeColor: '#CBD5E1',
-    perks: ['إطار فضي لامع على المايك', 'شارة VIP في الدردشة', 'إيموجي حصرية داخل الغرف'],
+    perks: [
+      'إشعار دخول حصري (المستوى 1 — الإطار البرونزي الأنيق)',
+      'إطار فضي لامع على المايك',
+      'شارة VIP في الدردشة وإيموجي حصرية',
+    ],
   },
   {
     id: 'vip_gold',
@@ -98,9 +102,9 @@ export const VIP_PACKAGES: VipPackage[] = [
     priceCoins: 4500,
     badgeColor: '#FBBF24',
     perks: [
+      'إشعار دخول متوّج (المستوى 2 — بنفسجي فاخر بإطار ذهبي وتاج)',
       'إطار ذهبي متوهج على المنصة',
-      'دخول الغرف المكتظة بأولوية',
-      'خصم تلقائي عند فتح خلفيات الغرف',
+      'دخول الغرف المكتظة بأولوية وخصم تلقائي للخلفيات',
     ],
   },
   {
@@ -110,15 +114,30 @@ export const VIP_PACKAGES: VipPackage[] = [
     priceCoins: 12000,
     badgeColor: '#C084FC',
     perks: [
-      'دخولية ملكية مضيئة عند دخول أي غرفة',
+      'إشعار دخول إمبراطوري (المستوى 3 — أجنحة ذهبية وتاج ملكي مرصّع)',
       'تاج ملكي خاص وهالة بنفسجية ذهبية',
       'صلاحية تخصيص خلفيات فاخرة مجاناً',
     ],
   },
 ];
 
+let liveRoomThemesCatalog: RoomThemeItem[] = ROOM_THEMES_CATALOG;
+
+export function setLiveRoomThemesCatalog(items: RoomThemeItem[]): void {
+  if (Array.isArray(items) && items.length > 0) {
+    liveRoomThemesCatalog = items;
+  }
+}
+
+export function getLiveRoomThemesCatalog(): RoomThemeItem[] {
+  return liveRoomThemesCatalog;
+}
+
 export function resolveRoomTheme(backgroundId?: string): RoomThemeItem {
   return (
-    ROOM_THEMES_CATALOG.find((t) => t.id === backgroundId) ?? ROOM_THEMES_CATALOG[0]
+    liveRoomThemesCatalog.find((t) => t.id === backgroundId) ??
+    ROOM_THEMES_CATALOG.find((t) => t.id === backgroundId) ??
+    liveRoomThemesCatalog[0] ??
+    ROOM_THEMES_CATALOG[0]
   );
 }

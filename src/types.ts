@@ -34,6 +34,7 @@ export type AudioConnectionStatus =
 
 export interface UserProfile {
   uid: string;
+  userCode?: string;
   displayName: string;
   handle: string;
   avatarUrl: string;
@@ -50,6 +51,11 @@ export interface UserProfile {
   email?: string;
   isBanned?: boolean;
   ownedThemes?: string[];
+  ownedCosmetics?: string[];
+  equippedAvatarFrame?: string;
+  equippedVerifyBadge?: string;
+  equippedChatFrame?: string;
+  equippedChatWallpaper?: string;
   favoriteRoomIds?: string[];
   isOnline?: boolean;
   currentRoomId?: string | null;
@@ -67,6 +73,8 @@ export interface RoomSeat {
   isHost?: boolean;
   isModerator?: boolean;
   isPrimaryOwner?: boolean;
+  avatarFrame?: string;
+  verifyBadge?: string;
   charmCoins?: number;
   audioStatus?: AudioConnectionStatus;
 }
@@ -80,6 +88,8 @@ export interface RoomMemberInfo {
   permissions: ModeratorPermission[];
   isMutedByMod: boolean;
   isPrimaryOwner?: boolean;
+  avatarFrame?: string;
+  verifyBadge?: string;
   audioStatus: AudioConnectionStatus;
   joinedAt: number;
 }
@@ -150,10 +160,16 @@ export interface RoomMessage {
   senderId: string;
   senderName: string;
   senderAvatar?: string;
+  senderLevel?: number;
+  senderVipTier?: 'none' | 'silver' | 'gold' | 'royal';
+  senderAvatarFrame?: string;
+  senderVerifyBadge?: string;
+  senderChatFrame?: string;
   isPrimaryOwner?: boolean;
   text: string;
   type: 'chat' | 'image' | 'gift' | 'system' | 'join' | 'leave' | 'announcement';
   imageUrl?: string;
+  stickerUrl?: string;
   giftId?: string;
   giftName?: string;
   giftCoins?: number;
@@ -235,6 +251,8 @@ export interface RoomThemeItem {
   gradientCss: string;
   imageUrl?: string;
   accentHex: string;
+  enabled?: boolean;
+  isCustom?: boolean;
 }
 
 export interface VipPackage {
@@ -259,13 +277,62 @@ export interface FriendshipRecord {
   createdAt: number;
 }
 
+export type CosmeticCategory =
+  | 'avatar_frame'
+  | 'verify_badge'
+  | 'chat_frame'
+  | 'chat_wallpaper'
+  | 'sticker_pack';
+
+export interface CosmeticItem {
+  id: string;
+  category: CosmeticCategory;
+  name: string;
+  description: string;
+  price: number;
+  accentHex: string;
+  ringCss?: string;
+  glowCss?: string;
+  frameImageUrl?: string;
+  badgeColor?: string;
+  badgeBg?: string;
+  badgeImageUrl?: string;
+  badgeKind?: 'check' | 'crown' | 'diamond' | 'shield' | 'flame' | 'star';
+  bubbleBg?: string;
+  bubbleBorder?: string;
+  bubbleShadow?: string;
+  wallpaperCss?: string;
+  imageUrl?: string;
+  stickers?: string[];
+  enabled?: boolean;
+  isCustom?: boolean;
+}
+
+export interface RecentOpponent {
+  uid: string;
+  userCode?: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string;
+  level?: number;
+  equippedAvatarFrame?: string;
+  equippedVerifyBadge?: string;
+  isOnline?: boolean;
+  isPrimaryOwner?: boolean;
+  gameType: string;
+  result?: 'winner' | 'loser' | 'draw';
+  playedAt: number;
+}
+
 export interface DirectMessage {
   id: string;
   friendUid: string;
   senderUid: string;
   senderName: string;
+  senderChatFrame?: string;
   text: string;
   imageUrl?: string;
+  stickerUrl?: string;
   inviteRoomId?: string;
   inviteRoomTitle?: string;
   createdAt: number;
@@ -274,11 +341,73 @@ export interface DirectMessage {
 export interface WalletTransaction {
   id: string;
   uid?: string;
-  kind: 'gift_sent' | 'gift_received' | 'topup' | 'daily_reward' | 'game_reward' | 'theme_purchase' | 'vip_purchase';
+  kind:
+    | 'gift_sent'
+    | 'gift_received'
+    | 'topup'
+    | 'daily_reward'
+    | 'game_reward'
+    | 'theme_purchase'
+    | 'vip_purchase'
+    | 'cosmetic_purchase';
   title: string;
   amount: number;
+  balanceAfter?: number;
   counterpartyName?: string;
   idempotencyKey?: string;
+  createdAt: number;
+}
+
+export interface PublicUserGiftSummary {
+  giftId: string;
+  giftName: string;
+  imageUrl?: string;
+  accentHex?: string;
+  count: number;
+}
+
+export interface PublicUserProfile {
+  uid: string;
+  userCode?: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string;
+  bio: string;
+  level: number;
+  vipTier?: 'none' | 'silver' | 'gold' | 'royal';
+  equippedAvatarFrame?: string;
+  equippedVerifyBadge?: string;
+  equippedChatFrame?: string;
+  isOnline?: boolean;
+  isPrimaryOwner?: boolean;
+  totalGiftsSent: number;
+  totalGiftsReceived: number;
+  currentRoomId?: string;
+  currentRoomTitle?: string;
+  currentRoomIsPublic?: boolean;
+  ownedRoom?: {
+    id: string;
+    roomNumber?: number;
+    title: string;
+    listenerCount: number;
+    isLiveBroadcast?: boolean;
+    privacy: RoomPrivacy;
+  } | null;
+  recentGiftsReceived: PublicUserGiftSummary[];
+  friendshipStatus: 'self' | 'none' | 'pending_sent' | 'pending_received' | 'accepted';
+  friendshipId?: string;
+}
+
+export type UserActivityCategory = 'all' | 'wallet' | 'games' | 'rooms' | 'social' | 'account';
+
+export interface UserActivityEntry {
+  id: string;
+  uid: string;
+  category: Exclude<UserActivityCategory, 'all'>;
+  action: string;
+  title: string;
+  detail?: string;
+  amount?: number;
   createdAt: number;
 }
 

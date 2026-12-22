@@ -5,6 +5,8 @@ import type {
   AppNotification,
   AuditLogEntry,
   AudioConnectionStatus,
+  CosmeticCategory,
+  CosmeticItem,
   DirectMessage,
   DominoMatchMode,
   FriendshipRecord,
@@ -16,6 +18,9 @@ import type {
   ModerationReport,
   ModeratorPermission,
   OnlineGameInvite,
+  PublicUserGiftSummary,
+  PublicUserProfile,
+  RecentOpponent,
   RoomCategory,
   RoomGamePlayer,
   RoomGameState,
@@ -24,6 +29,7 @@ import type {
   RoomMemberInfo,
   RoomMessage,
   RoomPrivacy,
+  RoomThemeItem,
   UserProfile,
   VoiceRoom,
   WalletTransaction,
@@ -41,6 +47,10 @@ import {
   INITIAL_WALLET_TRANSACTIONS,
 } from '../src/data/seedData.ts';
 import { ROOM_THEMES_CATALOG, VIP_PACKAGES } from '../src/data/themesRegistry.ts';
+import {
+  ALL_COSMETICS_CATALOG,
+  isValidStickerAssetUrl,
+} from '../src/data/cosmeticsRegistry.ts';
 import {
   ROOM_SEAT_TIERS,
   calculateRoomLevelFromXp,
@@ -158,6 +168,11 @@ export interface PersistedStore {
   >;
   deletedRoomIds?: string[];
   deletedGiftIds?: string[];
+  storeCosmetics?: CosmeticItem[];
+  storeThemes?: RoomThemeItem[];
+  deletedCosmeticIds?: string[];
+  deletedThemeIds?: string[];
+  recentOpponentsByUser?: Record<string, RecentOpponent[]>;
 }
 
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -420,6 +435,64 @@ class SawtnaStore {
     parsed.giftCatalog = mergedCatalog;
     parsed.deletedRoomIds = parsed.deletedRoomIds ?? [];
     parsed.deletedGiftIds = parsed.deletedGiftIds ?? [];
+    parsed.deletedCosmeticIds = parsed.deletedCosmeticIds ?? [];
+    parsed.deletedThemeIds = parsed.deletedThemeIds ?? [];
+    parsed.recentOpponentsByUser = parsed.recentOpponentsByUser ?? {};
+
+    // Ensure every user has a unique 6-digit userCode starting at 100001
+    let maxCode = 100000;
+    const usedCodes = new Set<string>();
+    for (const u of Object.values(parsed.users)) {
+      const n = Number(u.userCode);
+      if (Number.isInteger(n) && n >= 100001 && !usedCodes.has(String(n))) {
+        usedCodes.add(String(n));
+        if (n > maxCode) maxCode = n;
+      } else {
+        u.userCode = undefined;
+      }
+    }
+    for (const u of Object.values(parsed.users)) {
+      if (!u.userCode) {
+        maxCode += 1;
+        u.userCode = String(maxCode);
+        usedCodes.add(u.userCode);
+      }
+    }
+
+    // Merge live store cosmetics catalog preserving admin edits and custom items
+    const deletedCosmeticSet = new Set(parsed.deletedCosmeticIds);
+    const savedCosmeticsMap = new Map((parsed.storeCosmetics ?? []).map((c) => [c.id, c]));
+    const defaultCosmeticIds = new Set(ALL_COSMETICS_CATALOG.map((c) => c.id));
+    const mergedCosmetics: CosmeticItem[] = [];
+    for (const def of ALL_COSMETICS_CATALOG) {
+      if (deletedCosmeticSet.has(def.id)) continue;
+      const saved = savedCosmeticsMap.get(def.id);
+      mergedCosmetics.push(saved ? { ...def, ...saved } : { ...def, enabled: def.enabled !== false });
+    }
+    for (const saved of parsed.storeCosmetics ?? []) {
+      if (!defaultCosmeticIds.has(saved.id) && !deletedCosmeticSet.has(saved.id)) {
+        mergedCosmetics.push(saved);
+      }
+    }
+    parsed.storeCosmetics = mergedCosmetics;
+
+    // Merge live room themes catalog preserving admin edits and custom items
+    const deletedThemeSet = new Set(parsed.deletedThemeIds);
+    const savedThemesMap = new Map((parsed.storeThemes ?? []).map((t) => [t.id, t]));
+    const defaultThemeIds = new Set(ROOM_THEMES_CATALOG.map((t) => t.id));
+    const mergedThemes: RoomThemeItem[] = [];
+    for (const def of ROOM_THEMES_CATALOG) {
+      if (deletedThemeSet.has(def.id)) continue;
+      const saved = savedThemesMap.get(def.id);
+      mergedThemes.push(saved ? { ...def, ...saved } : { ...def, enabled: def.enabled !== false });
+    }
+    for (const saved of parsed.storeThemes ?? []) {
+      if (!defaultThemeIds.has(saved.id) && !deletedThemeSet.has(saved.id)) {
+        mergedThemes.push(saved);
+      }
+    }
+    parsed.storeThemes = mergedThemes;
+
     parsed.idempotencyKeys = parsed.idempotencyKeys ?? [];
     parsed.userCredentials = parsed.userCredentials ?? {};
     parsed.onlineInvites = parsed.onlineInvites ?? [];
@@ -686,7 +759,34 @@ class SawtnaStore {
     return email.length === 0;
   }
 
+  private allocateNextUserCode(): string {
+    let maxCode = 100000;
+    for (const u of Object.values(this.data.users)) {
+      const n = Number(u.userCode);
+      if (Number.isInteger(n) && n > maxCode) maxCode = n;
+    }
+    return String(maxCode + 1);
+  }
+
+  getStoreCosmeticsCatalog(includeDisabled = false): CosmeticItem[] {
+    const list = this.data.storeCosmetics ?? ALL_COSMETICS_CATALOG;
+    return includeDisabled ? list : list.filter((c) => c.enabled !== false);
+  }
+
+  getStoreThemesCatalog(includeDisabled = false): RoomThemeItem[] {
+    const list = this.data.storeThemes ?? ROOM_THEMES_CATALOG;
+    return includeDisabled ? list : list.filter((t) => t.enabled !== false);
+  }
+
+  private findLiveCosmetic(itemId?: string | null): CosmeticItem | undefined {
+    if (!itemId) return undefined;
+    return this.getStoreCosmeticsCatalog(true).find((c) => c.id === itemId);
+  }
+
   private decorateUser(user: UserProfile): UserProfile {
+    if (!user.userCode) {
+      user.userCode = this.allocateNextUserCode();
+    }
     const isOwner = this.isPrimaryAdmin(user.uid);
     const isDemoAccount = this.isTrialDemoUser(user.uid);
     if (!isOwner) {
@@ -705,7 +805,8 @@ class SawtnaStore {
       isDemoAccount: false,
       vipTier: 'royal',
       isBanned: false,
-      ownedThemes: ROOM_THEMES_CATALOG.map((t) => t.id),
+      ownedThemes: this.getStoreThemesCatalog(true).map((t) => t.id),
+      ownedCosmetics: this.getStoreCosmeticsCatalog(true).map((c) => c.id),
     };
   }
 
@@ -715,21 +816,34 @@ class SawtnaStore {
     for (const l of room.listeners ?? []) {
       if (l?.uid && !seen.has(l.uid)) {
         seen.add(l.uid);
-        uniqueListeners.push(this.decorateUser(l));
+        const liveUser = this.data.users[l.uid] ?? l;
+        uniqueListeners.push(this.decorateUser(liveUser));
       }
     }
     return {
       ...room,
       listenerCount: uniqueListeners.length,
-      seats: room.seats.map((s) =>
-        s.occupiedByUid
-          ? { ...s, isPrimaryOwner: this.isPrimaryAdmin(s.occupiedByUid) }
-          : { ...s, isPrimaryOwner: false }
-      ),
-      members: room.members?.map((m) => ({
-        ...m,
-        isPrimaryOwner: this.isPrimaryAdmin(m.uid),
-      })),
+      seats: room.seats.map((s) => {
+        if (!s.occupiedByUid) {
+          return { ...s, isPrimaryOwner: false, avatarFrame: undefined, verifyBadge: undefined };
+        }
+        const occupant = this.data.users[s.occupiedByUid];
+        return {
+          ...s,
+          isPrimaryOwner: this.isPrimaryAdmin(s.occupiedByUid),
+          avatarFrame: occupant?.equippedAvatarFrame || s.avatarFrame,
+          verifyBadge: occupant?.equippedVerifyBadge || s.verifyBadge,
+        };
+      }),
+      members: room.members?.map((m) => {
+        const memberUser = this.data.users[m.uid];
+        return {
+          ...m,
+          isPrimaryOwner: this.isPrimaryAdmin(m.uid),
+          avatarFrame: memberUser?.equippedAvatarFrame || m.avatarFrame,
+          verifyBadge: memberUser?.equippedVerifyBadge || m.verifyBadge,
+        };
+      }),
       listeners: uniqueListeners,
     };
   }
@@ -882,11 +996,19 @@ class SawtnaStore {
   }
 
   appendWalletTx(uid: string, tx: Omit<WalletTransaction, 'id' | 'createdAt' | 'uid'>): WalletTransaction {
+    const u = this.data.users[uid];
+    const resolvedBalanceAfter =
+      typeof tx.balanceAfter === 'number'
+        ? tx.balanceAfter
+        : u && Number.isFinite(u.coins)
+          ? u.coins
+          : undefined;
     const entry: WalletTransaction = {
       id: `wt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       uid,
       createdAt: Date.now(),
       ...tx,
+      ...(typeof resolvedBalanceAfter === 'number' ? { balanceAfter: resolvedBalanceAfter } : {}),
     };
     const list = this.data.walletTransactionsByUser[uid] ?? [];
     this.data.walletTransactionsByUser[uid] = [entry, ...list].slice(0, 100);
@@ -915,11 +1037,33 @@ class SawtnaStore {
 
   appendRoomMessage(roomId: string, msg: Omit<RoomMessage, 'id' | 'roomId' | 'createdAt'> & { id?: string }): RoomMessage {
     const isOwnerSender = this.isPrimaryAdmin(msg.senderId);
+    const senderRecord = this.data.users[msg.senderId];
     const sanitizedReply = sanitizeReplyTarget(msg.replyTo);
     const imageCheck = validateMediaUrlInput(msg.imageUrl);
     const safeImageUrl = imageCheck.valid && imageCheck.value ? imageCheck.value : undefined;
+    let safeStickerUrl = isValidStickerAssetUrl(msg.stickerUrl) ? msg.stickerUrl?.trim() : undefined;
+    if (safeStickerUrl && !isOwnerSender) {
+      const packs = this.getStoreCosmeticsCatalog(true).filter((c) => c.category === 'sticker_pack');
+      const matchedPack = packs.find(
+        (p) => p.imageUrl === safeStickerUrl || (p.stickers ?? []).includes(safeStickerUrl!)
+      );
+      const fallbackPackId = safeStickerUrl.includes('/power/')
+        ? 'sticker_power_purple'
+        : safeStickerUrl.includes('/royal/')
+          ? 'sticker_royal_crown'
+          : safeStickerUrl.includes('/gold/')
+            ? 'sticker_golden_legend'
+            : matchedPack?.id;
+      if (fallbackPackId && !(senderRecord?.ownedCosmetics ?? []).includes(fallbackPackId)) {
+        safeStickerUrl = undefined;
+      }
+    }
     const resolvedType =
-      msg.type === 'image' && safeImageUrl ? 'image' : msg.type === 'image' ? 'chat' : msg.type;
+      (msg.type === 'image' && (safeImageUrl || safeStickerUrl))
+        ? 'image'
+        : msg.type === 'image'
+          ? 'chat'
+          : msg.type;
     const full: RoomMessage = {
       id: msg.id || `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       roomId,
@@ -927,6 +1071,10 @@ class SawtnaStore {
       ...msg,
       type: resolvedType,
       imageUrl: safeImageUrl,
+      stickerUrl: safeStickerUrl,
+      senderAvatarFrame: msg.senderAvatarFrame ?? senderRecord?.equippedAvatarFrame,
+      senderVerifyBadge: msg.senderVerifyBadge ?? senderRecord?.equippedVerifyBadge,
+      senderChatFrame: msg.senderChatFrame ?? senderRecord?.equippedChatFrame,
       replyTo: sanitizedReply,
       isPrimaryOwner: msg.isPrimaryOwner ?? isOwnerSender,
     };
@@ -984,6 +1132,7 @@ class SawtnaStore {
 
     const created: UserProfile = {
       uid,
+      userCode: this.allocateNextUserCode(),
       displayName: (input.displayName || 'عضو صَوتنا').trim().slice(0, 50),
       handle: (input.handle || `user_${uid.slice(0, 6)}`).replace(/[^a-zA-Z0-9_.]/g, '').slice(0, 32) || 'sawtna.user',
       avatarUrl: (input.avatarUrl || '').slice(0, 500),
@@ -997,7 +1146,7 @@ class SawtnaStore {
       isPrimaryOwner,
       hasUnlimitedCoins: isPrimaryOwner,
       ownedThemes: isPrimaryOwner
-        ? ROOM_THEMES_CATALOG.map((t) => t.id)
+        ? this.getStoreThemesCatalog(true).map((t) => t.id)
         : ['theme_royal_spotlight', 'theme_velvet_oud', 'theme_violet_aurora'],
       favoriteRoomIds: [],
       isOnline: true,
@@ -1155,6 +1304,9 @@ class SawtnaStore {
       rooms,
       messagesByRoom,
       giftCatalog: this.data.giftCatalog.filter((g) => g.enabled !== false),
+      storeCosmetics: this.getStoreCosmeticsCatalog(false),
+      storeThemes: this.getStoreThemesCatalog(false),
+      recentOpponents: this.getRecentOpponents(uid),
       categories: this.data.categories,
       walletTransactions: this.data.walletTransactionsByUser[uid] ?? [],
       dailyClaimed:
@@ -1177,6 +1329,172 @@ class SawtnaStore {
   getUser(uid: string): UserProfile | undefined {
     const u = this.data.users[uid];
     return u ? this.decorateUser(u) : undefined;
+  }
+
+  getPublicUserProfile(viewerUid: string, targetUid: string): PublicUserProfile | null {
+    const raw = this.data.users[targetUid];
+    if (!raw) return null;
+    const decorated = this.decorateUser(raw);
+
+    const ownedRoomRaw = Object.values(this.data.rooms).find((r) => r.hostId === targetUid);
+    const currentRoomRaw = raw.currentRoomId ? this.data.rooms[raw.currentRoomId] : undefined;
+
+    const giftCountMap = new Map<string, PublicUserGiftSummary>();
+    for (const ev of this.data.giftEvents) {
+      if (ev.recipientId !== targetUid) continue;
+      const g = ev.gift;
+      if (!g?.id) continue;
+      const existing = giftCountMap.get(g.id);
+      if (existing) {
+        existing.count += Math.max(1, ev.quantity || 1);
+      } else {
+        giftCountMap.set(g.id, {
+          giftId: g.id,
+          giftName: g.name,
+          imageUrl: g.imageUrl,
+          accentHex: g.accentHex,
+          count: Math.max(1, ev.quantity || 1),
+        });
+      }
+    }
+
+    let friendshipStatus: PublicUserProfile['friendshipStatus'] = 'none';
+    let friendshipId: string | undefined;
+    if (viewerUid === targetUid) {
+      friendshipStatus = 'self';
+    } else {
+      const fr = this.data.friendships.find(
+        (f) =>
+          f.status !== 'declined' &&
+          f.participants.includes(viewerUid) &&
+          f.participants.includes(targetUid)
+      );
+      if (fr) {
+        friendshipId = fr.id;
+        if (fr.status === 'accepted') friendshipStatus = 'accepted';
+        else if (fr.requesterId === viewerUid) friendshipStatus = 'pending_sent';
+        else friendshipStatus = 'pending_received';
+      }
+    }
+
+    return {
+      uid: decorated.uid,
+      userCode: decorated.userCode,
+      displayName: decorated.displayName,
+      handle: decorated.handle,
+      avatarUrl: decorated.avatarUrl,
+      bio: decorated.bio || '',
+      level: decorated.level,
+      vipTier: decorated.vipTier || 'none',
+      equippedAvatarFrame: decorated.equippedAvatarFrame,
+      equippedVerifyBadge: decorated.equippedVerifyBadge,
+      equippedChatFrame: decorated.equippedChatFrame,
+      isOnline: Boolean(decorated.isOnline),
+      isPrimaryOwner: Boolean(decorated.isPrimaryOwner),
+      totalGiftsSent: decorated.totalGiftsSent,
+      totalGiftsReceived: decorated.totalGiftsReceived,
+      currentRoomId: currentRoomRaw?.id,
+      currentRoomTitle: currentRoomRaw?.title,
+      currentRoomIsPublic: currentRoomRaw ? currentRoomRaw.privacy !== 'private' : undefined,
+      ownedRoom: ownedRoomRaw
+        ? {
+            id: ownedRoomRaw.id,
+            roomNumber: ownedRoomRaw.roomNumber,
+            title: ownedRoomRaw.title,
+            listenerCount: (ownedRoomRaw.listeners ?? []).length,
+            isLiveBroadcast: ownedRoomRaw.isLiveBroadcast,
+            privacy: ownedRoomRaw.privacy ?? 'public',
+          }
+        : null,
+      recentGiftsReceived: Array.from(giftCountMap.values())
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 4),
+      friendshipStatus,
+      friendshipId,
+    };
+  }
+
+  searchUsers(viewerUid: string, rawQuery: string): UserProfile[] {
+    const q = String(rawQuery || '').trim().replace(/^#/, '').toLowerCase();
+    if (!q) return [];
+    const all = Object.values(this.data.users)
+      .filter((u) => u.uid !== viewerUid)
+      .map((u) => this.decorateUser(u));
+    const exactCodeMatches = all.filter((u) => (u.userCode || '').toLowerCase() === q);
+    const otherMatches = all.filter(
+      (u) =>
+        (u.userCode || '').toLowerCase() !== q &&
+        ((u.userCode || '').toLowerCase().includes(q) ||
+          u.displayName.toLowerCase().includes(q) ||
+          u.handle.toLowerCase().includes(q) ||
+          u.uid.toLowerCase() === q)
+    );
+    return [...exactCodeMatches, ...otherMatches].slice(0, 30);
+  }
+
+  getRecentOpponents(uid: string): RecentOpponent[] {
+    const list = this.data.recentOpponentsByUser?.[uid] ?? [];
+    return list.slice(0, 25).map((op) => {
+      const live = this.data.users[op.uid];
+      if (!live) return op;
+      return {
+        ...op,
+        userCode: live.userCode || op.userCode,
+        displayName: live.displayName || op.displayName,
+        handle: live.handle || op.handle,
+        avatarUrl: live.avatarUrl || op.avatarUrl,
+        level: live.level,
+        equippedAvatarFrame: live.equippedAvatarFrame,
+        equippedVerifyBadge: live.equippedVerifyBadge,
+        isOnline: live.isOnline,
+        isPrimaryOwner: this.isPrimaryAdmin(live.uid),
+      };
+    });
+  }
+
+  private recordRecentOpponentsForGame(
+    game: RoomGameState,
+    matchResult?: MatchSummaryResult
+  ): void {
+    const players = game.players ?? [];
+    if (players.length < 2) return;
+    const now = Date.now();
+    this.data.recentOpponentsByUser = this.data.recentOpponentsByUser ?? {};
+
+    for (const me of players) {
+      if (!me.uid || isPracticeBotUid(me.uid)) continue;
+      if (!this.data.users[me.uid]) continue;
+
+      const myOutcome = matchResult?.outcomes.find((o) => o.uid === me.uid);
+      const current = this.data.recentOpponentsByUser[me.uid] ?? [];
+      const next = [...current];
+
+      for (const opp of players) {
+        if (!opp.uid || opp.uid === me.uid) continue;
+        // Skip internal practice bots only if you want real opponents, wait — user said "اخر 25 شخص لعبت ضدهم"
+        const liveOpp = this.data.users[opp.uid];
+        const entry: RecentOpponent = {
+          uid: opp.uid,
+          userCode: liveOpp?.userCode,
+          displayName: liveOpp?.displayName || opp.displayName || 'لاعب',
+          handle: liveOpp?.handle || (isPracticeBotUid(opp.uid) ? 'bot' : opp.uid.slice(0, 8)),
+          avatarUrl: liveOpp?.avatarUrl || opp.avatarUrl || '',
+          level: liveOpp?.level,
+          equippedAvatarFrame: liveOpp?.equippedAvatarFrame,
+          equippedVerifyBadge: liveOpp?.equippedVerifyBadge,
+          isOnline: liveOpp?.isOnline ?? false,
+          isPrimaryOwner: liveOpp ? this.isPrimaryAdmin(liveOpp.uid) : false,
+          gameType: game.gameType,
+          result: myOutcome?.result,
+          playedAt: now,
+        };
+        const existingIdx = next.findIndex((item) => item.uid === opp.uid);
+        if (existingIdx >= 0) next.splice(existingIdx, 1);
+        next.unshift(entry);
+      }
+
+      this.data.recentOpponentsByUser[me.uid] = next.slice(0, 25);
+    }
   }
 
   getRoom(roomId: string): VoiceRoom | undefined {
@@ -1436,10 +1754,14 @@ class SawtnaStore {
     user.currentRoomId = roomId;
     user.currentRoomTitle = room.title;
 
+    const isOwnerAccount = this.isPrimaryAdmin(user.uid);
     const joinMessage = this.appendRoomMessage(roomId, {
       senderId: user.uid,
       senderName: user.displayName,
       senderAvatar: user.avatarUrl,
+      senderLevel: user.level,
+      senderVipTier: isOwnerAccount ? 'royal' : (user.vipTier || 'none'),
+      isPrimaryOwner: isOwnerAccount,
       text: `انضم ${user.displayName} إلى الغرفة`,
       type: 'join',
     });
@@ -2237,16 +2559,24 @@ class SawtnaStore {
     walletTransactions?: WalletTransaction[];
     notifications?: AppNotification[];
     creditedUsers?: UserProfile[];
+    deductedAmount?: number;
+    remainingCoins?: number;
   } {
     if (!this.consumeIdempotency(payload.idempotencyKey)) {
       return { ok: false, error: 'تمت معالجة هذه الهدية مسبقاً.' };
     }
     const sender = this.data.users[payload.senderUid];
-    const room = payload.roomId ? this.data.rooms[payload.roomId] : undefined;
     const game = payload.gameId ? this.data.gamesById[payload.gameId] : undefined;
+    // Always resolve room even if gift was triggered inside a game belonging to a room
+    const room =
+      (payload.roomId ? this.data.rooms[payload.roomId] : undefined) ||
+      (game?.roomId ? this.data.rooms[game.roomId] : undefined);
     const gift = this.data.giftCatalog.find((g) => g.id === payload.giftId && g.enabled !== false);
     if (!sender || !gift || (!room && !game)) {
       return { ok: false, error: 'بيانات الإهداء غير صالحة.' };
+    }
+    if (!Number.isSafeInteger(gift.price) || gift.price < 0) {
+      return { ok: false, error: 'سعر الهدية غير صالح.' };
     }
     if (sender.isBanned || (room && (room.bans ?? []).some((b) => b.uid === sender.uid))) {
       return { ok: false, error: 'غير مصرح لك بإرسال الهدايا حالياً.' };
@@ -2268,12 +2598,13 @@ class SawtnaStore {
       const recUser = this.data.users[payload.recipientUid];
       const recSeat = room.seats.find((s) => s.occupiedByUid === payload.recipientUid);
       const recListener = room.listeners.find((l) => l.uid === payload.recipientUid);
-      const isRecipientInRoom = isUserPresentInRoom(
-        room,
-        payload.recipientUid,
-        recUser?.currentRoomId
+      const isRecipientInGame = Boolean(
+        game && game.players.some((p) => p.uid === payload.recipientUid)
       );
-      if (!isRecipientInRoom) {
+      const isRecipientInRoom =
+        isUserPresentInRoom(room, payload.recipientUid, recUser?.currentRoomId) ||
+        isRecipientInGame;
+      if (!isRecipientInRoom || isPracticeBotUid(payload.recipientUid)) {
         return { ok: false, error: 'لا يمكن منح هدية لأي شخص غير متواجد داخل الغرفة حالياً.' };
       }
       targets = [
@@ -2303,14 +2634,21 @@ class SawtnaStore {
 
     const perRecipientCost = gift.price * qty;
     const totalCost = perRecipientCost * targets.length;
+    if (!Number.isSafeInteger(perRecipientCost) || !Number.isSafeInteger(totalCost) || totalCost < 0) {
+      return { ok: false, error: 'قيمة العملية المالية غير صالحة.' };
+    }
     const isUnlimitedSender = this.isPrimaryAdmin(sender.uid);
-    if (!isUnlimitedSender && sender.coins < totalCost) {
-      return { ok: false, error: 'رصيد العملات غير كافٍ لإرسال هذه الهدية.' };
+    if (!isUnlimitedSender && (!Number.isFinite(sender.coins) || sender.coins < totalCost)) {
+      return {
+        ok: false,
+        error: `رصيد العملات غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, sender.coins).toLocaleString('en-US')} عملة.`,
+      };
     }
 
     if (!isUnlimitedSender) {
-      sender.coins -= totalCost;
+      sender.coins = Math.max(0, Math.floor(sender.coins - totalCost));
     }
+    const deductedAmount = isUnlimitedSender ? 0 : totalCost;
     sender.totalGiftsSent += totalCost;
     sender.level = Math.max(sender.level, 1 + Math.floor(sender.totalGiftsSent / 1000));
     if (room) {
@@ -2319,9 +2657,7 @@ class SawtnaStore {
 
     const ownerUser = room ? this.data.users[room.hostId] : undefined;
     const isRoomOwnerPresent = room
-      ? room.listeners.some((l) => l.uid === room.hostId) ||
-        room.seats.some((s) => s.occupiedByUid === room.hostId) ||
-        ownerUser?.currentRoomId === room.id
+      ? isUserPresentInRoom(room, room.hostId, ownerUser?.currentRoomId)
       : false;
     const appAdminUid = this.resolveAppAdminUid();
 
@@ -2369,16 +2705,16 @@ class SawtnaStore {
       for (const credit of Object.values(split.creditsByUid)) {
         const creditUser = this.data.users[credit.uid];
         if (creditUser) {
-          creditUser.coins += credit.totalCoins;
+          creditUser.coins = Math.max(0, Math.floor(creditUser.coins + credit.totalCoins));
           creditUser.totalGiftsReceived += credit.totalCoins;
           creditedUidSet.add(credit.uid);
         }
         const roleLabel = credit.roles.map((r) => ROLE_LABEL_MAP[r]).join(' + ');
-        const sharePct = credit.roles.length * 33;
         const tx = this.appendWalletTx(credit.uid, {
           kind: 'gift_received',
-          title: `حصة ${sharePct}% من هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${roleLabel})`,
+          title: `حصة من تقسيم هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${roleLabel})`,
           amount: credit.totalCoins,
+          balanceAfter: creditUser?.coins,
           counterpartyName: sender.displayName,
         });
         if (credit.uid === sender.uid) {
@@ -2395,8 +2731,8 @@ class SawtnaStore {
         });
 
         const splitSummary = isRoomOwnerPresent
-          ? `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
-          : `تقسيم 33%: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')}) (صاحب الغرفة غير متواجد)`;
+          ? `تقسيم متساوٍ ÷3: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
+          : `تقسيم ÷3: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')}) (صاحب الغرفة غير متواجد)`;
 
         const gmsg = this.appendRoomMessage(room.id, {
           senderId: sender.uid,
@@ -2416,13 +2752,16 @@ class SawtnaStore {
       }
 
       if (effectiveGameId && this.data.gamesById[effectiveGameId]) {
+        const gameSplitText = isRoomOwnerPresent
+          ? `تقسيم ÷3: مستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
+          : `تقسيم ÷3: مستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`;
         const chatEntry: GameChatMessage = {
           id: `gchat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           gameId: effectiveGameId,
           senderUid: sender.uid,
           senderName: sender.displayName,
           senderAvatar: sender.avatarUrl,
-          text: `أرسل هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} 🎁`,
+          text: `أرسل هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} · ${gameSplitText} 🎁`,
           type: 'gift',
           createdAt: Date.now(),
         };
@@ -2439,6 +2778,7 @@ class SawtnaStore {
             ? `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (رصيد المالك بلا حدود)`
             : `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''}`,
           amount: isUnlimitedSender ? 0 : -perRecipientCost,
+          balanceAfter: sender.coins,
           counterpartyName: target.name,
           idempotencyKey: payload.idempotencyKey,
         })
@@ -2450,8 +2790,8 @@ class SawtnaStore {
             type: 'gift',
             title: `هدية جديدة من ${sender.displayName}`,
             body: room
-              ? `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (33%)`
-              : `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} داخل المباراة وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة`,
+              ? `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (ثلث القيمة)`
+              : `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} داخل المباراة وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (ثلث القيمة)`,
             roomId: room?.id,
             fromUid: sender.uid,
             fromName: sender.displayName,
@@ -2463,8 +2803,8 @@ class SawtnaStore {
         notifications.push(
           this.pushNotification(room.hostId, {
             type: 'gift',
-            title: `عائد 33% في غرفتك "${room.title}"`,
-            body: `حصلت على ${split.roomOwnerShare.toLocaleString('en-US')} عملة (33%) من هدية ${gift.name} المرسلة إلى ${target.name}`,
+            title: `عائد ثلث الهدية في غرفتك "${room.title}"`,
+            body: `حصلت على ${split.roomOwnerShare.toLocaleString('en-US')} عملة من هدية ${gift.name} المرسلة إلى ${target.name}`,
             roomId: room.id,
             fromUid: sender.uid,
             fromName: sender.displayName,
@@ -2498,49 +2838,77 @@ class SawtnaStore {
       walletTransactions: this.data.walletTransactionsByUser[sender.uid] ?? senderTxs,
       notifications,
       creditedUsers,
+      deductedAmount,
+      remainingCoins: sender.coins,
     };
   }
 
-  claimDailyReward(uid: string): { ok: boolean; user?: UserProfile; tx?: WalletTransaction; error?: string } {
+  claimDailyReward(uid: string): {
+    ok: boolean;
+    user?: UserProfile;
+    tx?: WalletTransaction;
+    remainingCoins?: number;
+    error?: string;
+  } {
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+    if (user.isBanned) return { ok: false, error: 'الحساب مقيد حالياً.' };
     const today = new Date().toISOString().slice(0, 10);
     if (this.data.dailyClaimDates[uid] === today) {
       return { ok: false, error: 'تم استلام المكافأة اليومية لهذا اليوم مسبقاً.' };
     }
     this.data.dailyClaimDates[uid] = today;
-    user.coins += 300;
+    user.coins = Math.max(0, Math.floor(user.coins + 300));
     const tx = this.appendWalletTx(uid, {
       kind: 'daily_reward',
       title: 'مكافأة الحضور اليومية',
       amount: 300,
+      balanceAfter: user.coins,
     });
-    this.scheduleSave();
-    return { ok: true, user, tx };
+    this.persistNow();
+    return { ok: true, user: this.decorateUser(user), tx, remainingCoins: user.coins };
   }
 
   purchaseTheme(
     uid: string,
     themeId: string,
     roomId?: string
-  ): { ok: boolean; user?: UserProfile; room?: VoiceRoom; tx?: WalletTransaction; error?: string } {
+  ): {
+    ok: boolean;
+    user?: UserProfile;
+    room?: VoiceRoom;
+    tx?: WalletTransaction;
+    deductedAmount?: number;
+    remainingCoins?: number;
+    error?: string;
+  } {
     const user = this.data.users[uid];
-    const theme = ROOM_THEMES_CATALOG.find((t) => t.id === themeId);
+    const theme = this.getStoreThemesCatalog(false).find((t) => t.id === themeId);
     if (!user || !theme) return { ok: false, error: 'الثيم غير متاح.' };
+    if (user.isBanned) return { ok: false, error: 'الحساب مقيد حالياً.' };
+    if (!Number.isSafeInteger(theme.price) || theme.price < 0) {
+      return { ok: false, error: 'سعر الخلفية غير صالح.' };
+    }
 
     const owned = user.ownedThemes ?? [];
     const isUnlimitedOwner = this.isPrimaryAdmin(uid);
     let tx: WalletTransaction | undefined;
+    let deductedAmount = 0;
     if (!owned.includes(themeId) && theme.price > 0 && user.vipTier !== 'royal' && !isUnlimitedOwner) {
-      if (user.coins < theme.price) {
-        return { ok: false, error: 'رصيد العملات غير كافٍ لشراء هذا الثيم.' };
+      if (!Number.isFinite(user.coins) || user.coins < theme.price) {
+        return {
+          ok: false,
+          error: `رصيد العملات غير كافٍ لشراء هذا الثيم. المطلوب ${theme.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+        };
       }
-      user.coins -= theme.price;
+      user.coins = Math.max(0, Math.floor(user.coins - theme.price));
+      deductedAmount = theme.price;
       user.ownedThemes = [...owned, themeId];
       tx = this.appendWalletTx(uid, {
         kind: 'theme_purchase',
         title: `شراء خلفية ${theme.name}`,
         amount: -theme.price,
+        balanceAfter: user.coins,
       });
     } else if (!owned.includes(themeId)) {
       user.ownedThemes = [...owned, themeId];
@@ -2556,32 +2924,169 @@ class SawtnaStore {
       }
     }
 
-    this.scheduleSave();
-    return { ok: true, user: this.decorateUser(user), room: updatedRoom, tx };
+    this.persistNow();
+    return {
+      ok: true,
+      user: this.decorateUser(user),
+      room: updatedRoom,
+      tx,
+      deductedAmount,
+      remainingCoins: user.coins,
+    };
   }
 
   purchaseVip(
     uid: string,
     packageId: string
-  ): { ok: boolean; user?: UserProfile; tx?: WalletTransaction; error?: string } {
+  ): {
+    ok: boolean;
+    user?: UserProfile;
+    tx?: WalletTransaction;
+    deductedAmount?: number;
+    remainingCoins?: number;
+    error?: string;
+  } {
     const user = this.data.users[uid];
     const pkg = VIP_PACKAGES.find((p) => p.id === packageId);
     if (!user || !pkg) return { ok: false, error: 'الباقة غير موجودة.' };
+    if (user.isBanned) return { ok: false, error: 'الحساب مقيد حالياً.' };
+    if (!Number.isSafeInteger(pkg.priceCoins) || pkg.priceCoins < 0) {
+      return { ok: false, error: 'سعر الباقة غير صالح.' };
+    }
     const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    if (!isUnlimitedOwner && user.vipTier === pkg.tier) {
+      return { ok: false, error: 'هذه العضوية مفعّلة في حسابك بالفعل.' };
+    }
+    let deductedAmount = 0;
     if (!isUnlimitedOwner) {
-      if (user.coins < pkg.priceCoins) {
-        return { ok: false, error: 'رصيد العملات غير كافٍ لتفعيل هذه العضوية.' };
+      if (!Number.isFinite(user.coins) || user.coins < pkg.priceCoins) {
+        return {
+          ok: false,
+          error: `رصيد العملات غير كافٍ لتفعيل هذه العضوية. المطلوب ${pkg.priceCoins.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+        };
       }
-      user.coins -= pkg.priceCoins;
+      user.coins = Math.max(0, Math.floor(user.coins - pkg.priceCoins));
+      deductedAmount = pkg.priceCoins;
     }
     user.vipTier = isUnlimitedOwner ? 'royal' : pkg.tier;
+    for (const room of Object.values(this.data.rooms)) {
+      if (room.listeners) {
+        room.listeners = room.listeners.map((l) =>
+          l.uid === uid ? { ...l, vipTier: user.vipTier } : l
+        );
+      }
+    }
     const tx = this.appendWalletTx(uid, {
       kind: 'vip_purchase',
       title: isUnlimitedOwner ? `تفعيل ${pkg.name} (امتياز المالك الرئيسي)` : `ترقية إلى ${pkg.name}`,
       amount: isUnlimitedOwner ? 0 : -pkg.priceCoins,
+      balanceAfter: user.coins,
     });
-    this.scheduleSave();
-    return { ok: true, user: this.decorateUser(user), tx };
+    this.persistNow();
+    return {
+      ok: true,
+      user: this.decorateUser(user),
+      tx,
+      deductedAmount,
+      remainingCoins: user.coins,
+    };
+  }
+
+  purchaseCosmetic(
+    uid: string,
+    itemId: string
+  ): {
+    ok: boolean;
+    user?: UserProfile;
+    tx?: WalletTransaction;
+    deductedAmount?: number;
+    remainingCoins?: number;
+    error?: string;
+  } {
+    const user = this.data.users[uid];
+    const item = this.findLiveCosmetic(itemId);
+    if (!user || !item || item.enabled === false) {
+      return { ok: false, error: 'العنصر غير موجود في المتجر.' };
+    }
+    if (user.isBanned) return { ok: false, error: 'الحساب مقيد حالياً.' };
+    if (!Number.isSafeInteger(item.price) || item.price < 0) {
+      return { ok: false, error: 'سعر العنصر غير صالح.' };
+    }
+
+    const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    const owned = user.ownedCosmetics ?? [];
+    if (owned.includes(itemId) && !isUnlimitedOwner) {
+      return { ok: false, error: 'هذا العنصر مملوك لديك بالفعل.' };
+    }
+
+    let deductedAmount = 0;
+    let tx: WalletTransaction | undefined;
+    if (!isUnlimitedOwner && !owned.includes(itemId) && item.price > 0) {
+      if (!Number.isFinite(user.coins) || user.coins < item.price) {
+        return {
+          ok: false,
+          error: `رصيد العملات غير كافٍ. المطلوب ${item.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+        };
+      }
+      user.coins = Math.max(0, Math.floor(user.coins - item.price));
+      deductedAmount = item.price;
+      tx = this.appendWalletTx(uid, {
+        kind: 'cosmetic_purchase',
+        title: `شراء ${item.name}`,
+        amount: -item.price,
+        balanceAfter: user.coins,
+      });
+    }
+
+    if (!owned.includes(itemId)) {
+      user.ownedCosmetics = [...owned, itemId];
+    }
+
+    // Auto-equip newly purchased cosmetic (except sticker packs which unlock in chat picker)
+    if (item.category === 'avatar_frame') user.equippedAvatarFrame = item.id;
+    else if (item.category === 'verify_badge') user.equippedVerifyBadge = item.id;
+    else if (item.category === 'chat_frame') user.equippedChatFrame = item.id;
+    else if (item.category === 'chat_wallpaper') user.equippedChatWallpaper = item.id;
+
+    this.persistNow();
+    return {
+      ok: true,
+      user: this.decorateUser(user),
+      tx,
+      deductedAmount,
+      remainingCoins: user.coins,
+    };
+  }
+
+  equipCosmetic(
+    uid: string,
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+    itemId: string
+  ): { ok: boolean; user?: UserProfile; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+    if (user.isBanned) return { ok: false, error: 'الحساب مقيد حالياً.' };
+
+    const cleanId = String(itemId || '').trim();
+    if (cleanId) {
+      const item = this.findLiveCosmetic(cleanId);
+      if (!item || item.category !== category) {
+        return { ok: false, error: 'العنصر غير صالح لهذا القسم.' };
+      }
+      const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+      const owned = user.ownedCosmetics ?? [];
+      if (!isUnlimitedOwner && !owned.includes(cleanId)) {
+        return { ok: false, error: 'يجب شراء هذا العنصر أولاً قبل تفعيله.' };
+      }
+    }
+
+    if (category === 'avatar_frame') user.equippedAvatarFrame = cleanId || undefined;
+    else if (category === 'verify_badge') user.equippedVerifyBadge = cleanId || undefined;
+    else if (category === 'chat_frame') user.equippedChatFrame = cleanId || undefined;
+    else if (category === 'chat_wallpaper') user.equippedChatWallpaper = cleanId || undefined;
+
+    this.persistNow();
+    return { ok: true, user: this.decorateUser(user) };
   }
 
   markNotificationsRead(uid: string, notifId?: string): AppNotification[] {
@@ -2651,7 +3156,8 @@ class SawtnaStore {
     friendUid: string,
     text: string,
     inviteRoomId?: string,
-    imageUrl?: string
+    imageUrl?: string,
+    stickerUrl?: string
   ): { ok: boolean; message?: DirectMessage; notification?: AppNotification; error?: string } {
     const sender = this.data.users[senderUid];
     if (!sender) return { ok: false, error: 'الحساب غير موجود.' };
@@ -2661,8 +3167,26 @@ class SawtnaStore {
       return { ok: false, error: 'رابط الصورة المرفقة غير صالح.' };
     }
     const safeImageUrl = mediaCheck.value || undefined;
-    if (!cleanText && !safeImageUrl) {
-      return { ok: false, error: 'اكتب نص الرسالة أو أرفق صورة.' };
+    const safeStickerUrl = isValidStickerAssetUrl(stickerUrl) ? stickerUrl?.trim() : undefined;
+    if (safeStickerUrl) {
+      const packs = this.getStoreCosmeticsCatalog(true).filter((c) => c.category === 'sticker_pack');
+      const matchedPack = packs.find(
+        (p) => p.imageUrl === safeStickerUrl || (p.stickers ?? []).includes(safeStickerUrl)
+      );
+      const packId = safeStickerUrl.includes('/power/')
+        ? 'sticker_power_purple'
+        : safeStickerUrl.includes('/royal/')
+          ? 'sticker_royal_crown'
+          : safeStickerUrl.includes('/gold/')
+            ? 'sticker_golden_legend'
+            : matchedPack?.id;
+      const isOwner = this.isPrimaryAdmin(senderUid);
+      if (packId && !isOwner && !(sender.ownedCosmetics ?? []).includes(packId)) {
+        return { ok: false, error: 'يجب شراء باقة الملصقات هذه من المتجر أولاً.' };
+      }
+    }
+    if (!cleanText && !safeImageUrl && !safeStickerUrl) {
+      return { ok: false, error: 'اكتب نص الرسالة أو أرفق صورة أو ملصقاً.' };
     }
     const room = inviteRoomId ? this.data.rooms[inviteRoomId] : undefined;
 
@@ -2671,8 +3195,10 @@ class SawtnaStore {
       friendUid,
       senderUid,
       senderName: sender.displayName,
-      text: cleanText || 'صورة',
+      senderChatFrame: sender.equippedChatFrame,
+      text: cleanText || (safeStickerUrl ? 'ملصق' : 'صورة'),
       imageUrl: safeImageUrl,
+      stickerUrl: safeStickerUrl,
       inviteRoomId: room?.id,
       inviteRoomTitle: room?.title,
       createdAt: Date.now(),
@@ -3247,6 +3773,7 @@ class SawtnaStore {
     });
     if (!res.ok || !res.game) return { ok: false, error: res.error };
     this.data.gamesById[gameId] = res.game;
+    this.recordRecentOpponentsForGame(res.game);
     this.scheduleSave();
     return { ok: true, game: res.game };
   }
@@ -3274,8 +3801,10 @@ class SawtnaStore {
       if (outcome.uid.startsWith('bot_practice_') || outcome.coinsDelta <= 0) continue;
       const u = this.data.users[outcome.uid];
       if (u) {
-        u.coins += outcome.coinsDelta;
+        const rewardTxId = `wt_game_${game.id}_${outcome.uid}`;
         const prevTx = this.data.walletTransactionsByUser[outcome.uid] ?? [];
+        if (prevTx.some((t) => t.id === rewardTxId)) continue;
+        u.coins = Math.max(0, Math.floor(u.coins + outcome.coinsDelta));
         const txTitle =
           outcome.result === 'winner'
             ? `جائزة الفوز في ${gameLabel}`
@@ -3284,11 +3813,12 @@ class SawtnaStore {
               : `مكافأة المشاركة في ${gameLabel}`;
         this.data.walletTransactionsByUser[outcome.uid] = [
           {
-            id: `wt_game_${game.id}_${outcome.uid}`,
+            id: rewardTxId,
             uid: outcome.uid,
             kind: 'game_reward' as const,
             title: txTitle,
             amount: outcome.coinsDelta,
+            balanceAfter: u.coins,
             createdAt: now,
           },
           ...prevTx,
@@ -3314,6 +3844,7 @@ class SawtnaStore {
         ...finalGame,
         matchResult,
       };
+      this.recordRecentOpponentsForGame(finalGame, matchResult);
     }
 
     this.data.gamesById[gameId] = finalGame;
@@ -3513,10 +4044,257 @@ class SawtnaStore {
       rooms,
       categories: this.data.categories,
       giftCatalog: this.data.giftCatalog,
+      storeCosmetics: this.getStoreCosmeticsCatalog(true),
+      storeThemes: this.getStoreThemesCatalog(true),
       reports: this.data.reports,
       games,
       auditLogs: this.data.auditLogs,
     };
+  }
+
+  upsertStoreCosmetic(
+    actorUid: string,
+    payload: {
+      id?: string;
+      category: CosmeticCategory;
+      name: string;
+      description?: string;
+      price: number;
+      accentHex?: string;
+      ringCss?: string;
+      glowCss?: string;
+      frameImageUrl?: string;
+      badgeColor?: string;
+      badgeBg?: string;
+      badgeImageUrl?: string;
+      badgeKind?: 'check' | 'crown' | 'diamond' | 'shield' | 'flame' | 'star';
+      bubbleBg?: string;
+      bubbleBorder?: string;
+      bubbleShadow?: string;
+      wallpaperCss?: string;
+      imageUrl?: string;
+      stickers?: string[];
+      enabled?: boolean;
+    }
+  ): { ok: boolean; item?: CosmeticItem; cosmetics?: CosmeticItem[]; error?: string } {
+    if (!this.isAppAdmin(actorUid)) return { ok: false, error: 'صلاحية المدير مطلوبة.' };
+    const validCategories = new Set<CosmeticCategory>([
+      'avatar_frame',
+      'verify_badge',
+      'chat_frame',
+      'chat_wallpaper',
+      'sticker_pack',
+    ]);
+    if (!validCategories.has(payload.category)) {
+      return { ok: false, error: 'فئة المنتج غير صالحة.' };
+    }
+    const name = String(payload.name || '').trim().slice(0, 60);
+    if (!name) return { ok: false, error: 'اسم المنتج مطلوب.' };
+    const price = Math.floor(Number(payload.price));
+    if (!Number.isSafeInteger(price) || price < 0 || price > 10_000_000) {
+      return { ok: false, error: 'السعر غير صالح.' };
+    }
+    const safeImg = validateMediaUrlInput(payload.imageUrl);
+    if (!safeImg.valid) return { ok: false, error: 'رابط الصورة غير صالح.' };
+    const safeFrameImg = validateMediaUrlInput(payload.frameImageUrl);
+    if (!safeFrameImg.valid) return { ok: false, error: 'رابط صورة الإطار غير صالح.' };
+    const safeBadgeImg = validateMediaUrlInput(payload.badgeImageUrl);
+    if (!safeBadgeImg.valid) return { ok: false, error: 'رابط صورة الشارة غير صالح.' };
+
+    const safeStickers = Array.isArray(payload.stickers)
+      ? payload.stickers
+          .map((u) => validateMediaUrlInput(u))
+          .filter((r) => r.valid && r.value)
+          .map((r) => r.value!)
+          .slice(0, 24)
+      : undefined;
+
+    const list = [...(this.data.storeCosmetics ?? ALL_COSMETICS_CATALOG)];
+    const cleanId =
+      String(payload.id || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_\-]/g, '')
+        .slice(0, 60) || `custom_${payload.category}_${Date.now()}_${randomBytes(2).toString('hex')}`;
+
+    const accentHex =
+      typeof payload.accentHex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(payload.accentHex.trim())
+        ? payload.accentHex.trim()
+        : '#F5C451';
+
+    const existingIdx = list.findIndex((c) => c.id === cleanId);
+    const existing = existingIdx >= 0 ? list[existingIdx] : undefined;
+
+    const item: CosmeticItem = {
+      ...(existing ?? {}),
+      id: cleanId,
+      category: payload.category,
+      name,
+      description: String(payload.description ?? existing?.description ?? '').trim().slice(0, 180),
+      price,
+      accentHex,
+      ringCss:
+        payload.ringCss !== undefined
+          ? String(payload.ringCss).trim().slice(0, 400) || undefined
+          : existing?.ringCss ??
+            (payload.category === 'avatar_frame'
+              ? `linear-gradient(135deg, #fff3b0 0%, ${accentHex} 50%, #4c1d95 100%)`
+              : undefined),
+      glowCss:
+        payload.glowCss !== undefined
+          ? String(payload.glowCss).trim().slice(0, 200) || undefined
+          : existing?.glowCss ??
+            (payload.category === 'avatar_frame' ? `0 0 14px ${accentHex}99` : undefined),
+      frameImageUrl:
+        payload.frameImageUrl !== undefined ? safeFrameImg.value || undefined : existing?.frameImageUrl,
+      badgeColor:
+        payload.badgeColor !== undefined
+          ? String(payload.badgeColor).trim().slice(0, 40) || undefined
+          : existing?.badgeColor ?? '#ffffff',
+      badgeBg:
+        payload.badgeBg !== undefined
+          ? String(payload.badgeBg).trim().slice(0, 300) || undefined
+          : existing?.badgeBg ??
+            (payload.category === 'verify_badge'
+              ? `linear-gradient(135deg, ${accentHex} 0%, #3b0764 100%)`
+              : undefined),
+      badgeImageUrl:
+        payload.badgeImageUrl !== undefined ? safeBadgeImg.value || undefined : existing?.badgeImageUrl,
+      badgeKind: payload.badgeKind ?? existing?.badgeKind ?? 'check',
+      bubbleBg:
+        payload.bubbleBg !== undefined
+          ? String(payload.bubbleBg).trim().slice(0, 400) || undefined
+          : existing?.bubbleBg ??
+            (payload.category === 'chat_frame'
+              ? `linear-gradient(135deg, rgba(44,24,72,0.92) 0%, rgba(28,14,48,0.95) 100%)`
+              : undefined),
+      bubbleBorder:
+        payload.bubbleBorder !== undefined
+          ? String(payload.bubbleBorder).trim().slice(0, 200) || undefined
+          : existing?.bubbleBorder ??
+            (payload.category === 'chat_frame' ? `1.5px solid ${accentHex}` : undefined),
+      bubbleShadow:
+        payload.bubbleShadow !== undefined
+          ? String(payload.bubbleShadow).trim().slice(0, 300) || undefined
+          : existing?.bubbleShadow ??
+            (payload.category === 'chat_frame' ? `0 0 14px ${accentHex}44` : undefined),
+      wallpaperCss:
+        payload.wallpaperCss !== undefined
+          ? String(payload.wallpaperCss).trim().slice(0, 600) || undefined
+          : existing?.wallpaperCss,
+      imageUrl: payload.imageUrl !== undefined ? safeImg.value || undefined : existing?.imageUrl,
+      stickers:
+        safeStickers !== undefined
+          ? safeStickers.length > 0
+            ? safeStickers
+            : safeImg.value
+              ? [safeImg.value]
+              : existing?.stickers
+          : existing?.stickers ??
+            (payload.category === 'sticker_pack' && safeImg.value ? [safeImg.value] : undefined),
+      enabled: payload.enabled !== undefined ? Boolean(payload.enabled) : existing?.enabled !== false,
+      isCustom: existing ? existing.isCustom : true,
+    };
+
+    if (existingIdx >= 0) list[existingIdx] = item;
+    else list.unshift(item);
+
+    this.data.storeCosmetics = list;
+    this.data.deletedCosmeticIds = (this.data.deletedCosmeticIds ?? []).filter((id) => id !== cleanId);
+    this.persistNow();
+    return { ok: true, item, cosmetics: list };
+  }
+
+  deleteStoreCosmetic(
+    actorUid: string,
+    itemId: string
+  ): { ok: boolean; cosmetics?: CosmeticItem[]; error?: string } {
+    if (!this.isAppAdmin(actorUid)) return { ok: false, error: 'صلاحية المدير مطلوبة.' };
+    const cleanId = String(itemId || '').trim();
+    if (!cleanId) return { ok: false, error: 'معرّف المنتج غير صالح.' };
+    const list = (this.data.storeCosmetics ?? ALL_COSMETICS_CATALOG).filter((c) => c.id !== cleanId);
+    this.data.storeCosmetics = list;
+    const deleted = new Set(this.data.deletedCosmeticIds ?? []);
+    deleted.add(cleanId);
+    this.data.deletedCosmeticIds = Array.from(deleted);
+    this.persistNow();
+    return { ok: true, cosmetics: list };
+  }
+
+  upsertStoreTheme(
+    actorUid: string,
+    payload: {
+      id?: string;
+      name: string;
+      category?: 'gallery' | 'premium' | 'customize';
+      price: number;
+      gradientCss?: string;
+      imageUrl?: string;
+      accentHex?: string;
+      enabled?: boolean;
+    }
+  ): { ok: boolean; item?: RoomThemeItem; themes?: RoomThemeItem[]; error?: string } {
+    if (!this.isAppAdmin(actorUid)) return { ok: false, error: 'صلاحية المدير مطلوبة.' };
+    const name = String(payload.name || '').trim().slice(0, 60);
+    if (!name) return { ok: false, error: 'اسم الخلفية مطلوب.' };
+    const price = Math.floor(Number(payload.price));
+    if (!Number.isSafeInteger(price) || price < 0 || price > 10_000_000) {
+      return { ok: false, error: 'السعر غير صالح.' };
+    }
+    const safeImg = validateMediaUrlInput(payload.imageUrl);
+    if (!safeImg.valid) return { ok: false, error: 'رابط صورة الخلفية غير صالح.' };
+
+    const list = [...(this.data.storeThemes ?? ROOM_THEMES_CATALOG)];
+    const cleanId =
+      String(payload.id || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_\-]/g, '')
+        .slice(0, 60) || `theme_custom_${Date.now()}_${randomBytes(2).toString('hex')}`;
+    const existingIdx = list.findIndex((t) => t.id === cleanId);
+    const existing = existingIdx >= 0 ? list[existingIdx] : undefined;
+    const accentHex =
+      typeof payload.accentHex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(payload.accentHex.trim())
+        ? payload.accentHex.trim()
+        : existing?.accentHex ?? '#F5C451';
+
+    const item: RoomThemeItem = {
+      ...(existing ?? {}),
+      id: cleanId,
+      name,
+      category: payload.category ?? existing?.category ?? 'premium',
+      price,
+      gradientCss:
+        payload.gradientCss?.trim() ||
+        existing?.gradientCss ||
+        `radial-gradient(ellipse 85% 55% at 50% 0%, ${accentHex}44, rgba(88,28,135,0.28) 50%, #070512 95%)`,
+      imageUrl: payload.imageUrl !== undefined ? safeImg.value || undefined : existing?.imageUrl,
+      accentHex,
+      enabled: payload.enabled !== undefined ? Boolean(payload.enabled) : existing?.enabled !== false,
+      isCustom: existing ? existing.isCustom : true,
+    };
+
+    if (existingIdx >= 0) list[existingIdx] = item;
+    else list.unshift(item);
+
+    this.data.storeThemes = list;
+    this.data.deletedThemeIds = (this.data.deletedThemeIds ?? []).filter((id) => id !== cleanId);
+    this.persistNow();
+    return { ok: true, item, themes: list };
+  }
+
+  deleteStoreTheme(
+    actorUid: string,
+    themeId: string
+  ): { ok: boolean; themes?: RoomThemeItem[]; error?: string } {
+    if (!this.isAppAdmin(actorUid)) return { ok: false, error: 'صلاحية المدير مطلوبة.' };
+    const cleanId = String(themeId || '').trim();
+    if (!cleanId) return { ok: false, error: 'معرّف الخلفية غير صالح.' };
+    const list = (this.data.storeThemes ?? ROOM_THEMES_CATALOG).filter((t) => t.id !== cleanId);
+    this.data.storeThemes = list;
+    const deleted = new Set(this.data.deletedThemeIds ?? []);
+    deleted.add(cleanId);
+    this.data.deletedThemeIds = Array.from(deleted);
+    this.persistNow();
+    return { ok: true, themes: list };
   }
 
   executeAdminAction(

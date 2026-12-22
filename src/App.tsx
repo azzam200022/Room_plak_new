@@ -31,9 +31,12 @@ import {
   INITIAL_WALLET_TRANSACTIONS,
 } from './data/seedData';
 import { GIFT_REGISTRY } from './data/giftRegistry';
+import { setLiveCosmeticsCatalog } from './data/cosmeticsRegistry';
+import { setLiveRoomThemesCatalog } from './data/themesRegistry';
 import type {
   AppNotification,
   AppTab,
+  CosmeticItem,
   DirectMessage,
   DominoMatchMode,
   FriendshipRecord,
@@ -43,6 +46,7 @@ import type {
   GiftPreferences,
   ModeratorPermission,
   OnlineGameInvite,
+  RecentOpponent,
   RoomCategory,
   RoomGameState,
   RoomGameType,
@@ -80,6 +84,7 @@ import {
   fetchBootstrap,
   fetchGameViewApi,
   fetchOnlineGamesApi,
+  fetchRecentOpponentsApi,
   hydrateGiftMediaApi,
   hydratePersistenceApi,
   inviteFriendToOnlineGameApi,
@@ -89,6 +94,8 @@ import {
   matchmakeOnlineGameApi,
   moderateMemberApi,
   performGameActionApi,
+  purchaseCosmeticApi,
+  equipCosmeticApi,
   purchaseThemeApi,
   purchaseVipApi,
   registerWithEmailApi,
@@ -153,6 +160,7 @@ import { FriendChatView } from './components/FriendChatView';
 import { GamesHubView } from './components/GamesHubView';
 import { StoreView } from './components/StoreView';
 import { ProfileView } from './components/ProfileView';
+import { PublicProfileModal } from './components/PublicProfileModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -169,6 +177,12 @@ import {
   hasUserUnlimitedCoins,
   isUserPrimaryOwner,
 } from './utils/ownerPrivileges';
+import { formatGiftActionSummary } from './utils/giftCatalogUtils';
+import {
+  clearUserActivityLog,
+  readUserActivityLog,
+  recordUserActivity,
+} from './utils/userActivityLog';
 
 const DEFAULT_CATEGORIES: Exclude<RoomCategory, 'الكل'>[] = [
   'موسيقى وطرب',
@@ -212,6 +226,9 @@ function AppShell() {
   const [messagesByRoom, setMessagesByRoom] =
     useState<Record<string, RoomMessage[]>>(INITIAL_MESSAGES_BY_ROOM);
   const [giftCatalog, setGiftCatalog] = useState<GiftItem[]>(GIFT_REGISTRY);
+  const [storeCosmetics, setStoreCosmetics] = useState<CosmeticItem[]>([]);
+  const [storeThemes, setStoreThemes] = useState<RoomThemeItem[]>([]);
+  const [recentOpponents, setRecentOpponents] = useState<RecentOpponent[]>([]);
   const [categories, setCategories] = useState<Exclude<RoomCategory, 'الكل'>[]>(DEFAULT_CATEGORIES);
   const [walletTransactions, setWalletTransactions] =
     useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
@@ -221,6 +238,9 @@ function AppShell() {
   );
   const [directMessages, setDirectMessages] = useState<DirectMessage[]>(INITIAL_DIRECT_MESSAGES);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [activityEntries, setActivityEntries] = useState<import('./types').UserActivityEntry[]>(() =>
+    readUserActivityLog(readSavedAuthUid() || 'guest_samar_user')
+  );
   const [activeGamesByRoom, setActiveGamesByRoom] = useState<Record<string, RoomGameState>>({});
   const [onlineGames, setOnlineGames] = useState<RoomGameState[]>([]);
   const [openOnlineGames, setOpenOnlineGames] = useState<RoomGameState[]>([]);
@@ -249,6 +269,7 @@ function AppShell() {
   const [giftDrawerState, setGiftDrawerState] = useState<{ open: boolean; recipientUid?: string }>({
     open: false,
   });
+  const [viewingProfileUid, setViewingProfileUid] = useState<string | null>(null);
 
   const [passwordPromptRoom, setPasswordPromptRoom] = useState<{
     id: string;
@@ -298,10 +319,38 @@ function AppShell() {
   const showToastRef = useRef(showToast);
   showToastRef.current = showToast;
 
-  const handleUpdateGiftPreferences = useCallback((next: GiftPreferences) => {
-    setGiftPreferences(next);
-    saveGiftPreferences(next);
-  }, []);
+  useEffect(() => {
+    setActivityEntries(readUserActivityLog(currentUser.uid));
+  }, [currentUser.uid]);
+
+  const logUserAction = useCallback(
+    (
+      entry: Omit<import('./types').UserActivityEntry, 'id' | 'uid' | 'createdAt'>,
+      targetUid?: string
+    ) => {
+      const uid = targetUid || currentUser.uid;
+      if (!uid) return;
+      const next = recordUserActivity(uid, entry);
+      if (uid === currentUser.uid) {
+        setActivityEntries(next);
+      }
+    },
+    [currentUser.uid]
+  );
+
+  const handleUpdateGiftPreferences = useCallback(
+    (next: GiftPreferences) => {
+      setGiftPreferences(next);
+      saveGiftPreferences(next);
+      logUserAction({
+        category: 'account',
+        action: 'preferences_update',
+        title: 'تحديث إعدادات الهدايا والمؤثرات',
+        detail: `الصوت: ${next.sfxMuted ? 'مكتوم' : 'مفعّل'} · المؤثرات: ${next.reducedEffects ? 'خفيفة' : 'كاملة'}`,
+      });
+    },
+    [logUserAction]
+  );
 
   const handleToggleGiftSfx = useCallback(() => {
     setGiftPreferences((prev) => {
@@ -487,6 +536,17 @@ function AppShell() {
         setRooms(data.rooms);
         setMessagesByRoom(data.messagesByRoom);
         if (data.giftCatalog.length > 0) setGiftCatalog(data.giftCatalog);
+        if (Array.isArray(data.storeCosmetics)) {
+          setLiveCosmeticsCatalog(data.storeCosmetics);
+          setStoreCosmetics(data.storeCosmetics);
+        }
+        if (Array.isArray(data.storeThemes)) {
+          setLiveRoomThemesCatalog(data.storeThemes);
+          setStoreThemes(data.storeThemes);
+        }
+        if (Array.isArray(data.recentOpponents)) {
+          setRecentOpponents(data.recentOpponents);
+        }
         if (data.categories.length > 0) setCategories(data.categories);
         setWalletTransactions(data.walletTransactions);
         setDailyClaimed(data.dailyClaimed);
@@ -861,6 +921,17 @@ function AppShell() {
             }
           } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
             setGiftCatalog(data.giftCatalog as GiftItem[]);
+          } else if (type === 'store:updated') {
+            if (Array.isArray(data.storeCosmetics)) {
+              const nextCosmetics = data.storeCosmetics as CosmeticItem[];
+              setLiveCosmeticsCatalog(nextCosmetics);
+              setStoreCosmetics(nextCosmetics);
+            }
+            if (Array.isArray(data.storeThemes)) {
+              const nextThemes = data.storeThemes as RoomThemeItem[];
+              setLiveRoomThemesCatalog(nextThemes);
+              setStoreThemes(nextThemes);
+            }
           }
         } catch {
           // Ignore invalid socket payloads
@@ -1155,8 +1226,15 @@ function AppShell() {
       if (!isTrialDemoUser) {
         void joinAudioChannel(roomId);
       }
+      const joinedRoom = rooms.find((r) => r.id === roomId);
+      logUserAction({
+        category: 'rooms',
+        action: 'room_join',
+        title: 'دخول غرفة صوتية',
+        detail: joinedRoom ? joinedRoom.title : `غرفة #${roomId}`,
+      });
     },
-    [isTrialDemoUser, joinAudioChannel]
+    [isTrialDemoUser, joinAudioChannel, logUserAction, rooms]
   );
 
   const handleRequestEnterRoom = useCallback(
@@ -1225,6 +1303,13 @@ function AppShell() {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'room:leave', roomId: leavingId }));
     }
+    const leavingRoom = rooms.find((r) => r.id === leavingId);
+    logUserAction({
+      category: 'rooms',
+      action: 'room_leave',
+      title: 'مغادرة غرفة صوتية',
+      detail: leavingRoom ? leavingRoom.title : `غرفة #${leavingId}`,
+    });
     setActiveRoomId(null);
     setShowStageScreen(false);
   };
@@ -1433,6 +1518,12 @@ function AppShell() {
         );
       }
       finalizeEnterRoom(roomId);
+      logUserAction({
+        category: 'rooms',
+        action: 'room_reopen',
+        title: 'إعادة فتح الغرفة الدائمة',
+        detail: res.room.title,
+      });
       showToast('تم إعادة فتح غرفتك المحفوظة');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر إعادة فتح الغرفة');
@@ -1460,7 +1551,12 @@ function AppShell() {
     }
   };
 
-  const handleSendRoomMessage = (text: string, replyTo?: RoomMessageReply, imageUrl?: string) => {
+  const handleSendRoomMessage = (
+    text: string,
+    replyTo?: RoomMessageReply,
+    imageUrl?: string,
+    stickerUrl?: string
+  ) => {
     if (!activeRoomId) return;
     const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -1471,6 +1567,7 @@ function AppShell() {
           id: msgId,
           text,
           imageUrl,
+          stickerUrl,
           replyTo,
         })
       );
@@ -1481,10 +1578,14 @@ function AppShell() {
         senderId: currentUser.uid,
         senderName: currentUser.displayName,
         senderAvatar: currentUser.avatarUrl,
+        senderAvatarFrame: currentUser.equippedAvatarFrame,
+        senderVerifyBadge: currentUser.equippedVerifyBadge,
+        senderChatFrame: currentUser.equippedChatFrame,
         isPrimaryOwner: isUserPrimaryOwner(currentUser),
         text,
         type: imageUrl ? 'image' : 'chat',
         imageUrl,
+        stickerUrl,
         replyTo,
         createdAt: Date.now(),
       };
@@ -1526,9 +1627,9 @@ function AppShell() {
   const handleSendGift = async (
     gift: GiftItem,
     recipientUid: string,
-    _recipientName: string,
+    recipientName: string,
     quantity: number
-  ): Promise<{ ok: boolean; error?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
     if (!activeRoomId) return { ok: false, error: 'لا توجد غرفة نشطة.' };
     try {
       const idempotencyKey = `gift_${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1547,7 +1648,23 @@ function AppShell() {
       for (const ev of res.events as GiftEvent[]) {
         launchCelebration(ev);
       }
-      return { ok: true };
+      const deductedAmount =
+        typeof res.deductedAmount === 'number'
+          ? res.deductedAmount
+          : hasUserUnlimitedCoins(res.sender)
+            ? 0
+            : Math.max(0, gift.price * quantity);
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.sender.coins;
+      showToast(
+        formatGiftActionSummary({
+          actionLabel: `تم إرسال ${gift.name} إلى ${recipientName}`,
+          deductedAmount,
+          remainingCoins,
+          hasUnlimitedCoins: hasUserUnlimitedCoins(res.sender),
+        })
+      );
+      return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الهدية.' };
     }
@@ -1574,9 +1691,9 @@ function AppShell() {
     gameId: string,
     gift: GiftItem,
     recipientUid: string,
-    _recipientName: string,
+    recipientName: string,
     quantity: number
-  ): Promise<{ ok: boolean; error?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
     try {
       const idempotencyKey = `mgift_${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const matchedGame =
@@ -1606,7 +1723,23 @@ function AppShell() {
       for (const ev of res.events as GiftEvent[]) {
         launchCelebration(ev);
       }
-      return { ok: true };
+      const deductedAmount =
+        typeof res.deductedAmount === 'number'
+          ? res.deductedAmount
+          : hasUserUnlimitedCoins(res.sender)
+            ? 0
+            : Math.max(0, gift.price * quantity);
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.sender.coins;
+      showToast(
+        formatGiftActionSummary({
+          actionLabel: `تم إرسال ${gift.name} إلى ${recipientName}`,
+          deductedAmount,
+          remainingCoins,
+          hasUnlimitedCoins: hasUserUnlimitedCoins(res.sender),
+        })
+      );
+      return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الهدية.' };
     }
@@ -1621,6 +1754,12 @@ function AppShell() {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'game:watch', gameId }));
       }
+      logUserAction({
+        category: 'games',
+        action: 'game_spectate',
+        title: 'مشاهدة مباراة مباشرة',
+        detail: `نوع اللعبة: ${view.game.gameType}`,
+      });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر فتح مشاهدة المباراة');
     }
@@ -1655,6 +1794,12 @@ function AppShell() {
       quantity,
       totalCoins: gift.price * quantity,
       createdAt: Date.now(),
+    });
+    logUserAction({
+      category: 'wallet',
+      action: 'gift_preview',
+      title: `معاينة هدية: ${gift.name}`,
+      detail: `القيمة: ${gift.price.toLocaleString('en-US')} عملة`,
     });
   };
 
@@ -1692,6 +1837,12 @@ function AppShell() {
       }
       verifiedRoomsRef.current.add(res.room.id);
       setShowCreateRoomModal(false);
+      logUserAction({
+        category: 'rooms',
+        action: 'room_create',
+        title: 'إنشاء غرفتك الدائمة',
+        detail: res.room.title,
+      });
       finalizeEnterRoom(res.room.id);
       return { ok: true };
     } catch (err) {
@@ -1701,7 +1852,7 @@ function AppShell() {
 
   const handleSelectOrPurchaseTheme = async (
     theme: RoomThemeItem
-  ): Promise<{ ok: boolean; error?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
     try {
       const res = await purchaseThemeApi(currentUser.uid, theme.id, activeRoomId || undefined);
       setCurrentUser(res.user);
@@ -1717,22 +1868,46 @@ function AppShell() {
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
       }
-      showToast(`تم تفعيل خلفية "${theme.name}" بنجاح`);
-      return { ok: true };
+      const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      showToast(
+        deductedAmount > 0
+          ? formatGiftActionSummary({
+              actionLabel: `تم تفعيل خلفية "${theme.name}"`,
+              deductedAmount,
+              remainingCoins,
+              hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
+            })
+          : `تم تفعيل خلفية "${theme.name}" بنجاح`
+      );
+      return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر تفعيل الخلفية.' };
     }
   };
 
-  const handlePurchaseVip = async (packageId: string): Promise<{ ok: boolean; error?: string }> => {
+  const handlePurchaseVip = async (
+    packageId: string
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
     try {
       const res = await purchaseVipApi(currentUser.uid, packageId);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
       }
-      showToast('مبارك! تم تفعيل باقة VIP بنجاح');
-      return { ok: true };
+      const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      showToast(
+        formatGiftActionSummary({
+          actionLabel: 'مبارك! تم تفعيل باقة VIP',
+          deductedAmount,
+          remainingCoins,
+          hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
+        })
+      );
+      return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الباقة.' };
     }
@@ -1740,17 +1915,67 @@ function AppShell() {
 
   const handlePurchaseThemeFromStore = async (
     themeId: string
-  ): Promise<{ ok: boolean; error?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
     try {
       const res = await purchaseThemeApi(currentUser.uid, themeId);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
       }
-      showToast('تم شراء الخلفية وإضافتها إلى مجموعتك');
-      return { ok: true };
+      const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      showToast(
+        formatGiftActionSummary({
+          actionLabel: 'تم شراء الخلفية وإضافتها إلى مجموعتك',
+          deductedAmount,
+          remainingCoins,
+          hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
+        })
+      );
+      return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الخلفية.' };
+    }
+  };
+
+  const handlePurchaseCosmetic = async (
+    itemId: string
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
+    try {
+      const res = await purchaseCosmeticApi(currentUser.uid, itemId);
+      setCurrentUser(res.user);
+      if (res.tx) {
+        setWalletTransactions((prev) => [res.tx!, ...prev]);
+      }
+      const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      showToast(
+        formatGiftActionSummary({
+          actionLabel: 'تمت إضافة العنصر إلى مجموعتك وتفعيله بنجاح',
+          deductedAmount,
+          remainingCoins,
+          hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
+        })
+      );
+      return { ok: true, deductedAmount, remainingCoins };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر إتمام الشراء.' };
+    }
+  };
+
+  const handleEquipCosmetic = async (
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+    itemId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await equipCosmeticApi(currentUser.uid, category, itemId);
+      setCurrentUser(res.user);
+      showToast(itemId ? 'تم تطبيق المظهر بنجاح' : 'تمت إزالة المظهر');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر تحديث المظهر.' };
     }
   };
 
@@ -1761,7 +1986,20 @@ function AppShell() {
       setDailyClaimed(true);
       setCurrentUser(res.user);
       setWalletTransactions((prev) => [res.tx, ...prev]);
-      showToast('تم استلام 300 عملة مكافأة يومية');
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      logUserAction({
+        category: 'wallet',
+        action: 'daily_reward',
+        title: 'استلام المكافأة اليومية',
+        detail: `إضافة 300 عملة مجانية · الرصيد: ${remainingCoins.toLocaleString('en-US')} عملة`,
+        amount: 300,
+      });
+      showToast(
+        hasUserUnlimitedCoins(res.user)
+          ? 'تم استلام المكافأة اليومية · الرصيد: ∞ بلا حدود'
+          : `تم استلام 300 عملة مكافأة يومية · رصيدك الحالي: ${remainingCoins.toLocaleString('en-US')} عملة`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تم استلام المكافأة مسبقاً');
     }
@@ -1782,6 +2020,12 @@ function AppShell() {
     try {
       const res = await sendFriendRequestApi(currentUser.uid, recipient.uid);
       setFriendships((prev) => [res.friendship, ...prev.filter((f) => f.id !== res.friendship.id)]);
+      logUserAction({
+        category: 'social',
+        action: 'friend_request',
+        title: 'إرسال طلب صداقة',
+        detail: `إلى ${recipient.displayName}`,
+      });
       showToast(`تم إرسال طلب صداقة إلى ${recipient.displayName}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر إرسال الطلب');
@@ -1805,7 +2049,8 @@ function AppShell() {
     friendUid: string,
     text: string,
     inviteRoom?: VoiceRoom | null,
-    imageUrl?: string
+    imageUrl?: string,
+    stickerUrl?: string
   ) => {
     try {
       const res = await sendDirectMessageApi(
@@ -1813,7 +2058,8 @@ function AppShell() {
         friendUid,
         text,
         inviteRoom?.id,
-        imageUrl
+        imageUrl,
+        stickerUrl
       );
       setDirectMessages((prev) => [...prev, res.message]);
     } catch (err) {
@@ -1887,6 +2133,12 @@ function AppShell() {
         setActiveOnlineGameId(null);
         setSearchingOnlineGameId(res.game.id);
       }
+      logUserAction({
+        category: 'games',
+        action: 'game_matchmake',
+        title: 'دخول مطابقة أونلاين',
+        detail: `اللعبة: ${gameType} (${res.game.players.length} لاعبين)`,
+      });
       void refreshOnlineLobby();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر بدء المطابقة الأونلاين');
@@ -1910,6 +2162,12 @@ function AppShell() {
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
       setSearchingOnlineGameId(null);
       setActiveOnlineGameId(res.game.id);
+      logUserAction({
+        category: 'games',
+        action: 'game_practice',
+        title: 'بدء جولة تدريب ضد البوت',
+        detail: `اللعبة: ${gameType}`,
+      });
       showToast('بدأت جولة تجريبية 3D ضد البوت الآن!');
       void refreshOnlineLobby();
     } catch (err) {
@@ -1934,6 +2192,12 @@ function AppShell() {
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
       setActiveOnlineGameId(null);
       setSearchingOnlineGameId(res.game.id);
+      logUserAction({
+        category: 'games',
+        action: 'game_challenge',
+        title: 'إرسال تحدي لصديق',
+        detail: `اللعبة: ${gameType}`,
+      });
       showToast('تم إرسال دعوة التحدي — بانتظار انضمام اللاعبين');
       void refreshOnlineLobby();
     } catch (err) {
@@ -1952,6 +2216,12 @@ function AppShell() {
         setActiveOnlineGameId(null);
         setSearchingOnlineGameId(res.game.id);
       }
+      logUserAction({
+        category: 'games',
+        action: 'game_join',
+        title: 'الانضمام إلى طاولة لعبة',
+        detail: `اللعبة: ${res.game.gameType}`,
+      });
       void refreshOnlineLobby();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر الانضمام للطاولة');
@@ -2000,6 +2270,12 @@ function AppShell() {
     try {
       const res = await updateProfileApi(currentUser.uid, displayName, bio);
       setCurrentUser(res.user);
+      logUserAction({
+        category: 'account',
+        action: 'profile_update',
+        title: 'تحديث بيانات الملف الشخصي',
+        detail: `الاسم: ${displayName}`,
+      });
       showToast('تم تحديث بيانات ملفك الشخصي');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر تحديث الملف الشخصي');
@@ -2062,6 +2338,15 @@ function AppShell() {
     setAuthInitialized(true);
     setActiveUid(res.user.uid);
     setActiveTab('rooms');
+    logUserAction(
+      {
+        category: 'account',
+        action: 'register',
+        title: 'إنشاء حساب جديد وتسجيل الدخول',
+        detail: email,
+      },
+      res.user.uid
+    );
     showToast('تم إنشاء الحساب وتسجيل الدخول بنجاح');
   };
 
@@ -2079,6 +2364,15 @@ function AppShell() {
     setAuthInitialized(true);
     setActiveUid(res.user.uid);
     setActiveTab('rooms');
+    logUserAction(
+      {
+        category: 'account',
+        action: 'login',
+        title: 'تسجيل الدخول بالبريد الإلكتروني',
+        detail: email,
+      },
+      res.user.uid
+    );
     showToast('تم تسجيل الدخول بنجاح');
   };
 
@@ -2146,10 +2440,21 @@ function AppShell() {
     { id: 'profile', label: 'الملف الشخصي', Icon: User, iconUrl: '/assets/games-hub/ui/nav_profile.webp' },
   ];
 
+  const refreshRecentOpponents = useCallback(() => {
+    const uid = currentUserRef.current.uid;
+    if (!uid) return;
+    void fetchRecentOpponentsApi(uid)
+      .then((res) => setRecentOpponents(res.opponents))
+      .catch(() => {});
+  }, []);
+
   const handleSelectBottomTab = (tabId: AppTab) => {
     setActiveTab(tabId);
     setShowStageScreen(false);
     setActiveChatFriendUid(null);
+    if (tabId === 'friends') {
+      refreshRecentOpponents();
+    }
     appShellRef.current?.scrollTo({ top: 0 });
   };
 
@@ -2239,6 +2544,7 @@ function AppShell() {
               );
               showToast(`تم إرسال دعوة إلى ${friend.displayName}`);
             }}
+            onVisitProfile={(uid) => setViewingProfileUid(uid)}
           />
         ) : isFullPageFriendChat && activeChatFriend ? (
           <FriendChatView
@@ -2252,10 +2558,11 @@ function AppShell() {
             }
             activeRoom={activeRoom}
             onBack={() => setActiveChatFriendUid(null)}
-            onSendMessage={(friendUid, text, inviteRoom, imageUrl) =>
-              handleSendDirectMessage(friendUid, text, inviteRoom, imageUrl)
+            onSendMessage={(friendUid, text, inviteRoom, imageUrl, stickerUrl) =>
+              handleSendDirectMessage(friendUid, text, inviteRoom, imageUrl, stickerUrl)
             }
             onJoinRoom={handleRequestEnterRoom}
+            onVisitProfile={(uid) => setViewingProfileUid(uid)}
           />
         ) : (
           <>
@@ -2377,12 +2684,15 @@ function AppShell() {
                   directMessages={directMessages}
                   rooms={rooms}
                   friendGames={friendOnlineGames}
+                  recentOpponents={recentOpponents}
+                  onRefreshRecentOpponents={refreshRecentOpponents}
                   onAcceptRequest={(id) => void handleRespondFriendRequest(id, 'accepted')}
                   onDeclineRequest={(id) => void handleRespondFriendRequest(id, 'declined')}
                   onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
                   onOpenFriendChat={(friendUid) => setActiveChatFriendUid(friendUid)}
                   onJoinRoom={handleRequestEnterRoom}
                   onSpectateGame={(gameId) => void handleSpectateGame(gameId)}
+                  onVisitProfile={(uid) => setViewingProfileUid(uid)}
                 />
               ) : activeTab === 'games' ? (
                 <GamesHubView
@@ -2412,8 +2722,12 @@ function AppShell() {
               ) : activeTab === 'store' ? (
                 <StoreView
                   currentUser={currentUser}
+                  storeCosmetics={storeCosmetics}
+                  storeThemes={storeThemes}
                   onPurchaseVip={handlePurchaseVip}
                   onPurchaseTheme={handlePurchaseThemeFromStore}
+                  onPurchaseCosmetic={handlePurchaseCosmetic}
+                  onEquipCosmetic={handleEquipCosmetic}
                 />
               ) : activeTab === 'admin' && currentUser.isAdmin ? (
                 <AdminDashboardView
@@ -2422,6 +2736,12 @@ function AppShell() {
                   onAdminTokenChange={setAdminToken}
                   onRefreshBootstrap={() => loadBootstrap(activeUid)}
                   onCatalogSynced={(nextCatalog) => setGiftCatalog(nextCatalog)}
+                  onStoreSynced={(nextCosmetics, nextThemes) => {
+                    setLiveCosmeticsCatalog(nextCosmetics);
+                    setStoreCosmetics(nextCosmetics);
+                    setLiveRoomThemesCatalog(nextThemes);
+                    setStoreThemes(nextThemes);
+                  }}
                   onPreviewGift={(gift) => handlePreviewGift(gift)}
                 />
               ) : (
@@ -2432,6 +2752,13 @@ function AppShell() {
                   isFirebaseSignedIn={isFirebaseSignedIn || isVerifiedAuthenticatedUser(currentUser, isFirebaseSignedIn)}
                   authError={authError}
                   transactions={walletTransactions}
+                  activityLog={activityEntries}
+                  notifications={notifications}
+                  onClearActivityLog={() => {
+                    clearUserActivityLog(currentUser.uid);
+                    setActivityEntries([]);
+                    showToast('تم مسح السجل المحلي');
+                  }}
                   dailyClaimed={dailyClaimed}
                   giftPreferences={giftPreferences}
                   onUpdateGiftPreferences={handleUpdateGiftPreferences}
@@ -2735,6 +3062,9 @@ function AppShell() {
                 if (typeof res.userCoins === 'number') {
                   setCurrentUser((prev) => ({ ...prev, coins: res.userCoins as number }));
                 }
+                if (res.game.status === 'finished') {
+                  refreshRecentOpponents();
+                }
                 return { ok: true };
               } catch (err) {
                 return { ok: false, error: err instanceof Error ? err.message : 'حركة غير صالحة.' };
@@ -2851,6 +3181,9 @@ function AppShell() {
                 setOnlineGames((prev) => prev.map((g) => (g.id === res.game.id ? res.game : g)));
                 if (typeof res.userCoins === 'number') {
                   setCurrentUser((prev) => ({ ...prev, coins: res.userCoins as number }));
+                }
+                if (res.game.status === 'finished') {
+                  refreshRecentOpponents();
                 }
                 return { ok: true };
               } catch (err) {
@@ -2996,6 +3329,36 @@ function AppShell() {
         notifications={notifications}
         onMarkRead={handleMarkNotificationsRead}
         onOpenRoom={(rid) => handleRequestEnterRoom(rid)}
+      />
+
+      <PublicProfileModal
+        viewer={currentUser}
+        targetUid={viewingProfileUid}
+        fallbackUser={
+          viewingProfileUid
+            ? viewingProfileUid === currentUser.uid
+              ? currentUser
+              : communityUsers.find((u) => u.uid === viewingProfileUid) ??
+                activeRoom?.listeners.find((u) => u.uid === viewingProfileUid)
+            : undefined
+        }
+        rooms={rooms}
+        friendships={friendships}
+        activeRoomId={activeRoomId}
+        onClose={() => setViewingProfileUid(null)}
+        onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
+        onAcceptFriendRequest={(fid) => void handleRespondFriendRequest(fid, 'accepted')}
+        onOpenChat={(friendUid) => {
+          setShowStageScreen(false);
+          setActiveTab('friends');
+          setActiveChatFriendUid(friendUid);
+        }}
+        onJoinRoom={(roomId) => handleRequestEnterRoom(roomId)}
+        onOpenGiftDrawer={(recipientUid) => {
+          if (activeRoomId) {
+            setGiftDrawerState({ open: true, recipientUid });
+          }
+        }}
       />
 
       {passwordPromptRoom && (

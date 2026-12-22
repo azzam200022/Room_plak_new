@@ -49,8 +49,8 @@ interface GiftDrawerModalProps {
     quantity: number,
     recipientAvatar?: string
   ) =>
-    | Promise<{ ok: boolean; error?: string }>
-    | { ok: boolean; error?: string };
+    | Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>
+    | { ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number };
   onPreviewGift?: (
     gift: GiftItem,
     recipientUid: string,
@@ -130,6 +130,7 @@ export function GiftDrawerModal({
   );
   const [quantity, setQuantity] = useState(1);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [comboBurstCount, setComboBurstCount] = useState(0);
   const [sending, setSending] = useState(false);
 
@@ -151,6 +152,7 @@ export function GiftDrawerModal({
     } else {
       setComboBurstCount(0);
       setErrorMsg('');
+      setSuccessMsg('');
       setSending(false);
     }
   }, [isOpen, initialRecipientUid, recipients, occupiedSpeakers.length, selectedRecipientUid]);
@@ -228,12 +230,23 @@ export function GiftDrawerModal({
 
   const multiplierCount = isAllSpeakers ? occupiedSpeakers.length : 1;
   const totalCost = selectedGift.price * quantity * multiplierCount;
+  const canAfford = currentUserHasUnlimitedCoins || currentUserCoins >= totalCost;
+  const remainingAfterSend = currentUserHasUnlimitedCoins
+    ? null
+    : Math.max(0, currentUserCoins - totalCost);
   const resolvedConfig = resolveGiftConfig(selectedGift, quantity);
 
   const handleConfirm = async () => {
     setErrorMsg('');
+    setSuccessMsg('');
     if (!activeRecipient) {
       setErrorMsg('لا يوجد شخص متواجد داخل الغرفة حالياً لاستلام الهدية.');
+      return;
+    }
+    if (!canAfford) {
+      setErrorMsg(
+        `رصيدك غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, currentUserCoins).toLocaleString('en-US')} عملة.`
+      );
       return;
     }
     if (sending) return;
@@ -250,6 +263,17 @@ export function GiftDrawerModal({
         setErrorMsg(res.error || 'تعذر إرسال الهدية.');
         return;
       }
+      const remValue =
+        typeof res.remainingCoins === 'number'
+          ? res.remainingCoins
+          : Math.max(0, currentUserCoins - totalCost);
+      const deductedValue =
+        typeof res.deductedAmount === 'number' ? res.deductedAmount : totalCost;
+      setSuccessMsg(
+        currentUserHasUnlimitedCoins
+          ? `تم إرسال ${selectedGift.name} ×${quantity} · رصيد المالك: ∞ بلا حدود`
+          : `تم خصم ${deductedValue.toLocaleString('en-US')} عملة · المتبقي: ${remValue.toLocaleString('en-US')} عملة`
+      );
       if (resolvedConfig.displayMode === 'combo_banner' && !isAllSpeakers) {
         setComboBurstCount((c) => c + quantity);
         return;
@@ -602,8 +626,36 @@ export function GiftDrawerModal({
           <p className="mt-1.5 text-center text-[11px] font-medium text-rose-300">{errorMsg}</p>
         )}
 
+        {successMsg && !errorMsg && (
+          <p
+            data-testid="gift-drawer-remaining-msg"
+            className="mt-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-center text-[10.5px] font-bold text-emerald-200"
+          >
+            {successMsg}
+          </p>
+        )}
+
+        {/* Live post-deduction balance preview & equal 3-way split note */}
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-amber-300/15 bg-[#150a2c]/85 px-2.5 py-1.5 text-[10px]">
+          <span className="truncate text-slate-300">
+            تقسيم متساوٍ ÷3: المستلم · صاحب الغرفة · الإدارة
+          </span>
+          <span
+            data-testid="gift-remaining-preview"
+            className={`shrink-0 font-mono-num font-extrabold ${
+              canAfford ? 'text-amber-200' : 'text-rose-300'
+            }`}
+          >
+            {currentUserHasUnlimitedCoins
+              ? 'المتبقي: ∞ بلا حدود'
+              : canAfford
+                ? `المتبقي بعد الإرسال: ${(remainingAfterSend ?? 0).toLocaleString('en-US')}`
+                : 'الرصيد غير كافٍ'}
+          </span>
+        </div>
+
         {/* Row 4: Sleek 3-Button Footer */}
-        <div className="mt-2.5 flex items-center gap-2">
+        <div className="mt-2 flex items-center gap-2">
           <button
             type="button"
             onClick={onClose}
@@ -617,9 +669,9 @@ export function GiftDrawerModal({
 
           <button
             type="button"
-            disabled={sending || !activeRecipient}
+            disabled={sending || !activeRecipient || !canAfford}
             data-testid="send-gift-confirm-btn"
-            title="تقسيم تلقائي 33% للمستلم و33% لصاحب الغرفة عند التواجد و33% لإدارة التطبيق"
+            title="تقسيم متساوٍ على 3: المستلم، صاحب الغرفة (عند تواجده)، ومدير التطبيق"
             onClick={() => void handleConfirm()}
             className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full bg-gradient-to-l from-amber-500 via-amber-400 to-yellow-300 px-4 text-xs font-extrabold text-[#120A22] shadow-[0_6px_22px_rgba(245,158,11,0.42)] hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap disabled:opacity-45"
           >

@@ -16,7 +16,7 @@ export const GIFT_SECTIONS: GiftSectionDef[] = [
 ];
 
 export const GIFTS_PER_HORIZONTAL_PAGE = 8; // 4 top + 4 bottom
-export const GIFT_SHARE_PERCENT = 33;
+export const GIFT_SHARE_PERCENT = 33.3;
 
 /**
  * تصنيف كل هدية تلقائياً حسب قيمتها بالعملات إلى 3 تصنيفات:
@@ -92,14 +92,18 @@ export interface GiftSplitBreakdown {
   roomOwnerShare: number;
   appAdminUid: string;
   appAdminShare: number;
+  totalAllocated: number;
   creditsByUid: Record<string, GiftSplitCredit>;
 }
 
 /**
- * تقسيم قيمة الهدية المرسلة بنسبة 33% لكل من:
- * 1) المستلم
- * 2) صاحب الغرفة (في حال تواجده داخل الغرفة وقت الإرسال)
- * 3) مدير التطبيق
+ * تقسيم قيمة الهدية المرسلة بالتساوي على 3 أطراف دون أي ضياع للعملات:
+ * 1) المستلم (الثلث الأول)
+ * 2) صاحب الغرفة عند تواجده داخل الغرفة وقت الإرسال (الثلث الثاني)
+ * 3) مدير التطبيق (الثلث الثالث + أي كسور متبقية لضمان التوازن المالي الكامل)
+ *
+ * في حال غياب صاحب الغرفة (أو في لعبة مستقلة بلا غرفة)، يحصل المستلم على ثلثه
+ * وتحفظ حصة الغرفة غير المستحقة لدى إدارة التطبيق ليبقى إجمالي التوزيع مطابقاً للمبلغ المخصوم.
  */
 export function calculateGiftSplit(params: {
   totalAmount: number;
@@ -108,12 +112,20 @@ export function calculateGiftSplit(params: {
   isRoomOwnerPresent: boolean;
   appAdminUid: string;
 }): GiftSplitBreakdown {
-  const safeTotal = Math.max(0, Math.floor(params.totalAmount));
-  const unitShare = Math.floor((safeTotal * GIFT_SHARE_PERCENT) / 100);
+  const safeTotal = Number.isFinite(params.totalAmount)
+    ? Math.max(0, Math.floor(params.totalAmount))
+    : 0;
+  const baseShare = Math.floor(safeTotal / 3);
+  const remainder = safeTotal - baseShare * 3;
 
-  const recipientShare = unitShare;
-  const roomOwnerShare = params.isRoomOwnerPresent && params.roomOwnerUid ? unitShare : 0;
-  const appAdminShare = params.appAdminUid ? unitShare : 0;
+  const hasPresentOwner = Boolean(params.isRoomOwnerPresent && params.roomOwnerUid);
+  const recipientShare = baseShare;
+  const roomOwnerShare = hasPresentOwner ? baseShare : 0;
+  const appAdminShare = params.appAdminUid
+    ? hasPresentOwner
+      ? baseShare + remainder
+      : safeTotal - recipientShare
+    : 0;
 
   const creditsByUid: Record<string, GiftSplitCredit> = {};
 
@@ -132,16 +144,38 @@ export function calculateGiftSplit(params: {
   }
   addCredit(params.appAdminUid, appAdminShare, 'app_admin');
 
+  const totalAllocated = Object.values(creditsByUid).reduce((sum, c) => sum + c.totalCoins, 0);
+
   return {
     totalAmount: safeTotal,
     sharePercent: GIFT_SHARE_PERCENT,
     recipientUid: params.recipientUid,
     recipientShare,
     roomOwnerUid: params.roomOwnerUid,
-    isRoomOwnerPresent: params.isRoomOwnerPresent,
+    isRoomOwnerPresent: hasPresentOwner,
     roomOwnerShare,
     appAdminUid: params.appAdminUid,
     appAdminShare,
+    totalAllocated,
     creditsByUid,
   };
+}
+
+export function formatGiftActionSummary(params: {
+  actionLabel: string;
+  deductedAmount?: number;
+  remainingCoins?: number;
+  hasUnlimitedCoins?: boolean;
+}): string {
+  if (params.hasUnlimitedCoins) {
+    return `${params.actionLabel} · الرصيد: ∞ بلا حدود`;
+  }
+  const parts = [params.actionLabel];
+  if (typeof params.deductedAmount === 'number' && params.deductedAmount > 0) {
+    parts.push(`تم خصم ${params.deductedAmount.toLocaleString('en-US')} عملة`);
+  }
+  if (typeof params.remainingCoins === 'number') {
+    parts.push(`المتبقي: ${Math.max(0, params.remainingCoins).toLocaleString('en-US')} عملة`);
+  }
+  return parts.join(' · ');
 }

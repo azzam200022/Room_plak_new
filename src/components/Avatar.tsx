@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { OwnerCrestSvg } from './OwnerEmblem';
 
 interface AvatarProps {
@@ -10,6 +11,7 @@ interface AvatarProps {
   isOnline?: boolean;
   isPrimaryOwner?: boolean;
   showOwnerBadge?: boolean;
+  avatarFrameId?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -51,42 +53,71 @@ export function Avatar({
   isOnline,
   isPrimaryOwner = false,
   showOwnerBadge = true,
+  avatarFrameId,
 }: AvatarProps) {
   const [imgError, setImgError] = useState(false);
   const showImage = Boolean(src && !imgError);
   const paletteClass = PALETTES[getPaletteIndex(name)];
+  const frameItem = findCosmeticItem(avatarFrameId);
+  const hasFrame = Boolean(frameItem && frameItem.category === 'avatar_frame' && frameItem.ringCss);
+  const framePad =
+    size === 'xs' ? 'p-[1.5px]' : size === 'sm' ? 'p-[2px]' : 'p-[2.5px]';
 
   return (
     <div className="relative inline-flex shrink-0 items-center justify-center">
       <div
-        className={`relative overflow-hidden rounded-full border transition-shadow duration-200 ${
-          isSpeaking
-            ? 'ring-2 ring-amber-300 border-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.38)]'
-            : isPrimaryOwner
-              ? 'ring-2 ring-amber-400/75 border-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.32)]'
-              : 'border-amber-100/20'
-        } ${SIZE_CLASSES[size]} flex items-center justify-center font-semibold bg-[#181430]`}
+        className={hasFrame ? `rounded-full ${framePad}` : 'contents'}
+        style={
+          hasFrame
+            ? {
+                background: frameItem!.ringCss,
+                boxShadow: isSpeaking
+                  ? '0 0 18px rgba(251,191,36,0.65)'
+                  : frameItem!.glowCss,
+              }
+            : undefined
+        }
       >
-        {showImage ? (
-          <img
-            src={src}
-            alt={name}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div
-            className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${paletteClass}`}
-          >
-            <span>{getInitials(name)}</span>
-          </div>
-        )}
+        <div
+          className={`relative overflow-hidden rounded-full border transition-shadow duration-200 ${
+            hasFrame
+              ? 'border-[#120624]/70'
+              : isSpeaking
+                ? 'ring-2 ring-amber-300 border-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.38)]'
+                : isPrimaryOwner
+                  ? 'ring-2 ring-amber-400/75 border-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.32)]'
+                  : 'border-amber-100/20'
+          } ${SIZE_CLASSES[size]} flex items-center justify-center font-semibold bg-[#181430]`}
+        >
+          {showImage ? (
+            <img
+              src={src}
+              alt={name}
+              referrerPolicy="no-referrer"
+              onError={() => setImgError(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div
+              className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${paletteClass}`}
+            >
+              <span>{getInitials(name)}</span>
+            </div>
+          )}
+        </div>
       </div>
+      {frameItem?.category === 'avatar_frame' && frameItem.frameImageUrl && (
+        <img
+          src={frameItem.frameImageUrl}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[16%] z-[5] h-[132%] w-[132%] max-w-none object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+        />
+      )}
       {typeof isOnline === 'boolean' && (
         <span
           title={isOnline ? 'متصل الآن' : 'غير متصل'}
-          className={`absolute bottom-0 left-0 h-2.5 w-2.5 rounded-full border-2 border-[#0F0D22] ${
+          className={`absolute bottom-0 left-0 z-10 h-2.5 w-2.5 rounded-full border-2 border-[#0F0D22] ${
             isOnline ? 'bg-emerald-400' : 'bg-slate-600'
           }`}
         />

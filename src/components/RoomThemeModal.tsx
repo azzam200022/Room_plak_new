@@ -11,7 +11,9 @@ interface RoomThemeModalProps {
   userCoins: number;
   isRoyalVip?: boolean;
   hasUnlimitedCoins?: boolean;
-  onSelectOrPurchaseTheme: (theme: RoomThemeItem) => Promise<{ ok: boolean; error?: string }>;
+  onSelectOrPurchaseTheme: (
+    theme: RoomThemeItem
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
 }
 
 export function RoomThemeModal({
@@ -28,6 +30,7 @@ export function RoomThemeModal({
   const [selectedId, setSelectedId] = useState(currentBackgroundId || ROOM_THEMES_CATALOG[0].id);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
   if (!isOpen) return null;
 
@@ -35,6 +38,7 @@ export function RoomThemeModal({
 
   const handleApply = async (theme: RoomThemeItem) => {
     setErrorMsg('');
+    setSuccessMsg('');
     setBusyId(theme.id);
     const res = await onSelectOrPurchaseTheme(theme);
     setBusyId(null);
@@ -43,6 +47,18 @@ export function RoomThemeModal({
       return;
     }
     setSelectedId(theme.id);
+    const deducted = res.deductedAmount ?? 0;
+    if (deducted > 0 && !hasUnlimitedCoins) {
+      const rem =
+        typeof res.remainingCoins === 'number'
+          ? res.remainingCoins
+          : Math.max(0, userCoins - deducted);
+      setSuccessMsg(
+        `تم شراء "${theme.name}" · تم خصم ${deducted.toLocaleString('en-US')} عملة · المتبقي: ${rem.toLocaleString('en-US')} عملة`
+      );
+    } else {
+      setSuccessMsg(`تم تفعيل خلفية "${theme.name}" بنجاح`);
+    }
   };
 
   return (
@@ -102,6 +118,12 @@ export function RoomThemeModal({
         {errorMsg && (
           <p className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
             {errorMsg}
+          </p>
+        )}
+
+        {successMsg && !errorMsg && (
+          <p className="mt-3 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200">
+            {successMsg}
           </p>
         )}
 

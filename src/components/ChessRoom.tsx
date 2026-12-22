@@ -214,12 +214,15 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
   const isMyMicOn = Boolean(mySeat && !mySeat.isMuted);
   const bgmMuted = audioSnap.bgmMuted;
 
-  // Subscribe to local audio manager & start royal BGM loop locally (never sent over Agora)
+  // Subscribe to local audio manager & start royal BGM loop gently after board paints (never sent over Agora)
   useEffect(() => {
     const unsub = unoAudioManager.subscribe(setAudioSnap);
-    unoAudioManager.preloadAll();
-    unoAudioManager.startBgm();
+    const startTimer = window.setTimeout(() => {
+      unoAudioManager.preloadAll();
+      unoAudioManager.startBgm();
+    }, 250);
     return () => {
+      window.clearTimeout(startTimer);
       unsub();
       unoAudioManager.stopBgm();
     };

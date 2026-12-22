@@ -1166,21 +1166,22 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
-    if (roomId) {
+    const effectiveRoomId = result.room?.id || roomId;
+    if (effectiveRoomId) {
       for (const ev of result.events ?? []) {
-        broadcastToRoom(roomId, { type: 'gift:received', roomId, giftEvent: ev });
+        broadcastToRoom(effectiveRoomId, { type: 'gift:received', roomId: effectiveRoomId, giftEvent: ev });
         if (result.targetGameId) {
           broadcastToGameViewers(
             result.targetGameId,
-            { type: 'gift:received', roomId, gameId: result.targetGameId, giftEvent: ev },
+            { type: 'gift:received', roomId: effectiveRoomId, gameId: result.targetGameId, giftEvent: ev },
             { onlyExternalSpectators: true }
           );
         }
       }
       for (const msg of result.messages ?? []) {
-        broadcastToRoom(roomId, { type: 'chat:message', roomId, message: msg });
+        broadcastToRoom(effectiveRoomId, { type: 'chat:message', roomId: effectiveRoomId, message: msg });
       }
-      emitRoomState(roomId);
+      emitRoomState(effectiveRoomId);
     } else if (result.targetGameId) {
       for (const ev of result.events ?? []) {
         broadcastToGameViewers(result.targetGameId, {
@@ -1243,10 +1244,71 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  app.post('/api/cosmetics/purchase', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { itemId } = (req.body || {}) as { itemId: string };
+    const result = sawtnaStore.purchaseCosmetic(uid, String(itemId || ''));
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/cosmetics/equip', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { category, itemId } = (req.body || {}) as {
+      category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper';
+      itemId: string;
+    };
+    const result = sawtnaStore.equipCosmetic(uid, category, String(itemId || ''));
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
   app.post('/api/notifications/read', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const notifications = sawtnaStore.markNotificationsRead(uid, req.body?.notifId);
     res.json({ ok: true, notifications });
+  });
+
+  app.get('/api/users/search', (req: Request, res: Response) => {
+    const viewerUid = getUidFromReq(req);
+    const q = String(req.query.q || '').trim().slice(0, 64);
+    const users = sawtnaStore.searchUsers(viewerUid, q);
+    res.json({ ok: true, users });
+  });
+
+  app.get('/api/friends/recent-opponents', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const opponents = sawtnaStore.getRecentOpponents(uid);
+    res.json({ ok: true, opponents });
+  });
+
+  app.get('/api/store/catalog', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(false),
+      storeThemes: sawtnaStore.getStoreThemesCatalog(false),
+    });
+  });
+
+  app.get('/api/users/:uid/public-profile', (req: Request, res: Response) => {
+    const viewerUid = getUidFromReq(req);
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid || targetUid.length > 120) {
+      res.status(400).json({ ok: false, error: 'معرّف المستخدم غير صالح.' });
+      return;
+    }
+    const profile = sawtnaStore.getPublicUserProfile(viewerUid, targetUid);
+    if (!profile) {
+      res.status(404).json({ ok: false, error: 'الملف الشخصي غير موجود.' });
+      return;
+    }
+    res.json({ ok: true, profile });
   });
 
   app.post('/api/friends/request', (req: Request, res: Response) => {
@@ -1281,13 +1343,21 @@ async function startServer(): Promise<void> {
 
   app.post('/api/direct-messages', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { friendUid, text, inviteRoomId, imageUrl } = (req.body || {}) as {
+    const { friendUid, text, inviteRoomId, imageUrl, stickerUrl } = (req.body || {}) as {
       friendUid: string;
       text: string;
       inviteRoomId?: string;
       imageUrl?: string;
+      stickerUrl?: string;
     };
-    const result = sawtnaStore.sendDirectMessage(uid, friendUid, text, inviteRoomId, imageUrl);
+    const result = sawtnaStore.sendDirectMessage(
+      uid,
+      friendUid,
+      text,
+      inviteRoomId,
+      imageUrl,
+      stickerUrl
+    );
     if (!result.ok) {
       res.status(400).json(result);
       return;
@@ -1732,6 +1802,100 @@ async function startServer(): Promise<void> {
   };
 
   app.post(
+    '/api/admin/store/cosmetics',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const result = sawtnaStore.upsertStoreCosmetic(uid, req.body || {});
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastAll({
+        type: 'store:updated',
+        storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(false),
+        storeThemes: sawtnaStore.getStoreThemesCatalog(false),
+      });
+      res.json({
+        ok: true,
+        item: result.item,
+        storeCosmetics: result.cosmetics,
+        storeThemes: sawtnaStore.getStoreThemesCatalog(true),
+      });
+    }
+  );
+
+  app.delete(
+    '/api/admin/store/cosmetics/:itemId',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const result = sawtnaStore.deleteStoreCosmetic(uid, String(req.params.itemId || ''));
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastAll({
+        type: 'store:updated',
+        storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(false),
+        storeThemes: sawtnaStore.getStoreThemesCatalog(false),
+      });
+      res.json({
+        ok: true,
+        storeCosmetics: result.cosmetics,
+        storeThemes: sawtnaStore.getStoreThemesCatalog(true),
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/store/themes',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const result = sawtnaStore.upsertStoreTheme(uid, req.body || {});
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastAll({
+        type: 'store:updated',
+        storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(false),
+        storeThemes: sawtnaStore.getStoreThemesCatalog(false),
+      });
+      res.json({
+        ok: true,
+        item: result.item,
+        storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(true),
+        storeThemes: result.themes,
+      });
+    }
+  );
+
+  app.delete(
+    '/api/admin/store/themes/:themeId',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const result = sawtnaStore.deleteStoreTheme(uid, String(req.params.themeId || ''));
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastAll({
+        type: 'store:updated',
+        storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(false),
+        storeThemes: sawtnaStore.getStoreThemesCatalog(false),
+      });
+      res.json({
+        ok: true,
+        storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(true),
+        storeThemes: result.themes,
+      });
+    }
+  );
+
+  app.post(
     '/api/admin/upload-media',
     requireVerifiedAdmin,
     async (req: Request, res: Response) => {
@@ -2151,18 +2315,20 @@ async function startServer(): Promise<void> {
           const roomId = String(msg.roomId || peer.roomId || '');
           const rawText = String(msg.text || '').trim().slice(0, 400);
           const rawImageUrl = typeof msg.imageUrl === 'string' ? msg.imageUrl.trim() : '';
-          if (!roomId || (!rawText && !rawImageUrl)) return;
+          const rawStickerUrl = typeof msg.stickerUrl === 'string' ? msg.stickerUrl.trim() : '';
+          if (!roomId || (!rawText && !rawImageUrl && !rawStickerUrl)) return;
           const saved = sawtnaStore.appendRoomMessage(roomId, {
             id: msg.id ? String(msg.id) : undefined,
             senderId: peer.user.uid,
             senderName: peer.user.displayName,
             senderAvatar: peer.user.avatarUrl,
-            text: rawText || 'صورة',
-            type: rawImageUrl ? 'image' : 'chat',
+            text: rawText || (rawStickerUrl ? 'ملصق' : 'صورة'),
+            type: rawImageUrl || rawStickerUrl ? 'image' : 'chat',
             imageUrl: rawImageUrl || undefined,
+            stickerUrl: rawStickerUrl || undefined,
             replyTo: msg.replyTo as never,
           });
-          if (rawImageUrl && !saved.imageUrl && !rawText) return;
+          if ((rawImageUrl || rawStickerUrl) && !saved.imageUrl && !saved.stickerUrl && !rawText) return;
           broadcastToRoom(roomId, {
             type: 'chat:message',
             roomId,
@@ -2262,9 +2428,41 @@ async function startServer(): Promise<void> {
   });
 
   const distPath = path.resolve(__dirname, 'dist');
+  const publicAssetsPath = path.resolve(__dirname, 'public', 'assets');
   const hasBuiltDist = fs.existsSync(path.join(distPath, 'index.html'));
   const useProdStatic =
     process.env.NODE_ENV === 'production' || (Boolean(process.env.RENDER) && hasBuiltDist);
+
+  // Fast immutable caching + transparent WebP serving for game icons, sprites, cards, and audio
+  const assetsRootForRuntime = useProdStatic ? path.join(distPath, 'assets') : publicAssetsPath;
+  app.use('/assets', (req, res, next) => {
+    const reqSubPath = decodeURIComponent((req.path || '').split('?')[0]);
+    if (!/^\/(uno|chess|games-hub|audio)\//.test(reqSubPath)) {
+      return next();
+    }
+    const safeRel = path.normalize(reqSubPath).replace(/^(\.\.(\/|\\|$))+/, '');
+    if (!safeRel.startsWith('/')) return next();
+
+    const baseFile = path.join(assetsRootForRuntime, safeRel.slice(1));
+    if (!baseFile.startsWith(assetsRootForRuntime + path.sep)) return next();
+
+    res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+
+    const acceptsWebp = String(req.headers.accept || '').includes('image/webp');
+    if (acceptsWebp && /\.png$/i.test(safeRel)) {
+      const webpCandidate = baseFile.replace(/\.png$/i, '.webp');
+      if (webpCandidate.startsWith(assetsRootForRuntime + path.sep) && fs.existsSync(webpCandidate)) {
+        res.setHeader('Content-Type', 'image/webp');
+        res.setHeader('Vary', 'Accept');
+        return res.sendFile(webpCandidate);
+      }
+    }
+
+    if (fs.existsSync(baseFile) && fs.statSync(baseFile).isFile()) {
+      return res.sendFile(baseFile);
+    }
+    return next();
+  });
 
   if (!useProdStatic) {
     const { createServer: createViteServer } = await import('vite');
@@ -2274,8 +2472,20 @@ async function startServer(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        maxAge: '7d',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

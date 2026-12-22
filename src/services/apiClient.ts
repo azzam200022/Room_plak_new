@@ -1,5 +1,7 @@
 import type {
   AppNotification,
+  CosmeticCategory,
+  CosmeticItem,
   DirectMessage,
   DominoMatchMode,
   FriendshipRecord,
@@ -8,12 +10,15 @@ import type {
   ModerationReport,
   ModeratorPermission,
   OnlineGameInvite,
+  PublicUserProfile,
+  RecentOpponent,
   RoomCategory,
   RoomGameState,
   RoomGameType,
   RoomLanguage,
   RoomMessage,
   RoomPrivacy,
+  RoomThemeItem,
   UserProfile,
   VoiceRoom,
   WalletTransaction,
@@ -53,6 +58,9 @@ export interface BootstrapResponse {
   rooms: VoiceRoom[];
   messagesByRoom: Record<string, RoomMessage[]>;
   giftCatalog: GiftItem[];
+  storeCosmetics?: CosmeticItem[];
+  storeThemes?: RoomThemeItem[];
+  recentOpponents?: RecentOpponent[];
   categories: Exclude<RoomCategory, 'الكل'>[];
   walletTransactions: WalletTransaction[];
   dailyClaimed: boolean;
@@ -219,6 +227,8 @@ export function sendGiftApi(
     events: unknown[];
     gameChatMessages?: GameChatMessage[];
     walletTransactions: WalletTransaction[];
+    deductedAmount?: number;
+    remainingCoins?: number;
   }>('/api/gifts/send', uid, {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -226,23 +236,75 @@ export function sendGiftApi(
 }
 
 export function claimDailyRewardApi(uid: string) {
-  return apiFetch<{ ok: true; user: UserProfile; tx: WalletTransaction }>('/api/wallet/daily-reward', uid, {
+  return apiFetch<{
+    ok: true;
+    user: UserProfile;
+    tx: WalletTransaction;
+    remainingCoins?: number;
+  }>('/api/wallet/daily-reward', uid, {
     method: 'POST',
   });
 }
 
 export function purchaseThemeApi(uid: string, themeId: string, roomId?: string) {
-  return apiFetch<{ ok: true; user: UserProfile; room?: VoiceRoom; tx?: WalletTransaction }>('/api/themes/purchase', uid, {
+  return apiFetch<{
+    ok: true;
+    user: UserProfile;
+    room?: VoiceRoom;
+    tx?: WalletTransaction;
+    deductedAmount?: number;
+    remainingCoins?: number;
+  }>('/api/themes/purchase', uid, {
     method: 'POST',
     body: JSON.stringify({ themeId, roomId }),
   });
 }
 
 export function purchaseVipApi(uid: string, packageId: string) {
-  return apiFetch<{ ok: true; user: UserProfile; tx?: WalletTransaction }>('/api/vip/purchase', uid, {
+  return apiFetch<{
+    ok: true;
+    user: UserProfile;
+    tx?: WalletTransaction;
+    deductedAmount?: number;
+    remainingCoins?: number;
+  }>('/api/vip/purchase', uid, {
     method: 'POST',
     body: JSON.stringify({ packageId }),
   });
+}
+
+export function purchaseCosmeticApi(uid: string, itemId: string) {
+  return apiFetch<{
+    ok: true;
+    user: UserProfile;
+    tx?: WalletTransaction;
+    deductedAmount?: number;
+    remainingCoins?: number;
+  }>('/api/cosmetics/purchase', uid, {
+    method: 'POST',
+    body: JSON.stringify({ itemId }),
+  });
+}
+
+export function equipCosmeticApi(
+  uid: string,
+  category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+  itemId: string
+) {
+  return apiFetch<{
+    ok: true;
+    user: UserProfile;
+  }>('/api/cosmetics/equip', uid, {
+    method: 'POST',
+    body: JSON.stringify({ category, itemId }),
+  });
+}
+
+export function fetchPublicProfileApi(viewerUid: string, targetUid: string) {
+  return apiFetch<{ ok: true; profile: PublicUserProfile }>(
+    `/api/users/${encodeURIComponent(targetUid)}/public-profile`,
+    viewerUid
+  );
 }
 
 export function markNotificationsReadApi(uid: string, notifId?: string) {
@@ -271,11 +333,12 @@ export function sendDirectMessageApi(
   friendUid: string,
   text: string,
   inviteRoomId?: string,
-  imageUrl?: string
+  imageUrl?: string,
+  stickerUrl?: string
 ) {
   return apiFetch<{ ok: true; message: DirectMessage }>('/api/direct-messages', uid, {
     method: 'POST',
-    body: JSON.stringify({ friendUid, text, inviteRoomId, imageUrl }),
+    body: JSON.stringify({ friendUid, text, inviteRoomId, imageUrl, stickerUrl }),
   });
 }
 
@@ -481,6 +544,8 @@ export interface AdminDashboardPayload {
   rooms: VoiceRoom[];
   categories: Exclude<RoomCategory, 'الكل'>[];
   giftCatalog: GiftItem[];
+  storeCosmetics?: CosmeticItem[];
+  storeThemes?: RoomThemeItem[];
   reports: ModerationReport[];
   games: RoomGameState[];
   auditLogs: Array<{
@@ -708,6 +773,76 @@ export function fetchAgoraSessionApi(
   return apiFetch<AgoraSessionResponse>('/api/agora/token', uid, {
     method: 'POST',
     body: JSON.stringify({ roomId, role }),
+  });
+}
+
+export function searchUsersApi(uid: string, query: string) {
+  return apiFetch<{ ok: true; users: UserProfile[] }>(
+    `/api/users/search?q=${encodeURIComponent(query)}`,
+    uid
+  );
+}
+
+export function fetchRecentOpponentsApi(uid: string) {
+  return apiFetch<{ ok: true; opponents: RecentOpponent[] }>(
+    '/api/friends/recent-opponents',
+    uid
+  );
+}
+
+export function upsertAdminCosmeticApi(
+  uid: string,
+  adminToken: string,
+  payload: Partial<CosmeticItem> & { category: CosmeticCategory; name: string; price: number }
+) {
+  return apiFetch<{
+    ok: true;
+    item: CosmeticItem;
+    storeCosmetics: CosmeticItem[];
+    storeThemes: RoomThemeItem[];
+  }>('/api/admin/store/cosmetics', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAdminCosmeticApi(uid: string, adminToken: string, itemId: string) {
+  return apiFetch<{
+    ok: true;
+    storeCosmetics: CosmeticItem[];
+    storeThemes: RoomThemeItem[];
+  }>(`/api/admin/store/cosmetics/${encodeURIComponent(itemId)}`, uid, {
+    method: 'DELETE',
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function upsertAdminThemeApi(
+  uid: string,
+  adminToken: string,
+  payload: Partial<RoomThemeItem> & { name: string; price: number }
+) {
+  return apiFetch<{
+    ok: true;
+    item: RoomThemeItem;
+    storeCosmetics: CosmeticItem[];
+    storeThemes: RoomThemeItem[];
+  }>('/api/admin/store/themes', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAdminThemeApi(uid: string, adminToken: string, themeId: string) {
+  return apiFetch<{
+    ok: true;
+    storeCosmetics: CosmeticItem[];
+    storeThemes: RoomThemeItem[];
+  }>(`/api/admin/store/themes/${encodeURIComponent(themeId)}`, uid, {
+    method: 'DELETE',
+    headers: { 'x-admin-token': adminToken },
   });
 }
 

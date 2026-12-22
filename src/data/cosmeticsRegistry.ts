@@ -1,0 +1,334 @@
+import type { CosmeticCategory, CosmeticItem } from '../types';
+
+function buildPackStickers(folder: 'power' | 'royal' | 'gold'): string[] {
+  return Array.from({ length: 12 }, (_, idx) => {
+    const num = String(idx + 1).padStart(2, '0');
+    return `/assets/stickers/${folder}/s${num}.webp`;
+  });
+}
+
+export const AVATAR_FRAMES_CATALOG: CosmeticItem[] = [
+  {
+    id: 'frame_royal_gold',
+    category: 'avatar_frame',
+    name: 'الإطار الذهبي الملكي',
+    description: 'حلقة ذهبية مصقولة بتوهج ملكي دافئ',
+    price: 800,
+    accentHex: '#F5C451',
+    ringCss: 'linear-gradient(135deg, #fff3b0 0%, #eab308 42%, #b45309 100%)',
+    glowCss: '0 0 14px rgba(245,196,81,0.65)',
+  },
+  {
+    id: 'frame_violet_aurora',
+    category: 'avatar_frame',
+    name: 'هالة الشفق البنفسجي',
+    description: 'تدرّج بنفسجي مضيء ولمسة ناعمة',
+    price: 600,
+    accentHex: '#C084FC',
+    ringCss: 'linear-gradient(135deg, #f5d0fe 0%, #a855f7 50%, #4c1d95 100%)',
+    glowCss: '0 0 14px rgba(168,85,247,0.65)',
+  },
+  {
+    id: 'frame_emerald_crown',
+    category: 'avatar_frame',
+    name: 'تاج الزمرد الفاخر',
+    description: 'زمرد متألق بلمسات ذهبية راقية',
+    price: 1200,
+    accentHex: '#34D399',
+    ringCss: 'linear-gradient(135deg, #a7f3d0 0%, #10b981 48%, #f59e0b 100%)',
+    glowCss: '0 0 15px rgba(16,185,129,0.6)',
+  },
+  {
+    id: 'frame_phoenix_fire',
+    category: 'avatar_frame',
+    name: 'لهب العنقاء الذهبي',
+    description: 'توهج ناري ذهبي فاخر للمتألقين',
+    price: 1800,
+    accentHex: '#FB923C',
+    ringCss: 'linear-gradient(135deg, #fef08a 0%, #f97316 48%, #b91c1c 100%)',
+    glowCss: '0 0 16px rgba(249,115,22,0.7)',
+  },
+  {
+    id: 'frame_diamond_star',
+    category: 'avatar_frame',
+    name: 'إطار الألماس المضيء',
+    description: 'لمعان ماسي بارد يبرز صورتك',
+    price: 2500,
+    accentHex: '#7DD3FC',
+    ringCss: 'linear-gradient(135deg, #ffffff 0%, #38bdf8 46%, #818cf8 100%)',
+    glowCss: '0 0 18px rgba(56,189,248,0.68)',
+  },
+  {
+    id: 'frame_imperial_rose',
+    category: 'avatar_frame',
+    name: 'الياقوت الإمبراطوري',
+    description: 'إطار قرمزي وذهبي بلمعة فخمة',
+    price: 3200,
+    accentHex: '#F472B6',
+    ringCss: 'linear-gradient(135deg, #fde68a 0%, #be123c 45%, #7e22ce 100%)',
+    glowCss: '0 0 18px rgba(225,29,72,0.65)',
+  },
+];
+
+export const VERIFY_BADGES_CATALOG: CosmeticItem[] = [
+  {
+    id: 'badge_verified_blue',
+    category: 'verify_badge',
+    name: 'توثيق أزرق ملكي',
+    description: 'علامة توثيق زرقاء أنيقة أمام اسمك',
+    price: 700,
+    accentHex: '#38BDF8',
+    badgeColor: '#ffffff',
+    badgeBg: 'linear-gradient(135deg, #38bdf8 0%, #2563eb 100%)',
+    badgeKind: 'check',
+  },
+  {
+    id: 'badge_verified_gold',
+    category: 'verify_badge',
+    name: 'توثيق ذهبي فاخر',
+    description: 'شارة توثيق ذهبية لامعة أمام اسمك',
+    price: 900,
+    accentHex: '#FBBF24',
+    badgeColor: '#3b1d04',
+    badgeBg: 'linear-gradient(135deg, #fef08a 0%, #f59e0b 100%)',
+    badgeKind: 'check',
+  },
+  {
+    id: 'badge_emerald_trust',
+    category: 'verify_badge',
+    name: 'درع الثقة الزمردي',
+    description: 'وسام درع أخضر يميز حضورك',
+    price: 1100,
+    accentHex: '#10B981',
+    badgeColor: '#ecfdf5',
+    badgeBg: 'linear-gradient(135deg, #34d399 0%, #059669 100%)',
+    badgeKind: 'shield',
+  },
+  {
+    id: 'badge_crown_star',
+    category: 'verify_badge',
+    name: 'تاج النجوم',
+    description: 'تاج ذهبي صغير يسبق اسمك دائماً',
+    price: 1400,
+    accentHex: '#FDE047',
+    badgeColor: '#451a03',
+    badgeBg: 'linear-gradient(135deg, #fef9c3 0%, #eab308 100%)',
+    badgeKind: 'crown',
+  },
+  {
+    id: 'badge_diamond_vip',
+    category: 'verify_badge',
+    name: 'ماسة النخبة',
+    description: 'شارة ماسية نادرة أمام الاسم',
+    price: 2000,
+    accentHex: '#A78BFA',
+    badgeColor: '#ffffff',
+    badgeBg: 'linear-gradient(135deg, #c084fc 0%, #38bdf8 100%)',
+    badgeKind: 'diamond',
+  },
+  {
+    id: 'badge_imperial_flame',
+    category: 'verify_badge',
+    name: 'وسام الأسطورة',
+    description: 'شعلة ذهبية متقدة للمشتركين المميزين',
+    price: 2800,
+    accentHex: '#FB7185',
+    badgeColor: '#fff7ed',
+    badgeBg: 'linear-gradient(135deg, #fbbf24 0%, #e11d48 100%)',
+    badgeKind: 'flame',
+  },
+];
+
+export const CHAT_FRAMES_CATALOG: CosmeticItem[] = [
+  {
+    id: 'chat_frame_gold',
+    category: 'chat_frame',
+    name: 'فقاعة ذهبية مصقولة',
+    description: 'إطار ذهبي أنيق حول رسائلك داخل الدردشة',
+    price: 700,
+    accentHex: '#F5C451',
+    bubbleBg: 'linear-gradient(135deg, rgba(64,34,12,0.92) 0%, rgba(36,18,52,0.95) 100%)',
+    bubbleBorder: '1.5px solid rgba(245,196,81,0.78)',
+    bubbleShadow: '0 0 14px rgba(245,196,81,0.22), inset 0 1px 0 rgba(255,243,190,0.28)',
+  },
+  {
+    id: 'chat_frame_royal_purple',
+    category: 'chat_frame',
+    name: 'فقاعة المخمل البنفسجي',
+    description: 'تصميم مخملي ملكي بحد لامع',
+    price: 950,
+    accentHex: '#C084FC',
+    bubbleBg: 'linear-gradient(135deg, rgba(88,28,135,0.92) 0%, rgba(42,14,78,0.96) 100%)',
+    bubbleBorder: '1.5px solid rgba(216,180,254,0.68)',
+    bubbleShadow: '0 0 14px rgba(168,85,247,0.28), inset 0 1px 0 rgba(243,232,255,0.25)',
+  },
+  {
+    id: 'chat_frame_emerald_silk',
+    category: 'chat_frame',
+    name: 'فقاعة الزمرد الحريري',
+    description: 'حد زمردي راقٍ يبرز رسائلك بوضوح',
+    price: 1200,
+    accentHex: '#34D399',
+    bubbleBg: 'linear-gradient(135deg, rgba(6,78,59,0.88) 0%, rgba(19,24,48,0.95) 100%)',
+    bubbleBorder: '1.5px solid rgba(52,211,153,0.68)',
+    bubbleShadow: '0 0 14px rgba(16,185,129,0.22), inset 0 1px 0 rgba(167,243,208,0.25)',
+  },
+  {
+    id: 'chat_frame_crimson_vip',
+    category: 'chat_frame',
+    name: 'فقاعة الياقوت الملكي',
+    description: 'عنابي ملكي مطرّز بحدود ذهبية',
+    price: 1500,
+    accentHex: '#F43F5E',
+    bubbleBg: 'linear-gradient(135deg, rgba(112,15,58,0.93) 0%, rgba(42,10,56,0.96) 100%)',
+    bubbleBorder: '1.5px solid rgba(251,191,36,0.75)',
+    bubbleShadow: '0 0 18px rgba(225,29,72,0.26), inset 0 1px 0 rgba(253,230,138,0.28)',
+  },
+  {
+    id: 'chat_frame_starlight',
+    category: 'chat_frame',
+    name: 'فقاعة ضوء النجوم',
+    description: 'تدرّج سماوي ذهبي فاخر للنخبة',
+    price: 2000,
+    accentHex: '#7DD3FC',
+    bubbleBg: 'linear-gradient(135deg, rgba(23,37,84,0.94) 0%, rgba(76,29,149,0.92) 100%)',
+    bubbleBorder: '1.5px solid rgba(125,211,252,0.78)',
+    bubbleShadow: '0 0 18px rgba(56,189,248,0.28), inset 0 1px 0 rgba(224,242,254,0.3)',
+  },
+];
+
+export const CHAT_WALLPAPERS_CATALOG: CosmeticItem[] = [
+  {
+    id: 'chat_wp_royal_nebula',
+    category: 'chat_wallpaper',
+    name: 'سديم القصر البنفسجي',
+    description: 'خلفية بنفسجية عميقة مع هالات ضوئية ناعمة',
+    price: 600,
+    accentHex: '#C084FC',
+    wallpaperCss:
+      'radial-gradient(circle at 20% 20%, rgba(168,85,247,0.28), transparent 45%), radial-gradient(circle at 80% 80%, rgba(245,196,81,0.18), transparent 48%), linear-gradient(180deg, rgba(32,12,64,0.88) 0%, rgba(16,6,34,0.94) 100%)',
+  },
+  {
+    id: 'chat_wp_golden_velvet',
+    category: 'chat_wallpaper',
+    name: 'مخمل الليل الذهبي',
+    description: 'دفء ذهبي مخملي يليق بالمحادثات الخاصة',
+    price: 1000,
+    accentHex: '#FBBF24',
+    wallpaperCss:
+      'radial-gradient(ellipse at 50% 10%, rgba(245,158,11,0.26), transparent 55%), radial-gradient(ellipse at 20% 90%, rgba(139,92,246,0.22), transparent 50%), linear-gradient(180deg, rgba(38,16,32,0.9) 0%, rgba(18,7,32,0.95) 100%)',
+  },
+  {
+    id: 'chat_wp_lounge_night',
+    category: 'chat_wallpaper',
+    name: 'سهرة الأضواء الدافئة',
+    description: 'صورة خلفية دافئة ومريحة لقراءة الدردشة',
+    price: 1400,
+    accentHex: '#FB923C',
+    imageUrl: '/src/assets/images/room_cover_lounge_1796810341490.jpg',
+  },
+  {
+    id: 'chat_wp_oud_royal',
+    category: 'chat_wallpaper',
+    name: 'ليالي العود الملكية',
+    description: 'أجواء موسيقية فاخرة داخل شاشة المحادثة',
+    price: 1400,
+    accentHex: '#F5C451',
+    imageUrl: '/src/assets/images/room_cover_music_1796807836224.jpg',
+  },
+  {
+    id: 'chat_wp_imperial_palace',
+    category: 'chat_wallpaper',
+    name: 'القصر الإمبراطوري',
+    description: 'صورة خلفية فخمة بتأثير قصر ملكي',
+    price: 2200,
+    accentHex: '#FDE047',
+    imageUrl: '/src/assets/images/room_cover_podcast_1796810341888.jpg',
+  },
+];
+
+export const STICKER_PACKS_CATALOG: CosmeticItem[] = [
+  {
+    id: 'sticker_power_purple',
+    category: 'sticker_pack',
+    name: 'باقة القوة البنفسجية',
+    description: '12 ملصقاً حصرياً بشخصية النجم القوي بالنظارات الذهبية',
+    price: 500,
+    accentHex: '#A855F7',
+    imageUrl: '/assets/stickers/power/s01.webp',
+    stickers: buildPackStickers('power'),
+  },
+  {
+    id: 'sticker_royal_crown',
+    category: 'sticker_pack',
+    name: 'باقة التاج الملكي',
+    description: '12 ملصقاً ملكياً متوّجاً لتعابير الضحك والاحتفال',
+    price: 800,
+    accentHex: '#C084FC',
+    imageUrl: '/assets/stickers/royal/s01.webp',
+    stickers: buildPackStickers('royal'),
+  },
+  {
+    id: 'sticker_golden_legend',
+    category: 'sticker_pack',
+    name: 'باقة الأسطورة الذهبية',
+    description: '12 ملصقاً نارياً ذهبياً بتاج أسطوري وتعابير قوية',
+    price: 1200,
+    accentHex: '#F5C451',
+    imageUrl: '/assets/stickers/gold/s01.webp',
+    stickers: buildPackStickers('gold'),
+  },
+];
+
+export const ALL_COSMETICS_CATALOG: CosmeticItem[] = [
+  ...AVATAR_FRAMES_CATALOG,
+  ...VERIFY_BADGES_CATALOG,
+  ...CHAT_FRAMES_CATALOG,
+  ...CHAT_WALLPAPERS_CATALOG,
+  ...STICKER_PACKS_CATALOG,
+];
+
+let liveCosmeticsCatalog: CosmeticItem[] = ALL_COSMETICS_CATALOG;
+
+export function setLiveCosmeticsCatalog(items: CosmeticItem[]): void {
+  if (Array.isArray(items) && items.length > 0) {
+    liveCosmeticsCatalog = items;
+  }
+}
+
+export function getLiveCosmeticsCatalog(): CosmeticItem[] {
+  return liveCosmeticsCatalog;
+}
+
+export function findCosmeticItem(itemId?: string | null): CosmeticItem | undefined {
+  if (!itemId) return undefined;
+  return (
+    liveCosmeticsCatalog.find((item) => item.id === itemId) ??
+    ALL_COSMETICS_CATALOG.find((item) => item.id === itemId)
+  );
+}
+
+export function getCosmeticsByCategory(category: CosmeticCategory): CosmeticItem[] {
+  return liveCosmeticsCatalog.filter((item) => item.category === category && item.enabled !== false);
+}
+
+export function isValidStickerAssetUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (/^\/assets\/stickers\/(power|royal|gold)\/s(0[1-9]|1[0-2])\.webp$/.test(trimmed)) {
+    return true;
+  }
+  if (/^\/uploads\/(gifts|rooms|chat|store)\/[a-zA-Z0-9_.\-]+\.(png|jpg|jpeg|webp|gif)$/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+export function getUserOwnedStickerPacks(ownedCosmetics?: string[], isPrimaryOwner?: boolean): CosmeticItem[] {
+  const packs = liveCosmeticsCatalog.filter(
+    (item) => item.category === 'sticker_pack' && item.enabled !== false
+  );
+  if (isPrimaryOwner) return packs;
+  const owned = new Set(ownedCosmetics ?? []);
+  return packs.filter((pack) => owned.has(pack.id));
+}

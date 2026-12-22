@@ -36,6 +36,7 @@ import {
 import { resolveGiftSectionByValue } from '../utils/giftCatalogUtils';
 import { Avatar } from './Avatar';
 import { GiftSvg, GiftTierLabel } from './GiftArtwork';
+import { AdminStoreManager } from './AdminStoreManager';
 import { OwnerEmblem } from './OwnerEmblem';
 import { formatUserCoins, PRIMARY_OWNER_EMAIL } from '../utils/ownerPrivileges';
 import { auth } from '../firebase';
@@ -63,10 +64,14 @@ interface AdminDashboardViewProps {
   onAdminTokenChange: (token: string) => void;
   onRefreshBootstrap: () => Promise<void>;
   onCatalogSynced?: (catalog: GiftItem[]) => void;
+  onStoreSynced?: (
+    cosmetics: import('../types').CosmeticItem[],
+    themes: import('../types').RoomThemeItem[]
+  ) => void;
   onPreviewGift?: (gift: GiftItem) => void;
 }
 
-type AdminTab = 'stats' | 'users' | 'rooms' | 'gifts' | 'reports' | 'games';
+type AdminTab = 'stats' | 'users' | 'rooms' | 'gifts' | 'store' | 'reports' | 'games';
 type UserFilter = 'all' | 'vip' | 'banned' | 'admins';
 type RoomFilter = 'all' | 'live' | 'ended' | 'featured';
 type GiftFilter = 'all' | 'classic' | 'featured' | 'royal';
@@ -89,6 +94,7 @@ export function AdminDashboardView({
   onAdminTokenChange,
   onRefreshBootstrap,
   onCatalogSynced,
+  onStoreSynced,
   onPreviewGift,
 }: AdminDashboardViewProps) {
   const [tab, setTab] = useState<AdminTab>('stats');
@@ -598,6 +604,7 @@ export function AdminDashboardView({
             { id: 'users', label: 'المستخدمون' },
             { id: 'rooms', label: 'الغرف' },
             { id: 'gifts', label: 'الهدايا' },
+            { id: 'store', label: 'المتجر' },
             { id: 'reports', label: 'البلاغات' },
             { id: 'games', label: 'الألعاب والسجل' },
           ].map((t) => (
@@ -1599,6 +1606,20 @@ export function AdminDashboardView({
             );
           })}
         </div>
+      ) : tab === 'store' ? (
+        <AdminStoreManager
+          actorUid={currentUser.uid}
+          adminToken={adminToken}
+          storeCosmetics={dash?.storeCosmetics ?? []}
+          storeThemes={dash?.storeThemes ?? []}
+          onUpdated={(cosmetics, themes, message) => {
+            setDash((prev) =>
+              prev ? { ...prev, storeCosmetics: cosmetics, storeThemes: themes } : prev
+            );
+            setNotice(message);
+            onStoreSynced?.(cosmetics, themes);
+          }}
+        />
       ) : tab === 'reports' ? (
         <div className="space-y-2.5">
           <div className="grid grid-cols-4 gap-1 rounded-2xl border border-white/10 bg-[#0E0B1D] p-1">

@@ -30,7 +30,19 @@ test('paginateGiftsHorizontal splits each of the 3 sections into pages of 8 (4 t
   }
 });
 
-test('calculateGiftSplit allocates 33% to recipient, 33% to room owner when present, and 33% to app admin', () => {
+test('calculateGiftSplit divides evenly by 3 with zero leaked coins when room owner is present', () => {
+  const splitEven = calculateGiftSplit({
+    totalAmount: 900,
+    recipientUid: 'user_recipient',
+    roomOwnerUid: 'user_owner',
+    isRoomOwnerPresent: true,
+    appAdminUid: 'admin_zzam',
+  });
+  assert.equal(splitEven.recipientShare, 300);
+  assert.equal(splitEven.roomOwnerShare, 300);
+  assert.equal(splitEven.appAdminShare, 300);
+  assert.equal(splitEven.totalAllocated, 900);
+
   const splitPresent = calculateGiftSplit({
     totalAmount: 1000,
     recipientUid: 'user_recipient',
@@ -39,15 +51,16 @@ test('calculateGiftSplit allocates 33% to recipient, 33% to room owner when pres
     appAdminUid: 'admin_zzam',
   });
 
-  assert.equal(splitPresent.recipientShare, 330);
-  assert.equal(splitPresent.roomOwnerShare, 330);
-  assert.equal(splitPresent.appAdminShare, 330);
-  assert.equal(splitPresent.creditsByUid.user_recipient.totalCoins, 330);
-  assert.equal(splitPresent.creditsByUid.user_owner.totalCoins, 330);
-  assert.equal(splitPresent.creditsByUid.admin_zzam.totalCoins, 330);
+  assert.equal(splitPresent.recipientShare, 333);
+  assert.equal(splitPresent.roomOwnerShare, 333);
+  assert.equal(splitPresent.appAdminShare, 334);
+  assert.equal(splitPresent.totalAllocated, 1000);
+  assert.equal(splitPresent.creditsByUid.user_recipient.totalCoins, 333);
+  assert.equal(splitPresent.creditsByUid.user_owner.totalCoins, 333);
+  assert.equal(splitPresent.creditsByUid.admin_zzam.totalCoins, 334);
 });
 
-test('calculateGiftSplit omits room owner share when room owner is absent', () => {
+test('calculateGiftSplit omits room owner share when room owner is absent and conserves total coins', () => {
   const splitAbsent = calculateGiftSplit({
     totalAmount: 1000,
     recipientUid: 'user_recipient',
@@ -56,12 +69,13 @@ test('calculateGiftSplit omits room owner share when room owner is absent', () =
     appAdminUid: 'admin_zzam',
   });
 
-  assert.equal(splitAbsent.recipientShare, 330);
+  assert.equal(splitAbsent.recipientShare, 333);
   assert.equal(splitAbsent.roomOwnerShare, 0);
-  assert.equal(splitAbsent.appAdminShare, 330);
+  assert.equal(splitAbsent.appAdminShare, 667);
+  assert.equal(splitAbsent.totalAllocated, 1000);
   assert.equal(splitAbsent.creditsByUid.user_owner, undefined);
-  assert.equal(splitAbsent.creditsByUid.user_recipient.totalCoins, 330);
-  assert.equal(splitAbsent.creditsByUid.admin_zzam.totalCoins, 330);
+  assert.equal(splitAbsent.creditsByUid.user_recipient.totalCoins, 333);
+  assert.equal(splitAbsent.creditsByUid.admin_zzam.totalCoins, 667);
 });
 
 test('calculateGiftSplit stacks roles cleanly when recipient is also the present room owner', () => {
@@ -73,9 +87,10 @@ test('calculateGiftSplit stacks roles cleanly when recipient is also the present
     appAdminUid: 'admin_zzam',
   });
 
-  assert.equal(splitHostAsRecipient.creditsByUid.user_owner.totalCoins, 660);
+  assert.equal(splitHostAsRecipient.creditsByUid.user_owner.totalCoins, 666);
   assert.deepEqual(splitHostAsRecipient.creditsByUid.user_owner.roles, ['recipient', 'room_owner']);
-  assert.equal(splitHostAsRecipient.creditsByUid.admin_zzam.totalCoins, 330);
+  assert.equal(splitHostAsRecipient.creditsByUid.admin_zzam.totalCoins, 334);
+  assert.equal(splitHostAsRecipient.totalAllocated, 1000);
 });
 
 test('isUserPresentInRoom returns true only when user is seated, listening, or actively inside the room', () => {

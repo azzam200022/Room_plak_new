@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Eye,
@@ -97,6 +97,49 @@ function getGameTitle(type: RoomGameType): string {
   return HUB_GAMES.find((g) => g.type === type)?.title ?? 'لعبة 3D';
 }
 
+const GAME_PREFETCH_URLS: Partial<Record<RoomGameType, string[]>> = {
+  uno: [
+    '/assets/uno/ui_v3/table_royal_v3.webp',
+    '/assets/uno/ui_v3/color_ring_v3.png',
+    '/assets/uno/ui_v3/deck_stack_v3.png',
+    '/assets/uno/ui_v3/frame_crown_v3.png',
+    '/assets/uno/ui_v3/frame_normal_v3.png',
+    '/assets/uno/ui_v3/btn_uno_v3.png',
+    '/assets/uno/ui_v3/btn_draw_v3.png',
+    '/assets/uno/cards/card_back.png',
+    '/assets/uno/cards/blank_red.png',
+    '/assets/uno/cards/blank_blue.png',
+    '/assets/uno/cards/blank_green.png',
+    '/assets/uno/cards/blank_yellow.png',
+  ],
+  chess: [
+    '/assets/chess/pieces/wK.png',
+    '/assets/chess/pieces/wQ.png',
+    '/assets/chess/pieces/wR.png',
+    '/assets/chess/pieces/wB.png',
+    '/assets/chess/pieces/wN.png',
+    '/assets/chess/pieces/wP.png',
+    '/assets/chess/pieces/bK.png',
+    '/assets/chess/pieces/bQ.png',
+    '/assets/chess/pieces/bR.png',
+    '/assets/chess/pieces/bB.png',
+    '/assets/chess/pieces/bN.png',
+    '/assets/chess/pieces/bP.png',
+  ],
+};
+
+function prefetchGameImages(gameType: RoomGameType, doneSet: Set<RoomGameType>): void {
+  if (typeof window === 'undefined' || doneSet.has(gameType)) return;
+  const urls = GAME_PREFETCH_URLS[gameType];
+  if (!urls || urls.length === 0) return;
+  doneSet.add(gameType);
+  for (const url of urls) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+  }
+}
+
 export function GamesHubView({
   currentUser,
   friends,
@@ -150,7 +193,28 @@ export function GamesHubView({
     [selectedGameType]
   );
 
+  const prefetchedRef = useRef<Set<RoomGameType>>(new Set());
+
+  // Gently prewarm Uno & Chess sprites when idle inside Games Hub so entering a game feels instant
+  useEffect(() => {
+    const warm = () => {
+      prefetchGameImages('uno', prefetchedRef.current);
+      prefetchGameImages('chess', prefetchedRef.current);
+    };
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(warm, { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warm, 500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const openDetails = (gameType: RoomGameType) => {
+    prefetchGameImages(gameType, prefetchedRef.current);
     gameSoundFx.unlock();
     gameSoundFx.playUiTap();
     setSelectedGameType(gameType);
@@ -188,6 +252,8 @@ export function GamesHubView({
               role="button"
               tabIndex={0}
               data-testid={`game-card-${g.type}`}
+              onPointerEnter={() => prefetchGameImages(g.type, prefetchedRef.current)}
+              onFocus={() => prefetchGameImages(g.type, prefetchedRef.current)}
               onClick={() => openDetails(g.type)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -232,6 +298,9 @@ export function GamesHubView({
                 <img
                   src={g.iconUrl}
                   alt={g.title}
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
                   className="max-h-[168px] h-full w-full max-w-[94%] object-contain drop-shadow-[0_14px_20px_rgba(4,2,14,0.82)] transition-transform duration-200 group-hover:scale-105"
                   draggable={false}
                 />

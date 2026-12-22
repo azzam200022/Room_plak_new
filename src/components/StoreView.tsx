@@ -1,31 +1,193 @@
 import { useState } from 'react';
-import { Check, Crown, Palette } from 'lucide-react';
-import type { UserProfile } from '../types';
-import { ROOM_THEMES_CATALOG, VIP_PACKAGES } from '../data/themesRegistry';
+import {
+  BadgeCheck,
+  Check,
+  Crown,
+  Image as ImageIcon,
+  MessageSquare,
+  Palette,
+  Sparkles,
+  Sticker,
+} from 'lucide-react';
+import type { CosmeticCategory, CosmeticItem, RoomThemeItem, UserProfile } from '../types';
+import { getLiveRoomThemesCatalog, VIP_PACKAGES } from '../data/themesRegistry';
+import { getCosmeticsByCategory } from '../data/cosmeticsRegistry';
 import { formatUserCoins, isUserPrimaryOwner } from '../utils/ownerPrivileges';
+import { Avatar } from './Avatar';
+import { UserVerifyBadge } from './CosmeticVisuals';
 import { OwnerEmblem } from './OwnerEmblem';
+import { VipEntryBanner } from './VipEntryBanner';
 
 interface StoreViewProps {
   currentUser: UserProfile;
-  onPurchaseVip: (packageId: string) => Promise<{ ok: boolean; error?: string }>;
-  onPurchaseTheme: (themeId: string) => Promise<{ ok: boolean; error?: string }>;
+  storeCosmetics?: CosmeticItem[];
+  storeThemes?: RoomThemeItem[];
+  onPurchaseVip: (
+    packageId: string
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
+  onPurchaseTheme: (
+    themeId: string
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
+  onPurchaseCosmetic: (
+    itemId: string
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
+  onEquipCosmetic: (
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+    itemId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
-type StoreTab = 'vip' | 'themes';
+type StoreTab =
+  | 'vip'
+  | 'frames'
+  | 'badges'
+  | 'chat_frames'
+  | 'chat_wallpapers'
+  | 'stickers'
+  | 'themes';
+
+const STORE_TABS: Array<{ id: StoreTab; label: string; icon: typeof Crown }> = [
+  { id: 'vip', label: 'VIP', icon: Crown },
+  { id: 'frames', label: 'إطارات الصور', icon: Sparkles },
+  { id: 'badges', label: 'التوثيق', icon: BadgeCheck },
+  { id: 'chat_frames', label: 'إطارات الدردشة', icon: MessageSquare },
+  { id: 'chat_wallpapers', label: 'خلفية الدردشة', icon: ImageIcon },
+  { id: 'stickers', label: 'الملصقات', icon: Sticker },
+  { id: 'themes', label: 'خلفية الغرف', icon: Palette },
+];
 
 export function StoreView({
   currentUser,
+  storeCosmetics,
+  storeThemes,
   onPurchaseVip,
   onPurchaseTheme,
+  onPurchaseCosmetic,
+  onEquipCosmetic,
 }: StoreViewProps) {
   const [subTab, setSubTab] = useState<StoreTab>('vip');
   const [statusMsg, setStatusMsg] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const ownedSet = new Set(currentUser.ownedThemes ?? []);
+  const ownedThemeSet = new Set(currentUser.ownedThemes ?? []);
+  const ownedCosmeticSet = new Set(currentUser.ownedCosmetics ?? []);
+  const isUnlimited = isUserPrimaryOwner(currentUser);
+  const isRoyalVip = currentUser.vipTier === 'royal' || isUnlimited;
+
+  const liveSourceCosmetics = storeCosmetics;
+  const pickLiveCategory = (cat: CosmeticCategory): CosmeticItem[] => {
+    if (liveSourceCosmetics && liveSourceCosmetics.length > 0) {
+      return liveSourceCosmetics.filter((c) => c.category === cat && c.enabled !== false);
+    }
+    return getCosmeticsByCategory(cat);
+  };
+  const liveFrames = pickLiveCategory('avatar_frame');
+  const liveBadges = pickLiveCategory('verify_badge');
+  const liveChatFrames = pickLiveCategory('chat_frame');
+  const liveChatWallpapers = pickLiveCategory('chat_wallpaper');
+  const liveStickerPacks = pickLiveCategory('sticker_pack');
+  const liveThemes =
+    storeThemes && storeThemes.length > 0
+      ? storeThemes.filter((t) => t.enabled !== false)
+      : getLiveRoomThemesCatalog().filter((t) => t.enabled !== false);
+
+  const getEquippedForCategory = (cat: CosmeticCategory): string | undefined => {
+    if (cat === 'avatar_frame') return currentUser.equippedAvatarFrame;
+    if (cat === 'verify_badge') return currentUser.equippedVerifyBadge;
+    if (cat === 'chat_frame') return currentUser.equippedChatFrame;
+    if (cat === 'chat_wallpaper') return currentUser.equippedChatWallpaper;
+    return undefined;
+  };
+
+  const handleBuyOrEquip = async (item: CosmeticItem) => {
+    const owned = isUnlimited || ownedCosmeticSet.has(item.id);
+    const equippable = item.category !== 'sticker_pack';
+    const equippedId = getEquippedForCategory(item.category);
+    const isEquipped = equippable && equippedId === item.id;
+
+    setBusyId(item.id);
+    try {
+      if (owned) {
+        if (item.category === 'sticker_pack') return;
+        const nextId = isEquipped ? '' : item.id;
+        const res = await onEquipCosmetic(item.category, nextId);
+        if (!res.ok) {
+          setStatusMsg(res.error || 'تعذر تحديث التفعيل.');
+          return;
+        }
+        setStatusMsg(nextId ? `تم تفعيل "${item.name}" لحسابك` : `تم إزالة "${item.name}"`);
+        return;
+      }
+
+      const res = await onPurchaseCosmetic(item.id);
+      if (!res.ok) {
+        setStatusMsg(res.error || 'تعذر إتمام الشراء.');
+        return;
+      }
+      const remCoins =
+        typeof res.remainingCoins === 'number'
+          ? res.remainingCoins
+          : Math.max(0, currentUser.coins - item.price);
+      setStatusMsg(
+        isUnlimited
+          ? `تم الحصول على "${item.name}" · الرصيد: ∞ بلا حدود`
+          : `تم شراء "${item.name}" · تم خصم ${(res.deductedAmount ?? item.price).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const renderCosmeticFooter = (item: CosmeticItem) => {
+    const owned = isUnlimited || ownedCosmeticSet.has(item.id);
+    const equippable = item.category !== 'sticker_pack';
+    const isEquipped = equippable && getEquippedForCategory(item.category) === item.id;
+    const canAfford = isUnlimited || owned || currentUser.coins >= item.price;
+    const remainingAfter = Math.max(0, currentUser.coins - item.price);
+
+    return (
+      <div className="mt-2.5 flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2 text-[10.5px]">
+          <span className="font-mono-num font-bold text-amber-300">
+            {item.price.toLocaleString('en-US')} عملة
+          </span>
+          {!owned && !isUnlimited && (
+            <span className={`font-mono-num truncate text-[10px] ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
+              {canAfford ? `المتبقي: ${remainingAfter.toLocaleString('en-US')}` : 'غير كافٍ'}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={busyId === item.id || (!owned && !canAfford) || (owned && !equippable)}
+          onClick={() => void handleBuyOrEquip(item)}
+          className={`min-h-[34px] w-full rounded-xl text-[11px] font-extrabold transition-colors disabled:opacity-55 ${
+            isEquipped
+              ? 'border border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+              : owned
+                ? equippable
+                  ? 'luxe-violet-btn text-white'
+                  : 'bg-emerald-500/20 text-emerald-300 cursor-default'
+                : 'luxe-gold-btn'
+          }`}
+        >
+          {busyId === item.id
+            ? 'جاري...'
+            : isEquipped
+              ? 'مفعّل (اضغط للإزالة)'
+              : owned
+                ? equippable
+                  ? 'تفعيل'
+                  : 'مملوكة ✓'
+                : 'شراء وتفعيل'}
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4" data-testid="store-view">
-      {/* Store Banner */}
+      {/* Store Header & Category Strip */}
       <section className="studio-panel relative overflow-hidden rounded-3xl p-4">
         <div
           aria-hidden="true"
@@ -35,10 +197,10 @@ export function StoreView({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="font-display text-lg font-extrabold text-white">متجر صَوتنا الملكي</h1>
-              {isUserPrimaryOwner(currentUser) && <OwnerEmblem variant="mark" />}
+              {isUnlimited && <OwnerEmblem variant="mark" />}
             </div>
             <p className="mt-0.5 text-[11px] text-slate-300">
-              عضويات VIP وخلفيات الغرف الفاخرة
+              VIP، إطارات، توثيق، خلفيات دردشة وغرف، وملصقات حصرية
             </p>
           </div>
           <div className="rounded-2xl border border-amber-400/35 bg-[#161230] px-3 py-2 text-center shrink-0">
@@ -49,25 +211,31 @@ export function StoreView({
           </div>
         </div>
 
-        <div className="relative mt-3 grid grid-cols-2 gap-1.5 rounded-2xl bg-[#0D0A1D] p-1">
-          <button
-            type="button"
-            onClick={() => setSubTab('vip')}
-            className={`min-h-[36px] rounded-xl text-xs font-bold transition-colors ${
-              subTab === 'vip' ? 'luxe-gold-btn' : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            باقات VIP
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('themes')}
-            className={`min-h-[36px] rounded-xl text-xs font-bold transition-colors ${
-              subTab === 'themes' ? 'luxe-gold-btn' : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            خلفيات الغرف
-          </button>
+        {/* Scrollable Luxury Sub-Tabs */}
+        <div className="relative mt-3 flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+          {STORE_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`store-tab-${tab.id}`}
+                onClick={() => {
+                  setSubTab(tab.id);
+                  setStatusMsg('');
+                }}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[11px] font-bold transition-all ${
+                  active
+                    ? 'luxe-gold-btn shadow-[0_4px_14px_rgba(245,196,76,0.35)]'
+                    : 'border border-white/10 bg-[#12062a]/90 text-slate-200 hover:border-amber-300/35'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -77,15 +245,27 @@ export function StoreView({
         </div>
       )}
 
+      {/* 1. VIP Subscriptions with animated room entry banners */}
       {subTab === 'vip' && (
         <div className="space-y-3">
-          {VIP_PACKAGES.map((pkg) => {
+          {VIP_PACKAGES.map((pkg, idx) => {
             const isOwned = currentUser.vipTier === pkg.tier;
+            const tierRank: Record<string, number> = { none: 0, silver: 1, gold: 2, royal: 3 };
+            const currentRank = isUnlimited ? 3 : tierRank[currentUser.vipTier || 'none'] ?? 0;
+            const pkgRank = tierRank[pkg.tier] ?? 1;
+            const isHigherOwned = !isOwned && currentRank > pkgRank;
+            const canAfford = isUnlimited || currentUser.coins >= pkg.priceCoins;
+            const remainingAfter = Math.max(0, currentUser.coins - pkg.priceCoins);
             return (
               <div
                 key={pkg.id}
+                data-testid={`vip-package-card-${pkg.tier}`}
                 className={`studio-panel rounded-3xl p-4 transition-all ${
-                  isOwned ? 'border-amber-300/70' : ''
+                  isOwned
+                    ? 'border-amber-300/70 shadow-[0_0_24px_rgba(245,196,76,0.16)]'
+                    : pkg.tier === 'royal'
+                      ? 'border-amber-300/40'
+                      : ''
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -97,32 +277,70 @@ export function StoreView({
                       <Crown className="h-5 w-5" aria-hidden="true" />
                     </span>
                     <div>
-                      <h2 className="font-display text-sm font-extrabold text-white">{pkg.name}</h2>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h2 className="font-display text-sm font-extrabold text-white">{pkg.name}</h2>
+                        <span className="rounded-md border border-amber-300/25 bg-amber-400/10 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-200">
+                          المستوى {idx + 1}
+                        </span>
+                      </div>
                       <p className="text-xs font-bold text-amber-300">
                         <span className="font-mono-num">{pkg.priceCoins.toLocaleString('en-US')}</span> عملة
                       </p>
+                      {!isOwned && !isUnlimited && (
+                        <p className={`text-[10px] font-mono-num ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
+                          {canAfford
+                            ? `المتبقي بعد التفعيل: ${remainingAfter.toLocaleString('en-US')} عملة`
+                            : 'الرصيد غير كافٍ للتفعيل'}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   <button
                     type="button"
-                    disabled={isOwned}
+                    disabled={isOwned || (!canAfford && !isUnlimited)}
                     onClick={async () => {
                       const res = await onPurchaseVip(pkg.id);
+                      if (!res.ok) {
+                        setStatusMsg(res.error || 'تعذر تفعيل الباقة.');
+                        return;
+                      }
+                      const remCoins =
+                        typeof res.remainingCoins === 'number'
+                          ? res.remainingCoins
+                          : Math.max(0, currentUser.coins - pkg.priceCoins);
                       setStatusMsg(
-                        res.ok
-                          ? `تم تفعيل ${pkg.name} لحسابك بنجاح!`
-                          : res.error || 'تعذر تفعيل الباقة.'
+                        isUnlimited
+                          ? `تم تفعيل ${pkg.name} لحسابك! الرصيد: ∞ بلا حدود`
+                          : `تم تفعيل ${pkg.name} · تم خصم ${(res.deductedAmount ?? pkg.priceCoins).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
                       );
                     }}
-                    className={`min-h-[36px] rounded-xl px-3.5 text-xs font-extrabold ${
+                    className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-extrabold disabled:opacity-55 ${
                       isOwned
                         ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
-                        : 'luxe-gold-btn'
+                        : isHigherOwned
+                          ? 'border border-white/15 bg-white/10 text-slate-200'
+                          : 'luxe-gold-btn'
                     }`}
                   >
-                    {isOwned ? 'مفعّلة' : 'تفعيل'}
+                    {isOwned ? 'مفعّلة' : isHigherOwned ? 'اختيار' : 'تفعيل'}
                   </button>
+                </div>
+
+                {/* Live Animated Preview of the Unlocked Room Entry Banner */}
+                <div className="mt-3 rounded-2xl border border-amber-300/18 bg-[#160730]/90 px-2.5 py-2.5">
+                  <p className="mb-1.5 text-[10px] font-bold text-amber-200/85">
+                    معاينة حركة إشعار دخول الغرفة المرفق بهذه الباقة:
+                  </p>
+                  <div className="mx-auto max-w-[330px]">
+                    <VipEntryBanner
+                      tier={pkg.tier}
+                      displayName={currentUser.displayName}
+                      avatarUrl={currentUser.avatarUrl}
+                      level={currentUser.level}
+                      compact
+                    />
+                  </div>
                 </div>
 
                 <ul className="mt-3 space-y-1.5 border-t border-white/10 pt-3">
@@ -139,10 +357,155 @@ export function StoreView({
         </div>
       )}
 
+      {/* 2. Avatar Frames */}
+      {subTab === 'frames' && (
+        <div className="grid grid-cols-2 gap-3" data-testid="store-frames-grid">
+          {liveFrames.map((item) => (
+            <div key={item.id} className="studio-card flex flex-col rounded-2xl p-3">
+              <div className="flex flex-col items-center py-2">
+                <Avatar
+                  src={currentUser.avatarUrl}
+                  name={currentUser.displayName}
+                  size="lg"
+                  avatarFrameId={item.id}
+                  showOwnerBadge={false}
+                />
+                <p className="mt-2.5 text-center text-xs font-bold text-white">{item.name}</p>
+                <p className="mt-0.5 text-center text-[10px] leading-snug text-slate-400">
+                  {item.description}
+                </p>
+              </div>
+              {renderCosmeticFooter(item)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 3. Verification Badges */}
+      {subTab === 'badges' && (
+        <div className="grid grid-cols-2 gap-3" data-testid="store-badges-grid">
+          {liveBadges.map((item) => (
+            <div key={item.id} className="studio-card flex flex-col justify-between rounded-2xl p-3">
+              <div>
+                <div className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#12062a] px-2.5 py-3">
+                  <UserVerifyBadge badgeId={item.id} size="md" />
+                  <span className="truncate text-xs font-extrabold text-amber-50">
+                    {currentUser.displayName}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs font-bold text-white">{item.name}</p>
+                <p className="mt-0.5 text-[10px] leading-snug text-slate-400">{item.description}</p>
+              </div>
+              {renderCosmeticFooter(item)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 4. Chat Bubble Frames */}
+      {subTab === 'chat_frames' && (
+        <div className="space-y-2.5" data-testid="store-chat-frames-grid">
+          {liveChatFrames.map((item) => (
+            <div key={item.id} className="studio-card rounded-2xl p-3">
+              <div className="mb-2.5 flex justify-center">
+                <div
+                  className="max-w-[92%] rounded-2xl px-3.5 py-2 text-xs font-semibold text-white"
+                  style={{
+                    background: item.bubbleBg,
+                    border: item.bubbleBorder,
+                    boxShadow: item.bubbleShadow,
+                  }}
+                >
+                  أهلاً بالجميع في غرفة صَوتنا الملكية ✨
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-white">{item.name}</p>
+                  <p className="text-[10px] text-slate-400">{item.description}</p>
+                </div>
+              </div>
+              {renderCosmeticFooter(item)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 5. Chat Wallpapers */}
+      {subTab === 'chat_wallpapers' && (
+        <div className="grid grid-cols-2 gap-3" data-testid="store-chat-wallpapers-grid">
+          {liveChatWallpapers.map((item) => (
+            <div key={item.id} className="studio-card flex flex-col overflow-hidden rounded-2xl p-2">
+              <div
+                className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-white/10"
+                style={item.wallpaperCss ? { background: item.wallpaperCss } : undefined}
+              >
+                {item.imageUrl && (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.name}
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                <div className="absolute inset-x-2 bottom-2 space-y-1">
+                  <div className="w-3/4 rounded-lg bg-white/15 px-2 py-1 text-[9px] text-white backdrop-blur-sm">
+                    مرحباً يا صديقي
+                  </div>
+                  <div className="mr-auto w-2/3 rounded-lg bg-amber-400/30 px-2 py-1 text-[9px] text-amber-50 backdrop-blur-sm">
+                    أهلاً بك ✨
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2 truncate px-1 text-xs font-bold text-white">{item.name}</p>
+              <div className="px-0.5">{renderCosmeticFooter(item)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 6. Sticker Packs (36 extracted stickers) */}
+      {subTab === 'stickers' && (
+        <div className="space-y-3" data-testid="store-stickers-grid">
+          {liveStickerPacks.map((pack) => (
+            <div key={pack.id} className="studio-panel rounded-3xl p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-sm font-extrabold text-white">{pack.name}</h2>
+                  <p className="mt-0.5 text-[11px] text-slate-300">{pack.description}</p>
+                </div>
+                <span className="shrink-0 rounded-full border border-amber-300/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  {(pack.stickers ?? []).length} ملصقاً
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-4 gap-2 rounded-2xl border border-amber-300/18 bg-[#14062b]/90 p-2.5">
+                {(pack.stickers ?? []).slice(0, 8).map((url, idx) => (
+                  <div
+                    key={url}
+                    className="flex aspect-square items-center justify-center rounded-xl bg-white/[0.04] p-1"
+                  >
+                    <img
+                      src={url}
+                      alt={`${pack.name} ${idx + 1}`}
+                      loading="lazy"
+                      className="h-full w-full object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.45)]"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              {renderCosmeticFooter(pack)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 7. Room Backgrounds */}
       {subTab === 'themes' && (
-        <div className="grid grid-cols-2 gap-3">
-          {ROOM_THEMES_CATALOG.map((theme) => {
-            const isOwned = theme.price === 0 || ownedSet.has(theme.id);
+        <div className="grid grid-cols-2 gap-3" data-testid="store-themes-grid">
+          {liveThemes.map((theme) => {
+            const isOwned = theme.price === 0 || isRoyalVip || ownedThemeSet.has(theme.id);
+            const canAfford = isUnlimited || isOwned || currentUser.coins >= theme.price;
             return (
               <div
                 key={theme.id}
@@ -161,19 +524,34 @@ export function StoreView({
                     </span>
                   </span>
                 </div>
-                <p className="mt-2 truncate text-xs font-bold text-white px-1">{theme.name}</p>
+                <p className="mt-2 truncate px-1 text-xs font-bold text-white">{theme.name}</p>
+                {!isOwned && !isUnlimited && (
+                  <p className={`px-1 text-[10px] font-mono-num ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
+                    {canAfford
+                      ? `المتبقي بعد الشراء: ${(currentUser.coins - theme.price).toLocaleString('en-US')}`
+                      : 'الرصيد غير كافٍ'}
+                  </p>
+                )}
                 <button
                   type="button"
-                  disabled={isOwned}
+                  disabled={isOwned || (!canAfford && !isUnlimited)}
                   onClick={async () => {
                     const res = await onPurchaseTheme(theme.id);
+                    if (!res.ok) {
+                      setStatusMsg(res.error || 'تعذر شراء الخلفية.');
+                      return;
+                    }
+                    const remCoins =
+                      typeof res.remainingCoins === 'number'
+                        ? res.remainingCoins
+                        : Math.max(0, currentUser.coins - theme.price);
                     setStatusMsg(
-                      res.ok
-                        ? `تم امتلاك خلفية "${theme.name}" بنجاح`
-                        : res.error || 'تعذر شراء الخلفية.'
+                      isUnlimited
+                        ? `تم امتلاك خلفية "${theme.name}" · الرصيد: ∞ بلا حدود`
+                        : `تم امتلاك "${theme.name}" · تم خصم ${(res.deductedAmount ?? theme.price).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
                     );
                   }}
-                  className={`mt-2 min-h-[34px] w-full rounded-xl text-[11px] font-extrabold ${
+                  className={`mt-2 min-h-[34px] w-full rounded-xl text-[11px] font-extrabold disabled:opacity-50 ${
                     isOwned ? 'bg-emerald-500/20 text-emerald-300' : 'luxe-violet-btn text-white'
                   }`}
                 >
