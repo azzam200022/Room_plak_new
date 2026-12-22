@@ -334,7 +334,7 @@ export function PublicProfileModal({
         ) : shownProfile ? (
           <div className="space-y-3.5">
             {/* Hero Identity Card with Filigree Corners */}
-            <section className="relative overflow-hidden rounded-3xl border border-[#e5ba56]/55 bg-[linear-gradient(155deg,rgba(69,25,118,0.92)_0%,rgba(34,11,68,0.96)_60%,rgba(22,7,46,0.98)_100%)] p-4 shadow-[inset_0_1px_0_rgba(255,236,179,0.28)]">
+            <section className="royal-room-sheen relative overflow-hidden rounded-3xl border border-[#e5ba56]/65 bg-[linear-gradient(155deg,rgba(69,25,118,0.92)_0%,rgba(34,11,68,0.96)_60%,rgba(22,7,46,0.98)_100%)] p-4 shadow-[0_0_24px_-8px_rgba(245,196,81,0.34),inset_0_1px_0_rgba(255,236,179,0.28)]">
               <FiligreeCorner className="top-1 right-1 rotate-90" />
               <FiligreeCorner className="top-1 left-1" />
               <FiligreeCorner className="bottom-1 right-1 rotate-180" />
@@ -344,11 +344,17 @@ export function PublicProfileModal({
                 <div className="relative shrink-0">
                   {shownProfile.isPrimaryOwner && (
                     <Crown
-                      className="absolute -top-3.5 left-1/2 z-10 h-5 w-5 -translate-x-1/2 fill-amber-300 text-amber-200 drop-shadow-[0_2px_6px_rgba(245,196,76,0.65)]"
+                      className="royal-crest-glow absolute -top-4 left-1/2 z-10 h-5 w-5 -translate-x-1/2 fill-amber-300 text-amber-200"
                       aria-hidden="true"
                     />
                   )}
-                  <div className="inline-flex aspect-square items-center justify-center rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_55%,#f6d26d_100%)] p-[2.5px] shadow-[0_0_18px_rgba(245,196,76,0.35)]">
+                  <div
+                    className={
+                      shownProfile.equippedAvatarFrame
+                        ? 'inline-flex aspect-square items-center justify-center'
+                        : 'inline-flex aspect-square items-center justify-center rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_55%,#f6d26d_100%)] p-[2.5px] shadow-[0_0_20px_rgba(245,196,76,0.45)]'
+                    }
+                  >
                     <Avatar
                       src={shownProfile.avatarUrl}
                       name={shownProfile.displayName}
@@ -369,9 +375,20 @@ export function PublicProfileModal({
                     {shownProfile.isPrimaryOwner && <OwnerEmblem variant="mark" />}
                     {vipMeta && (
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${vipMeta.tone}`}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                          shownProfile.vipTier === 'royal' || shownProfile.vipTier === 'gold'
+                            ? 'royal-badge-sheen royal-vip-pill'
+                            : ''
+                        } ${vipMeta.tone}`}
                       >
-                        <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                        <Crown
+                          className={`h-2.5 w-2.5 ${
+                            shownProfile.vipTier === 'royal' || shownProfile.vipTier === 'gold'
+                              ? 'royal-crest-glow'
+                              : ''
+                          }`}
+                          aria-hidden="true"
+                        />
                         <span>{vipMeta.label}</span>
                       </span>
                     )}

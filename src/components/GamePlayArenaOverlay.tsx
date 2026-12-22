@@ -41,15 +41,18 @@ import type {
   FriendshipRecord,
   GameChatMessage,
   GiftItem,
+  PublicUserProfile,
   RoomGamePlayer,
   RoomGameState,
   RoomGameType,
   RoomSeat,
   UserProfile,
 } from '../types';
+import { fetchPublicProfileApi } from '../services/apiClient';
 import { gameSoundFx } from '../three/soundFx';
 import { UnoRoom } from './UnoRoom';
 import { ChessRoom } from './ChessRoom';
+import { GameStickerPicker } from './GameStickerPicker';
 import { getChessPieceAsset } from '../utils/chessAssets';
 import {
   computeExactLegalChessMoves,
@@ -148,7 +151,11 @@ export interface GamePlayArenaOverlayProps {
     gameId: string,
     friendUid: string
   ) => Promise<{ ok: boolean; error?: string }>;
-  onSendMatchChat?: (gameId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  onSendMatchChat?: (
+    gameId: string,
+    text: string,
+    stickerUrl?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onSendFriendRequest?: (user: UserProfile) => Promise<void> | void;
   onRespondFriendRequest?: (
     friendshipId: string,
@@ -616,6 +623,7 @@ export function GamePlayArenaOverlay({
 
   // Match Chat Drawer state
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatStickersOpen, setChatStickersOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatSending, setChatSending] = useState(false);
   const [chatError, setChatError] = useState('');
@@ -630,6 +638,7 @@ export function GamePlayArenaOverlay({
 
   // Opponent Profile / Gift / Report Modal state
   const [selectedProfilePlayer, setSelectedProfilePlayer] = useState<RoomGamePlayer | null>(null);
+  const [fetchedProfile, setFetchedProfile] = useState<PublicUserProfile | null>(null);
   const [profileViewMode, setProfileViewMode] = useState<'profile' | 'gift' | 'report'>('profile');
   const [profileActionBusy, setProfileActionBusy] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -640,6 +649,29 @@ export function GamePlayArenaOverlay({
   const [selectedGiftId, setSelectedGiftId] = useState<string>('');
   const [giftQty, setGiftQty] = useState<number>(1);
   const [reportReason, setReportReason] = useState('');
+
+  useEffect(() => {
+    if (
+      !selectedProfilePlayer?.uid ||
+      selectedProfilePlayer.uid === currentUser.uid ||
+      selectedProfilePlayer.uid.startsWith('bot_practice_')
+    ) {
+      setFetchedProfile(null);
+      return;
+    }
+    let cancelled = false;
+    setFetchedProfile(null);
+    fetchPublicProfileApi(currentUser.uid, selectedProfilePlayer.uid)
+      .then((res) => {
+        if (!cancelled) setFetchedProfile(res.profile);
+      })
+      .catch(() => {
+        // Fallback to live game player & community profile data
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProfilePlayer?.uid, currentUser.uid]);
 
   useEffect(() => {
     if (enabledGifts.length > 0 && !enabledGifts.some((g) => g.id === selectedGiftId)) {
@@ -740,12 +772,56 @@ export function GamePlayArenaOverlay({
   };
 
   const openPlayerProfile = (player: RoomGamePlayer) => {
-    if (!player?.uid || player.uid === currentUser.uid) return;
+    if (!player?.uid) return;
     setSelectedProfilePlayer(player);
     setProfileViewMode('profile');
     setProfileFeedback(null);
     setReportReason('');
     setGiftQty(1);
+  };
+
+  const resolveModalProfile = (
+    player: RoomGamePlayer,
+    defaultBio: string
+  ): { profileUser: UserProfile; isBot: boolean; isSelf: boolean } => {
+    const isBot = player.uid.startsWith('bot_practice_');
+    const isSelf = player.uid === currentUser.uid;
+    if (isSelf) {
+      return { profileUser: currentUser, isBot: false, isSelf: true };
+    }
+    const matchedUser =
+      communityUsers.find((u) => u.uid === player.uid) ??
+      friends.find((f) => f.uid === player.uid);
+    const livePub =
+      fetchedProfile && fetchedProfile.uid === player.uid ? fetchedProfile : null;
+    const profileUser: UserProfile = {
+      ...(matchedUser ?? {
+        uid: player.uid,
+        displayName: player.displayName,
+        handle: 'sawtna.player',
+        avatarUrl: player.avatarUrl,
+        bio: '',
+        coins: 0,
+        totalGiftsSent: 0,
+        totalGiftsReceived: 0,
+        level: 5,
+        isOnline: true,
+      }),
+      displayName: livePub?.displayName || matchedUser?.displayName || player.displayName,
+      handle: livePub?.handle || matchedUser?.handle || 'sawtna.player',
+      avatarUrl: livePub?.avatarUrl || matchedUser?.avatarUrl || player.avatarUrl,
+      bio:
+        livePub?.bio ||
+        player.bio ||
+        matchedUser?.bio ||
+        (isBot ? 'منافس ذكاء اصطناعي للتدريب السريع' : defaultBio),
+      level: livePub?.level || matchedUser?.level || 5,
+      isOnline: isBot ? false : livePub?.isOnline ?? matchedUser?.isOnline ?? true,
+      isPrimaryOwner: Boolean(livePub?.isPrimaryOwner ?? matchedUser?.isPrimaryOwner),
+      equippedAvatarFrame:
+        livePub?.equippedAvatarFrame ?? player.avatarFrame ?? matchedUser?.equippedAvatarFrame,
+    };
+    return { profileUser, isBot, isSelf: false };
   };
 
   const openPlayerGiftPicker = (player: RoomGamePlayer) => {
@@ -757,18 +833,21 @@ export function GamePlayArenaOverlay({
     setGiftQty(1);
   };
 
-  const handleSendChatSubmit = async (textOverride?: string) => {
+  const handleSendChatSubmit = async (textOverride?: string, stickerUrl?: string) => {
     const text = (textOverride ?? chatInput).trim();
-    if (!text || chatSending || !onSendMatchChat) return;
+    if ((!text && !stickerUrl) || chatSending || !onSendMatchChat) return;
     setChatSending(true);
     setChatError('');
-    const res = await onSendMatchChat(game.id, text);
+    const res = await onSendMatchChat(game.id, text, stickerUrl);
     setChatSending(false);
     if (!res.ok) {
       setChatError(res.error || 'تعذر إرسال الرسالة.');
       return;
     }
-    if (!textOverride) {
+    if (stickerUrl) {
+      setChatStickersOpen(false);
+    }
+    if (!textOverride && !stickerUrl) {
       setChatInput('');
     }
   };
@@ -1287,20 +1366,10 @@ export function GamePlayArenaOverlay({
         />
 
         {selectedProfilePlayer && (() => {
-          const isBot = selectedProfilePlayer.uid.startsWith('bot_practice_');
-          const matchedUser = communityUsers.find((u) => u.uid === selectedProfilePlayer.uid);
-          const profileUser: UserProfile = matchedUser ?? {
-            uid: selectedProfilePlayer.uid,
-            displayName: selectedProfilePlayer.displayName,
-            handle: 'sawtna.player',
-            avatarUrl: selectedProfilePlayer.avatarUrl,
-            bio: isBot ? 'منافس ذكاء اصطناعي للتدريب السريع' : 'لاعب في أونو • صوتنا',
-            coins: 0,
-            totalGiftsSent: 0,
-            totalGiftsReceived: 0,
-            level: 5,
-            isOnline: true,
-          };
+          const { profileUser, isBot, isSelf } = resolveModalProfile(
+            selectedProfilePlayer,
+            'لاعب في أونو • صوتنا'
+          );
           const chosenGift =
             enabledGifts.find((g) => g.id === selectedGiftId) ?? enabledGifts[0] ?? null;
 
@@ -1326,6 +1395,7 @@ export function GamePlayArenaOverlay({
                       size="md"
                       isOnline={isBot ? false : profileUser.isOnline}
                       isPrimaryOwner={Boolean(profileUser.isPrimaryOwner)}
+                      avatarFrameId={profileUser.equippedAvatarFrame}
                     />
                     <div className="min-w-0">
                       <h3 className="truncate font-display text-sm font-extrabold text-amber-100">
@@ -1346,6 +1416,14 @@ export function GamePlayArenaOverlay({
                   </button>
                 </div>
 
+                {/* النبذة التعريفية */}
+                <div className="mt-3 rounded-2xl border border-amber-300/20 bg-[#140729]/80 px-3 py-2">
+                  <p className="text-[10px] font-bold text-amber-300/90">نبذة تعريفية</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-purple-50/90">
+                    {profileUser.bio || 'لا توجد نبذة تعريفية بعد.'}
+                  </p>
+                </div>
+
                 {profileFeedback && (
                   <div
                     className={`mt-3 rounded-2xl border px-3 py-2 text-[11px] font-bold ${
@@ -1358,7 +1436,11 @@ export function GamePlayArenaOverlay({
                   </div>
                 )}
 
-                {isBot ? (
+                {isSelf ? (
+                  <div className="mt-3 rounded-2xl border border-amber-300/25 bg-white/5 px-3 py-2 text-center text-[11px] text-amber-100/85">
+                    ملفك الشخصي وإطارك المفعّل يظهران للجميع داخل اللعبة.
+                  </div>
+                ) : isBot ? (
                   <div className="mt-3 rounded-2xl border border-amber-300/25 bg-white/5 p-3 text-center text-xs text-purple-100">
                     هذا منافس ذكاء اصطناعي للتدريب. الهدايا متاحة مع اللاعبين الحقيقيين داخل الغرفة.
                   </div>
@@ -1718,7 +1800,17 @@ export function GamePlayArenaOverlay({
                             {msg.senderName}
                           </p>
                         )}
-                        <p className="break-words leading-snug">{msg.text}</p>
+                        {msg.stickerUrl ? (
+                          <img
+                            src={msg.stickerUrl}
+                            alt="ملصق"
+                            loading="lazy"
+                            decoding="async"
+                            className="h-20 w-20 object-contain"
+                          />
+                        ) : (
+                          <p className="break-words leading-snug">{msg.text}</p>
+                        )}
                       </div>
                     </div>
                   );
@@ -1740,6 +1832,16 @@ export function GamePlayArenaOverlay({
               ))}
             </div>
 
+            {chatStickersOpen && (
+              <div className="mt-2">
+                <GameStickerPicker
+                  currentUser={currentUser}
+                  disabled={chatSending}
+                  onSelectSticker={(url) => void handleSendChatSubmit('', url)}
+                />
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1747,6 +1849,19 @@ export function GamePlayArenaOverlay({
               }}
               className="mt-1.5 flex items-center gap-1.5"
             >
+              <button
+                type="button"
+                onClick={() => setChatStickersOpen((prev) => !prev)}
+                aria-label="ملصقاتي"
+                data-testid="chess-chat-stickers-toggle"
+                className={`inline-flex h-[38px] w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                  chatStickersOpen
+                    ? 'border-amber-400 bg-amber-400/25 text-amber-200'
+                    : 'border-white/15 bg-[#0a0418] text-amber-200 hover:bg-white/10'
+                }`}
+              >
+                <Smile className="h-4 w-4" aria-hidden="true" />
+              </button>
               <input
                 type="text"
                 value={chatInput}
@@ -1773,20 +1888,10 @@ export function GamePlayArenaOverlay({
 
         {/* Opponent Profile / Gift Modal */}
         {selectedProfilePlayer && (() => {
-          const isBot = selectedProfilePlayer.uid.startsWith('bot_practice_');
-          const matchedUser = communityUsers.find((u) => u.uid === selectedProfilePlayer.uid);
-          const profileUser: UserProfile = matchedUser ?? {
-            uid: selectedProfilePlayer.uid,
-            displayName: selectedProfilePlayer.displayName,
-            handle: 'sawtna.player',
-            avatarUrl: selectedProfilePlayer.avatarUrl,
-            bio: isBot ? 'منافس ذكاء اصطناعي للشطرنج 3D' : 'لاعب في الشطرنج • صوتنا',
-            coins: 0,
-            totalGiftsSent: 0,
-            totalGiftsReceived: 0,
-            level: 5,
-            isOnline: true,
-          };
+          const { profileUser, isBot, isSelf } = resolveModalProfile(
+            selectedProfilePlayer,
+            'لاعب في الشطرنج • صوتنا'
+          );
           const chosenGift =
             enabledGifts.find((g) => g.id === selectedGiftId) ?? enabledGifts[0] ?? null;
 
@@ -1810,6 +1915,7 @@ export function GamePlayArenaOverlay({
                       size="md"
                       isOnline={isBot ? false : profileUser.isOnline}
                       isPrimaryOwner={Boolean(profileUser.isPrimaryOwner)}
+                      avatarFrameId={profileUser.equippedAvatarFrame}
                     />
                     <div className="min-w-0">
                       <h3 className="truncate font-display text-sm font-extrabold text-amber-100">
@@ -1830,6 +1936,14 @@ export function GamePlayArenaOverlay({
                   </button>
                 </div>
 
+                {/* النبذة التعريفية */}
+                <div className="mt-3 rounded-2xl border border-amber-300/20 bg-[#140729]/80 px-3 py-2">
+                  <p className="text-[10px] font-bold text-amber-300/90">نبذة تعريفية</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-purple-50/90">
+                    {profileUser.bio || 'لا توجد نبذة تعريفية بعد.'}
+                  </p>
+                </div>
+
                 {profileFeedback && (
                   <div
                     className={`mt-3 rounded-2xl border px-3 py-2 text-[11px] font-bold ${
@@ -1842,7 +1956,11 @@ export function GamePlayArenaOverlay({
                   </div>
                 )}
 
-                {isBot ? (
+                {isSelf ? (
+                  <div className="mt-3 rounded-2xl border border-amber-300/25 bg-white/5 px-3 py-2 text-center text-[11px] text-amber-100/85">
+                    ملفك الشخصي وإطارك المفعّل يظهران للجميع داخل اللعبة.
+                  </div>
+                ) : isBot ? (
                   <div className="mt-3 rounded-2xl border border-amber-300/25 bg-white/5 p-3 text-center text-xs text-purple-100">
                     هذا منافس ذكاء اصطناعي للتدريب. الهدايا متاحة مع اللاعبين الحقيقيين داخل الغرفة.
                   </div>
@@ -2070,7 +2188,13 @@ export function GamePlayArenaOverlay({
               : communityUsers.find((u) => u.uid === p.uid) ??
                 friends.find((f) => f.uid === p.uid);
             return {
-              player: p,
+              player: {
+                ...p,
+                avatarFrame: isSelf
+                  ? currentUser.equippedAvatarFrame
+                  : matchedProfile?.equippedAvatarFrame ?? p.avatarFrame,
+                bio: isSelf ? currentUser.bio : p.bio ?? matchedProfile?.bio,
+              },
               level: isBot ? 18 : matchedProfile?.level ?? 12,
               coinsText: isBot
                 ? '8,450'
@@ -4415,7 +4539,17 @@ export function GamePlayArenaOverlay({
                             {msg.senderName}
                           </p>
                         )}
-                        <p className="break-words leading-snug">{msg.text}</p>
+                        {msg.stickerUrl ? (
+                          <img
+                            src={msg.stickerUrl}
+                            alt="ملصق"
+                            loading="lazy"
+                            decoding="async"
+                            className="h-20 w-20 object-contain"
+                          />
+                        ) : (
+                          <p className="break-words leading-snug">{msg.text}</p>
+                        )}
                       </div>
                     </div>
                   );
@@ -4441,6 +4575,16 @@ export function GamePlayArenaOverlay({
               <p className="mt-1 text-[10.5px] font-semibold text-rose-300">{chatError}</p>
             )}
 
+            {chatStickersOpen && (
+              <div className="mt-2">
+                <GameStickerPicker
+                  currentUser={currentUser}
+                  disabled={chatSending}
+                  onSelectSticker={(url) => void handleSendChatSubmit('', url)}
+                />
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -4448,6 +4592,19 @@ export function GamePlayArenaOverlay({
               }}
               className="mt-1.5 flex items-center gap-1.5"
             >
+              <button
+                type="button"
+                onClick={() => setChatStickersOpen((prev) => !prev)}
+                aria-label="ملصقاتي"
+                data-testid="match-chat-stickers-toggle"
+                className={`inline-flex h-[38px] w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                  chatStickersOpen
+                    ? 'border-amber-400 bg-amber-400/25 text-amber-200'
+                    : 'border-white/15 bg-[#090714] text-amber-200 hover:bg-white/10'
+                }`}
+              >
+                <Smile className="h-4 w-4" aria-hidden="true" />
+              </button>
               <input
                 type="text"
                 value={chatInput}
@@ -4476,20 +4633,10 @@ export function GamePlayArenaOverlay({
 
         {/* Opponent Profile Card Modal (Add Friend, Send Gift, Report) */}
         {selectedProfilePlayer && (() => {
-          const isBot = selectedProfilePlayer.uid.startsWith('bot_practice_');
-          const matchedUser = communityUsers.find((u) => u.uid === selectedProfilePlayer.uid);
-          const profileUser: UserProfile = matchedUser ?? {
-            uid: selectedProfilePlayer.uid,
-            displayName: selectedProfilePlayer.displayName,
-            handle: 'sawtna.player',
-            avatarUrl: selectedProfilePlayer.avatarUrl,
-            bio: isBot ? 'منافس ذكاء اصطناعي للتدريب السريع' : 'لاعب في ساحة ألعاب صَوتنا 3D',
-            coins: 0,
-            totalGiftsSent: 0,
-            totalGiftsReceived: 0,
-            level: 5,
-            isOnline: true,
-          };
+          const { profileUser, isBot, isSelf } = resolveModalProfile(
+            selectedProfilePlayer,
+            'لاعب في ساحة ألعاب صَوتنا 3D'
+          );
 
           const friendship = friendships.find(
             (f) =>
@@ -4530,6 +4677,7 @@ export function GamePlayArenaOverlay({
                       size="lg"
                       isOnline={isBot ? false : profileUser.isOnline}
                       isPrimaryOwner={Boolean(profileUser.isPrimaryOwner)}
+                      avatarFrameId={profileUser.equippedAvatarFrame}
                     />
                     <div className="min-w-0">
                       <h3 className="truncate font-display text-sm font-extrabold text-white">
@@ -4539,7 +4687,7 @@ export function GamePlayArenaOverlay({
                         {isBot ? 'بوت تدريبي آلي' : `@${profileUser.handle} · Lv.${profileUser.level}`}
                       </p>
                       <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">
-                        {profileUser.bio || 'مشارك في صَوتنا'}
+                        {profileUser.bio || 'لا توجد نبذة تعريفية بعد.'}
                       </p>
                     </div>
                   </div>
@@ -4552,6 +4700,11 @@ export function GamePlayArenaOverlay({
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
+                {isSelf && (
+                  <div className="mt-3 rounded-2xl border border-amber-300/25 bg-white/5 px-3 py-2 text-center text-[11px] text-amber-100/85">
+                    ملفك الشخصي وإطارك المفعّل يظهران للجميع داخل اللعبة.
+                  </div>
+                )}
 
                 {profileFeedback && (
                   <div
@@ -4565,7 +4718,7 @@ export function GamePlayArenaOverlay({
                   </div>
                 )}
 
-                {isBot ? (
+                {isSelf ? null : isBot ? (
                   <div className="mt-4 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3 text-center text-xs text-emerald-100">
                     <Bot className="mx-auto mb-1.5 h-5 w-5 text-emerald-300" aria-hidden="true" />
                     هذا منافس ذكاء اصطناعي للتدريب. خيارات الصداقة والهدايا والبلاغ متاحة مع اللاعبين الحقيقيين فقط.

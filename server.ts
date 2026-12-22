@@ -1209,6 +1209,90 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  const tempFrameExpiryTimers = new Map<string, NodeJS.Timeout>();
+
+  app.post('/api/gifts/send-frame', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { roomId, gameId, frameId, recipientUid, idempotencyKey } = req.body as {
+      roomId?: string;
+      gameId?: string;
+      frameId: string;
+      recipientUid: string;
+      idempotencyKey?: string;
+    };
+    const result = sawtnaStore.sendFrameGift({
+      senderUid: uid,
+      roomId,
+      gameId,
+      frameId,
+      recipientUid,
+      idempotencyKey,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    const effectiveRoomId = result.room?.id || roomId;
+    if (effectiveRoomId) {
+      for (const ev of result.events ?? []) {
+        broadcastToRoom(effectiveRoomId, { type: 'gift:received', roomId: effectiveRoomId, giftEvent: ev });
+        if (result.targetGameId) {
+          broadcastToGameViewers(
+            result.targetGameId,
+            { type: 'gift:received', roomId: effectiveRoomId, gameId: result.targetGameId, giftEvent: ev },
+            { onlyExternalSpectators: true }
+          );
+        }
+      }
+      for (const msg of result.messages ?? []) {
+        broadcastToRoom(effectiveRoomId, { type: 'chat:message', roomId: effectiveRoomId, message: msg });
+      }
+      emitRoomState(effectiveRoomId);
+    } else if (result.targetGameId) {
+      for (const ev of result.events ?? []) {
+        broadcastToGameViewers(result.targetGameId, {
+          type: 'gift:received',
+          gameId: result.targetGameId,
+          giftEvent: ev,
+        });
+      }
+    }
+    if (result.targetGameId) {
+      for (const gmsg of result.gameChatMessages ?? []) {
+        broadcastToGameViewers(result.targetGameId, {
+          type: 'game:chat',
+          gameId: result.targetGameId,
+          message: gmsg,
+        });
+      }
+    }
+    for (const notif of result.notifications ?? []) {
+      sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+    }
+    for (const creditedUser of result.creditedUsers ?? []) {
+      sendToUid(creditedUser.uid, { type: 'user:updated', user: creditedUser });
+    }
+    const expiryDelayMs = result.expiresAt ? Math.max(1000, result.expiresAt - Date.now() + 200) : 180_200;
+    for (const recUser of result.recipientUsers ?? []) {
+      sendToUid(recUser.uid, { type: 'user:updated', user: recUser });
+      const prevTimer = tempFrameExpiryTimers.get(recUser.uid);
+      if (prevTimer) clearTimeout(prevTimer);
+      const timer = setTimeout(() => {
+        tempFrameExpiryTimers.delete(recUser.uid);
+        const cleared = sawtnaStore.clearExpiredTempFrame(recUser.uid);
+        if (cleared.cleared) {
+          if (cleared.user) {
+            sendToUid(recUser.uid, { type: 'user:updated', user: cleared.user });
+          }
+          if (effectiveRoomId) emitRoomState(effectiveRoomId);
+          if (cleared.roomId && cleared.roomId !== effectiveRoomId) emitRoomState(cleared.roomId);
+        }
+      }, expiryDelayMs);
+      tempFrameExpiryTimers.set(recUser.uid, timer);
+    }
+    res.json(result);
+  });
+
   app.post('/api/wallet/daily-reward', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const result = sawtnaStore.claimDailyReward(uid);
@@ -1620,7 +1704,12 @@ async function startServer(): Promise<void> {
 
   app.post('/api/games/:gameId/chat', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const result = sawtnaStore.addGameChatMessage(req.params.gameId, uid, String(req.body?.text || ''));
+    const result = sawtnaStore.addGameChatMessage(
+      req.params.gameId,
+      uid,
+      String(req.body?.text || ''),
+      typeof req.body?.stickerUrl === 'string' ? req.body.stickerUrl : undefined
+    );
     if (!result.ok || !result.message) {
       res.status(400).json(result);
       return;

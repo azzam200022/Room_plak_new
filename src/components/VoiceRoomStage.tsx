@@ -65,7 +65,7 @@ import { buildReplyTarget, resolveGiftChatMessageDisplay } from '../utils/chatMe
 import { uploadUserImageApi } from '../services/apiClient';
 import { saveMediaBlobBackup } from '../services/localPersistenceBackup';
 import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
-import { getUserOwnedStickerPacks } from '../data/cosmeticsRegistry';
+import { getUserOwnedStickerPacks, resolveEffectiveAvatarFrame } from '../data/cosmeticsRegistry';
 import { Avatar } from './Avatar';
 import {
   UserVerifyBadge,
@@ -951,7 +951,14 @@ export function VoiceRoomStage({
               const speakingActive = isMine
                 ? !seat.isMuted && isMicSpeaking
                 : Boolean(seat.isSpeaking && !seat.isMuted);
-              const seatFrameId = isMine ? currentUser.equippedAvatarFrame || seat.avatarFrame : seat.avatarFrame;
+              const seatFrameId = isMine
+                ? resolveEffectiveAvatarFrame(currentUser) || seat.avatarFrame
+                : resolveEffectiveAvatarFrame(seat);
+              const isTempFrame = Boolean(
+                (isMine ? currentUser.tempAvatarFrameExpiresAt : seat.tempAvatarFrameExpiresAt) &&
+                  (isMine ? currentUser.tempAvatarFrameExpiresAt! : seat.tempAvatarFrameExpiresAt!) >
+                    Date.now()
+              );
 
               if (isOccupied) {
                 return (
@@ -1021,6 +1028,14 @@ export function VoiceRoomStage({
                             title="متصل بالصوت"
                             className="absolute top-0 left-0 z-10 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070512]"
                           />
+                        )}
+                        {isTempFrame && (
+                          <span
+                            title="إطار هدية مؤقت (3 دقائق)"
+                            className="absolute -bottom-1 left-1/2 z-20 -translate-x-1/2 rounded-full border border-amber-300/60 bg-[#140a2a]/95 px-1 text-[7.5px] font-black leading-tight text-amber-300 shadow"
+                          >
+                            3د
+                          </span>
                         )}
 
                         <span

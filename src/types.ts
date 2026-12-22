@@ -53,6 +53,8 @@ export interface UserProfile {
   ownedThemes?: string[];
   ownedCosmetics?: string[];
   equippedAvatarFrame?: string;
+  tempAvatarFrameId?: string;
+  tempAvatarFrameExpiresAt?: number;
   equippedVerifyBadge?: string;
   equippedChatFrame?: string;
   equippedChatWallpaper?: string;
@@ -74,6 +76,8 @@ export interface RoomSeat {
   isModerator?: boolean;
   isPrimaryOwner?: boolean;
   avatarFrame?: string;
+  tempAvatarFrameId?: string;
+  tempAvatarFrameExpiresAt?: number;
   verifyBadge?: string;
   charmCoins?: number;
   audioStatus?: AudioConnectionStatus;
@@ -89,6 +93,8 @@ export interface RoomMemberInfo {
   isMutedByMod: boolean;
   isPrimaryOwner?: boolean;
   avatarFrame?: string;
+  tempAvatarFrameId?: string;
+  tempAvatarFrameExpiresAt?: number;
   verifyBadge?: string;
   audioStatus: AudioConnectionStatus;
   joinedAt: number;
@@ -480,6 +486,9 @@ export interface RoomGamePlayer {
   displayName: string;
   avatarUrl: string;
   avatarFrame?: string;
+  tempAvatarFrameId?: string;
+  tempAvatarFrameExpiresAt?: number;
+  bio?: string;
   seat: number;
   team?: number;
   color?: 'red' | 'green' | 'yellow' | 'blue' | 'white' | 'black';
@@ -551,6 +560,7 @@ export interface GameChatMessage {
   senderName: string;
   senderAvatar?: string;
   text: string;
+  stickerUrl?: string;
   type: 'chat' | 'gift' | 'system';
   createdAt: number;
 }

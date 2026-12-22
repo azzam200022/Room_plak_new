@@ -332,3 +332,25 @@ export function getUserOwnedStickerPacks(ownedCosmetics?: string[], isPrimaryOwn
   const owned = new Set(ownedCosmetics ?? []);
   return packs.filter((pack) => owned.has(pack.id));
 }
+
+export const TEMP_GIFT_FRAME_DURATION_MS = 3 * 60 * 1000; // 3 minutes
+
+export function resolveEffectiveAvatarFrame(
+  subject?: {
+    equippedAvatarFrame?: string;
+    avatarFrame?: string;
+    tempAvatarFrameId?: string;
+    tempAvatarFrameExpiresAt?: number;
+  } | null,
+  now = Date.now()
+): string | undefined {
+  if (!subject) return undefined;
+  if (
+    subject.tempAvatarFrameId &&
+    typeof subject.tempAvatarFrameExpiresAt === 'number' &&
+    subject.tempAvatarFrameExpiresAt > now
+  ) {
+    return subject.tempAvatarFrameId;
+  }
+  return subject.equippedAvatarFrame ?? subject.avatarFrame ?? undefined;
+}

@@ -235,6 +235,32 @@ export function sendGiftApi(
   });
 }
 
+export function sendFrameGiftApi(
+  uid: string,
+  payload: {
+    roomId?: string;
+    gameId?: string;
+    frameId: string;
+    recipientUid: string;
+    idempotencyKey: string;
+  }
+) {
+  return apiFetch<{
+    ok: true;
+    sender: UserProfile;
+    room?: VoiceRoom;
+    events: unknown[];
+    gameChatMessages?: GameChatMessage[];
+    walletTransactions: WalletTransaction[];
+    deductedAmount?: number;
+    remainingCoins?: number;
+    expiresAt?: number;
+  }>('/api/gifts/send-frame', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function claimDailyRewardApi(uid: string) {
   return apiFetch<{
     ok: true;
@@ -403,13 +429,13 @@ export function fetchGameViewApi(uid: string, gameId: string) {
   }>(`/api/games/${encodeURIComponent(gameId)}/view`, uid);
 }
 
-export function sendGameChatApi(uid: string, gameId: string, text: string) {
+export function sendGameChatApi(uid: string, gameId: string, text: string, stickerUrl?: string) {
   return apiFetch<{ ok: true; message: GameChatMessage }>(
     `/api/games/${encodeURIComponent(gameId)}/chat`,
     uid,
     {
       method: 'POST',
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, stickerUrl }),
     }
   );
 }

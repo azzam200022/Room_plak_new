@@ -45,7 +45,11 @@ interface GameTableModalProps {
   ) => Promise<{ ok: boolean; error?: string }>;
   onCloseGame: (gameId: string) => Promise<void>;
   onPlayAgain?: (finishedGame: RoomGameState) => Promise<void> | void;
-  onSendMatchChat?: (gameId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  onSendMatchChat?: (
+    gameId: string,
+    text: string,
+    stickerUrl?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onSendFriendRequest?: (user: UserProfile) => Promise<void> | void;
   onRespondFriendRequest?: (
     friendshipId: string,

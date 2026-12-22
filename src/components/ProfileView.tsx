@@ -306,7 +306,7 @@ export function ProfileView({
   return (
     <div className="space-y-3.5 pb-4" data-testid="profile-view">
       {/* 1. Royal Purple & Gold Identity Card (matching reference design) */}
-      <section className="relative overflow-hidden rounded-[26px] border border-[#e3b857]/65 bg-[linear-gradient(155deg,#351464_0%,#210a44_55%,#14062b_100%)] p-4 shadow-[0_18px_40px_-14px_rgba(4,1,12,0.92),inset_0_1px_0_rgba(255,235,175,0.22)]">
+      <section className="royal-room-sheen relative overflow-hidden rounded-[26px] border border-[#e3b857]/75 bg-[linear-gradient(155deg,#351464_0%,#210a44_55%,#14062b_100%)] p-4 shadow-[0_18px_40px_-14px_rgba(4,1,12,0.92),0_0_24px_-8px_rgba(245,196,81,0.35),inset_0_1px_0_rgba(255,235,175,0.28)]">
         {/* Ornate Double Filigree Gold Border & Corners */}
         <div
           aria-hidden="true"
@@ -331,11 +331,42 @@ export function ProfileView({
           {/* Right: Crowned Royal Gold Avatar Frame */}
           <div className="relative flex shrink-0 flex-col items-center">
             <div className="relative flex h-[94px] w-[86px] items-center justify-center">
+              {/* Breathing radial golden / cosmetic-accent aura */}
+              <span
+                aria-hidden="true"
+                style={{
+                  background: `radial-gradient(circle, ${
+                    equippedFrame?.category === 'avatar_frame' && equippedFrame.accentHex
+                      ? `${equippedFrame.accentHex}66`
+                      : 'rgba(245,196,81,0.45)'
+                  } 0%, transparent 72%)`,
+                }}
+                className="royal-halo-pulse pointer-events-none absolute -inset-2 z-0 rounded-full blur-[10px]"
+              />
+              {/* Rotating conic metallic shimmer ring */}
+              <span
+                aria-hidden="true"
+                style={{
+                  background: `conic-gradient(from 0deg, transparent 0deg, ${
+                    equippedFrame?.category === 'avatar_frame' && equippedFrame.accentHex
+                      ? equippedFrame.accentHex
+                      : '#F5C451'
+                  } 46deg, #fff8d6 64deg, transparent 102deg, transparent 180deg, ${
+                    equippedFrame?.category === 'avatar_frame' && equippedFrame.accentHex
+                      ? equippedFrame.accentHex
+                      : '#eab308'
+                  } 226deg, #fff8d6 244deg, transparent 284deg)`,
+                  WebkitMask:
+                    'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1.5px))',
+                  mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1.5px))',
+                }}
+                className="royal-aura-ring pointer-events-none absolute left-1/2 top-1/2 z-[6] h-[72px] w-[72px] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-90"
+              />
               <div
-                className={`relative aspect-square h-[62px] w-[62px] overflow-hidden rounded-full bg-[#1a0a38] ${
+                className={`relative z-[1] aspect-square h-[62px] w-[62px] overflow-hidden rounded-full bg-[#1a0a38] ${
                   equippedFrame?.category === 'avatar_frame' && equippedFrame.ringCss
                     ? 'p-[2.5px]'
-                    : 'ring-2 ring-[#f3cb6c]/75'
+                    : 'ring-2 ring-[#f3cb6c]/80 shadow-[0_0_16px_rgba(245,196,81,0.42)]'
                 }`}
                 style={
                   equippedFrame?.category === 'avatar_frame' && equippedFrame.ringCss
@@ -378,17 +409,17 @@ export function ProfileView({
                   aria-hidden="true"
                   referrerPolicy="no-referrer"
                   decoding="async"
-                  className="pointer-events-none absolute left-1/2 top-[43%] z-10 h-[94px] w-[86px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
+                  className="pointer-events-none absolute left-1/2 top-[43%] z-10 h-[94px] w-[86px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_16px_rgba(245,196,81,0.38)]"
                 />
               )}
             </div>
 
             {isOwner ? (
-              <span className="-mt-2.5 z-20 rounded-full border border-[#fff2bf] bg-gradient-to-b from-[#ffe58f] via-[#e9b644] to-[#bd8116] px-3.5 py-0.5 text-[10.5px] font-black text-[#261102] shadow-md whitespace-nowrap">
+              <span className="royal-badge-sheen -mt-2.5 z-20 rounded-full border border-[#fff2bf] bg-gradient-to-b from-[#ffe58f] via-[#e9b644] to-[#bd8116] px-3.5 py-0.5 text-[10.5px] font-black text-[#261102] shadow-[0_0_14px_rgba(245,196,81,0.55),0_4px_10px_rgba(0,0,0,0.45)] whitespace-nowrap">
                 مالك
               </span>
             ) : currentUser.isAdmin ? (
-              <span className="-mt-2.5 z-20 rounded-full border border-emerald-200/80 bg-gradient-to-b from-emerald-400 to-emerald-700 px-3 py-0.5 text-[10px] font-black text-white shadow-md whitespace-nowrap">
+              <span className="royal-badge-sheen -mt-2.5 z-20 rounded-full border border-emerald-200/80 bg-gradient-to-b from-emerald-400 to-emerald-700 px-3 py-0.5 text-[10px] font-black text-white shadow-md whitespace-nowrap">
                 مشرف
               </span>
             ) : null}
@@ -402,8 +433,8 @@ export function ProfileView({
                 {currentUser.displayName}
               </h1>
               {vipBadgeLabel && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#f0c762]/85 bg-[#2d124e]/90 px-2.5 py-0.5 text-[11px] font-black tracking-wide text-[#ffe082] shadow-[0_0_12px_rgba(245,198,92,0.22)]">
-                  <Crown className="h-3 w-3 text-[#ffd65c]" aria-hidden="true" />
+                <span className="royal-badge-sheen royal-vip-pill inline-flex shrink-0 items-center gap-1 rounded-full border bg-[#2d124e]/95 px-2.5 py-0.5 text-[11px] font-black tracking-wide text-[#ffe082]">
+                  <Crown className="royal-crest-glow h-3 w-3 text-[#ffd65c]" aria-hidden="true" />
                   <span>{vipBadgeLabel}</span>
                 </span>
               )}
@@ -511,9 +542,9 @@ export function ProfileView({
             type="button"
             onClick={onOpenAdminDashboard}
             data-testid="open-admin-dashboard-btn"
-            className="relative z-10 mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-[#f2ca68]/75 bg-[linear-gradient(180deg,rgba(120,86,44,0.58)_0%,rgba(68,42,36,0.72)_100%)] px-4 text-[13px] font-extrabold text-[#ffe9a8] shadow-[inset_0_1px_0_rgba(255,235,175,0.28),0_8px_18px_rgba(0,0,0,0.45)] transition-all hover:brightness-110 active:scale-[0.99]"
+            className="royal-badge-sheen relative z-10 mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-[#f2ca68]/85 bg-[linear-gradient(180deg,rgba(120,86,44,0.64)_0%,rgba(68,42,36,0.78)_100%)] px-4 text-[13px] font-extrabold text-[#ffe9a8] shadow-[inset_0_1px_0_rgba(255,235,175,0.34),0_8px_20px_rgba(0,0,0,0.45),0_0_14px_rgba(245,196,81,0.22)] transition-all hover:brightness-110 active:scale-[0.99]"
           >
-            <Shield className="h-4 w-4 text-[#f5cb62]" aria-hidden="true" />
+            <Shield className="royal-crest-glow h-4 w-4 text-[#f5cb62]" aria-hidden="true" />
             <span>فتح لوحة الإدارة العامة</span>
           </button>
         )}

@@ -985,45 +985,51 @@ export function GiftCelebrationOverlay({
     const w = window.innerWidth;
     const h = window.innerHeight;
     const isTopTier = activeVip.event.gift.tier === 'royal' || activeVip.event.gift.tier === 'luxury';
-    const baseCount = isTopTier ? 72 : 48;
+    const baseCount = isTopTier ? 56 : 36;
     spawnBurst(w / 2, h * 0.42, baseCount, 1.15);
 
-    const timer1 = window.setTimeout(() => spawnBurst(w * 0.34, h * 0.34, 38, 0.95), 420);
+    const timer1 = window.setTimeout(() => spawnBurst(w * 0.34, h * 0.34, 28, 0.95), 420);
     const timer2 = isTopTier
-      ? window.setTimeout(() => spawnBurst(w * 0.66, h * 0.34, 38, 0.95), 780)
+      ? window.setTimeout(() => spawnBurst(w * 0.66, h * 0.34, 28, 0.95), 780)
       : undefined;
 
     let rafId = 0;
-    const tick = () => {
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(2, Math.max(0.5, (now - lastTs) / 16.67));
+      lastTs = now;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += p.gravity;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += p.gravity * dt;
         p.vx *= 0.988;
-        p.rotation += p.vr;
-        p.alpha -= p.decay;
+        p.rotation += p.vr * dt;
+        p.alpha -= p.decay * dt;
 
         if (p.alpha <= 0.02) {
           particles.splice(i, 1);
           continue;
         }
 
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, p.alpha);
+        ctx.globalAlpha = p.alpha;
         ctx.fillStyle = p.color;
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.rotation);
         if (p.isRibbon) {
+          const c = Math.cos(p.rotation);
+          const s = Math.sin(p.rotation);
+          ctx.setTransform(c, s, -s, c, p.x, p.y);
           ctx.fillRect(-p.size * 1.1, -p.size * 0.35, p.size * 2.2, p.size * 0.7);
         } else {
+          ctx.setTransform(1, 0, 0, 1, p.x, p.y);
           ctx.beginPath();
           ctx.arc(0, 0, p.size * 0.65, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       if (particles.length > 0) {
         rafId = requestAnimationFrame(tick);
       }
@@ -1189,6 +1195,8 @@ export function GiftCelebrationOverlay({
                   <div
                     className="pointer-events-none flex items-center justify-center"
                     style={{
+                      transform: 'translate3d(0,0,0)',
+                      willChange: 'transform, opacity',
                       ...(videoFrame
                         ? { width: `${videoFrame.width}px`, height: `${videoFrame.height}px` }
                         : {}),
@@ -1266,7 +1274,7 @@ export function GiftCelebrationOverlay({
                     initial={{ opacity: 0, y: -12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.08, duration: 0.3 }}
-                    className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-[#0A0D16]/90 px-3.5 py-1 text-[11px] font-semibold tracking-wide text-amber-300 shadow-lg backdrop-blur-md"
+                    className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-400/35 bg-[#0A0D16]/95 px-3.5 py-1 text-[11px] font-semibold tracking-wide text-amber-300 shadow-lg"
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tierTitle}</span>
@@ -1372,7 +1380,7 @@ export function GiftCelebrationOverlay({
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.08, duration: 0.3 }}
                     data-testid="vip-gift-title-badge"
-                    className="pointer-events-none inline-flex max-w-full items-center gap-2 whitespace-nowrap rounded-full border border-amber-300/40 bg-[#131029]/88 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg backdrop-blur-md"
+                    className="pointer-events-none inline-flex max-w-full items-center gap-2 whitespace-nowrap rounded-full border border-amber-300/40 bg-[#131029]/95 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg"
                   >
                     <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
                     <span className="truncate">{activeVip.event.gift.name}</span>
@@ -1391,7 +1399,7 @@ export function GiftCelebrationOverlay({
 
                 <div className="flex items-center gap-2">
                   {vipQueueCount > 0 && (
-                    <span className="rounded-xl border border-amber-300/40 bg-[#131029]/95 px-3 py-2 text-xs font-semibold text-amber-200 backdrop-blur-md shadow-lg">
+                    <span className="rounded-xl border border-amber-300/40 bg-[#131029]/95 px-3 py-2 text-xs font-semibold text-amber-200 shadow-lg">
                       <span className="font-mono-num">+{vipQueueCount}</span> في الطابور
                     </span>
                   )}
@@ -1401,7 +1409,7 @@ export function GiftCelebrationOverlay({
                       onClick={onSkipVip}
                       data-testid="skip-vip-gift-btn"
                       aria-label="تخطي العرض السينمائي"
-                      className="pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-200/20 bg-[#161230]/92 px-3.5 py-1.5 text-xs font-medium text-slate-100 shadow-lg backdrop-blur-md hover:bg-[#211C42]"
+                      className="pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-200/25 bg-[#161230]/95 px-3.5 py-1.5 text-xs font-medium text-slate-100 shadow-lg hover:bg-[#211C42]"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>تخطي العرض</span>

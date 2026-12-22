@@ -78,9 +78,13 @@ export function OwnerEmblem({
       <span
         data-testid="primary-owner-crest-icon"
         title="المالك الرئيسي للمنصة"
-        className={`inline-flex shrink-0 items-center justify-center ${className}`}
+        className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
       >
-        <OwnerCrestSvg className="h-4 w-4 drop-shadow-[0_1px_4px_rgba(245,158,11,0.55)]" />
+        <span
+          aria-hidden="true"
+          className="royal-halo-pulse pointer-events-none absolute -inset-1 rounded-full bg-amber-400/35 blur-[5px]"
+        />
+        <OwnerCrestSvg className="royal-crest-glow relative z-10 h-4 w-4" />
       </span>
     );
   }
@@ -89,16 +93,20 @@ export function OwnerEmblem({
     return (
       <div
         data-testid="primary-owner-seal-card"
-        className={`relative overflow-hidden rounded-2xl border border-amber-400/35 bg-gradient-to-l from-[#1C1238]/95 via-[#130C28]/95 to-[#1F153D]/95 px-3.5 py-2.5 shadow-[0_10px_28px_-14px_rgba(245,158,11,0.55)] ${className}`}
+        className={`royal-room-sheen relative overflow-hidden rounded-2xl border border-amber-300/55 bg-gradient-to-l from-[#241447]/95 via-[#160d30]/95 to-[#28184d]/95 px-3.5 py-2.5 shadow-[0_12px_32px_-12px_rgba(245,158,11,0.62),inset_0_1px_0_rgba(254,240,138,0.28)] ${className}`}
       >
-        <div className="flex items-center justify-between gap-2.5">
+        <div className="relative z-10 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/40 bg-[#0D071E]">
-              <OwnerCrestSvg className="h-7 w-7" />
+            <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/55 bg-[#0D071E] shadow-[0_0_14px_rgba(245,196,81,0.3)]">
+              <span
+                aria-hidden="true"
+                className="royal-halo-pulse pointer-events-none absolute inset-0 rounded-xl bg-amber-400/20 blur-sm"
+              />
+              <OwnerCrestSvg className="royal-crest-glow relative z-10 h-7 w-7" />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <p className="truncate text-xs font-extrabold text-amber-200">
+                <p className="truncate text-xs font-extrabold text-amber-100 drop-shadow-[0_1px_6px_rgba(245,196,81,0.35)]">
                   شعار الملكية الرئيسية الموثّق
                 </p>
               </div>
@@ -108,8 +116,8 @@ export function OwnerEmblem({
             </div>
           </div>
 
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-amber-300/40 bg-amber-400/15 px-2.5 py-1 text-[10.5px] font-extrabold text-amber-200">
-            <InfinityIcon className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+          <span className="royal-badge-sheen royal-vip-pill inline-flex shrink-0 items-center gap-1 rounded-xl border bg-amber-400/18 px-2.5 py-1 text-[10.5px] font-extrabold text-amber-100">
+            <InfinityIcon className="h-3.5 w-3.5 text-amber-200" aria-hidden="true" />
             <span>بلا حدود</span>
           </span>
         </div>
@@ -121,9 +129,9 @@ export function OwnerEmblem({
   return (
     <span
       data-testid="primary-owner-mark"
-      className={`inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400/40 bg-gradient-to-l from-amber-500/20 via-violet-500/15 to-amber-500/10 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-200 shadow-[inset_0_1px_0_rgba(254,240,138,0.2)] ${className}`}
+      className={`royal-badge-sheen royal-vip-pill inline-flex shrink-0 items-center gap-1 rounded-md border bg-gradient-to-l from-amber-500/28 via-yellow-400/18 to-amber-500/16 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 ${className}`}
     >
-      <OwnerCrestSvg className="h-3.5 w-3.5 shrink-0" />
+      <OwnerCrestSvg className="royal-crest-glow h-3.5 w-3.5 shrink-0" />
       <span className="whitespace-nowrap">المالك الرئيسي</span>
     </span>
   );

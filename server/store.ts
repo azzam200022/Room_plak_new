@@ -49,7 +49,9 @@ import {
 import { ROOM_THEMES_CATALOG, VIP_PACKAGES } from '../src/data/themesRegistry.ts';
 import {
   ALL_COSMETICS_CATALOG,
+  TEMP_GIFT_FRAME_DURATION_MS,
   isValidStickerAssetUrl,
+  resolveEffectiveAvatarFrame,
 } from '../src/data/cosmeticsRegistry.ts';
 import {
   ROOM_SEAT_TIERS,
@@ -787,11 +789,21 @@ class SawtnaStore {
     if (!user.userCode) {
       user.userCode = this.allocateNextUserCode();
     }
+    const now = Date.now();
+    if (
+      user.tempAvatarFrameExpiresAt &&
+      user.tempAvatarFrameExpiresAt <= now
+    ) {
+      user.tempAvatarFrameId = undefined;
+      user.tempAvatarFrameExpiresAt = undefined;
+    }
+    const effectiveFrame = resolveEffectiveAvatarFrame(user, now);
     const isOwner = this.isPrimaryAdmin(user.uid);
     const isDemoAccount = this.isTrialDemoUser(user.uid);
     if (!isOwner) {
       return {
         ...user,
+        equippedAvatarFrame: effectiveFrame,
         isPrimaryOwner: false,
         hasUnlimitedCoins: false,
         isDemoAccount,
@@ -799,6 +811,7 @@ class SawtnaStore {
     }
     return {
       ...user,
+      equippedAvatarFrame: effectiveFrame,
       isAdmin: true,
       isPrimaryOwner: true,
       hasUnlimitedCoins: true,
@@ -811,6 +824,7 @@ class SawtnaStore {
   }
 
   private decorateRoom(room: VoiceRoom): VoiceRoom {
+    const now = Date.now();
     const uniqueListeners: UserProfile[] = [];
     const seen = new Set<string>();
     for (const l of room.listeners ?? []) {
@@ -823,26 +837,47 @@ class SawtnaStore {
     const hostUser = this.data.users[room.hostId];
     return {
       ...room,
-      hostAvatarFrame: hostUser?.equippedAvatarFrame || room.hostAvatarFrame,
+      hostAvatarFrame: hostUser ? resolveEffectiveAvatarFrame(hostUser, now) : room.hostAvatarFrame,
       listenerCount: uniqueListeners.length,
       seats: room.seats.map((s) => {
         if (!s.occupiedByUid) {
-          return { ...s, isPrimaryOwner: false, avatarFrame: undefined, verifyBadge: undefined };
+          return {
+            ...s,
+            isPrimaryOwner: false,
+            avatarFrame: undefined,
+            tempAvatarFrameId: undefined,
+            tempAvatarFrameExpiresAt: undefined,
+            verifyBadge: undefined,
+          };
         }
         const occupant = this.data.users[s.occupiedByUid];
+        const hasActiveTemp = Boolean(
+          occupant?.tempAvatarFrameId &&
+            typeof occupant.tempAvatarFrameExpiresAt === 'number' &&
+            occupant.tempAvatarFrameExpiresAt > now
+        );
         return {
           ...s,
           isPrimaryOwner: this.isPrimaryAdmin(s.occupiedByUid),
-          avatarFrame: occupant ? occupant.equippedAvatarFrame : s.avatarFrame,
+          avatarFrame: occupant ? resolveEffectiveAvatarFrame(occupant, now) : s.avatarFrame,
+          tempAvatarFrameId: hasActiveTemp ? occupant!.tempAvatarFrameId : undefined,
+          tempAvatarFrameExpiresAt: hasActiveTemp ? occupant!.tempAvatarFrameExpiresAt : undefined,
           verifyBadge: occupant ? occupant.equippedVerifyBadge : s.verifyBadge,
         };
       }),
       members: room.members?.map((m) => {
         const memberUser = this.data.users[m.uid];
+        const hasActiveTemp = Boolean(
+          memberUser?.tempAvatarFrameId &&
+            typeof memberUser.tempAvatarFrameExpiresAt === 'number' &&
+            memberUser.tempAvatarFrameExpiresAt > now
+        );
         return {
           ...m,
           isPrimaryOwner: this.isPrimaryAdmin(m.uid),
-          avatarFrame: memberUser ? memberUser.equippedAvatarFrame : m.avatarFrame,
+          avatarFrame: memberUser ? resolveEffectiveAvatarFrame(memberUser, now) : m.avatarFrame,
+          tempAvatarFrameId: hasActiveTemp ? memberUser!.tempAvatarFrameId : undefined,
+          tempAvatarFrameExpiresAt: hasActiveTemp ? memberUser!.tempAvatarFrameExpiresAt : undefined,
           verifyBadge: memberUser ? memberUser.equippedVerifyBadge : m.verifyBadge,
         };
       }),
@@ -851,14 +886,23 @@ class SawtnaStore {
   }
 
   private decorateGameForViewer(game: RoomGameState, viewerUid: string): RoomGameState {
+    const now = Date.now();
     const sanitized = sanitizeGameForViewer(game, viewerUid);
     return {
       ...sanitized,
       players: sanitized.players.map((p) => {
         const live = this.data.users[p.uid];
+        const hasActiveTemp = Boolean(
+          live?.tempAvatarFrameId &&
+            typeof live.tempAvatarFrameExpiresAt === 'number' &&
+            live.tempAvatarFrameExpiresAt > now
+        );
         return {
           ...p,
-          avatarFrame: live ? live.equippedAvatarFrame : p.avatarFrame,
+          avatarFrame: live ? resolveEffectiveAvatarFrame(live, now) : p.avatarFrame,
+          tempAvatarFrameId: hasActiveTemp ? live!.tempAvatarFrameId : undefined,
+          tempAvatarFrameExpiresAt: hasActiveTemp ? live!.tempAvatarFrameExpiresAt : undefined,
+          bio: live ? live.bio : p.bio,
         };
       }),
     };
@@ -2568,6 +2612,320 @@ class SawtnaStore {
     return { ok: true };
   }
 
+  clearExpiredTempFrame(uid: string): { cleared: boolean; user?: UserProfile; roomId?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { cleared: false };
+    const now = Date.now();
+    if (!user.tempAvatarFrameExpiresAt || user.tempAvatarFrameExpiresAt > now) {
+      return { cleared: false };
+    }
+    user.tempAvatarFrameId = undefined;
+    user.tempAvatarFrameExpiresAt = undefined;
+    this.scheduleSave();
+    return {
+      cleared: true,
+      user: this.decorateUser(user),
+      roomId: user.currentRoomId ?? undefined,
+    };
+  }
+
+  sendFrameGift(payload: {
+    senderUid: string;
+    roomId?: string;
+    gameId?: string;
+    frameId: string;
+    recipientUid: string;
+    idempotencyKey?: string;
+  }): {
+    ok: boolean;
+    error?: string;
+    sender?: UserProfile;
+    room?: VoiceRoom;
+    events?: GiftEvent[];
+    messages?: RoomMessage[];
+    gameChatMessages?: GameChatMessage[];
+    targetGameId?: string;
+    walletTransactions?: WalletTransaction[];
+    notifications?: AppNotification[];
+    creditedUsers?: UserProfile[];
+    recipientUsers?: UserProfile[];
+    deductedAmount?: number;
+    remainingCoins?: number;
+    expiresAt?: number;
+  } {
+    if (!this.consumeIdempotency(payload.idempotencyKey)) {
+      return { ok: false, error: 'تمت معالجة هذه الهدية مسبقاً.' };
+    }
+    const sender = this.data.users[payload.senderUid];
+    const game = payload.gameId ? this.data.gamesById[payload.gameId] : undefined;
+    const room =
+      (payload.roomId ? this.data.rooms[payload.roomId] : undefined) ||
+      (game?.roomId ? this.data.rooms[game.roomId] : undefined);
+    const frame = this.findLiveCosmetic(payload.frameId);
+    if (!sender || !frame || frame.category !== 'avatar_frame' || frame.enabled === false || (!room && !game)) {
+      return { ok: false, error: 'الإطار المختار غير متاح للإهداء حالياً.' };
+    }
+    if (sender.isBanned || (room && (room.bans ?? []).some((b) => b.uid === sender.uid))) {
+      return { ok: false, error: 'غير مصرح لك بإرسال الهدايا حالياً.' };
+    }
+    const framePrice = Math.max(0, Math.floor(frame.price || 0));
+    if (!Number.isSafeInteger(framePrice)) {
+      return { ok: false, error: 'سعر الإطار غير صالح.' };
+    }
+
+    let targets: Array<{ uid: string; name: string; avatarUrl: string }> = [];
+    if (room && payload.recipientUid === 'all_speakers') {
+      targets = room.seats
+        .filter((s) => Boolean(s.occupiedByUid) && s.occupiedByUid !== sender.uid)
+        .map((s) => ({ uid: s.occupiedByUid, name: s.displayName, avatarUrl: s.avatarUrl }));
+      if (targets.length === 0) {
+        return { ok: false, error: 'لا يوجد متحدثون متواجدون داخل الغرفة حالياً.' };
+      }
+    } else if (room) {
+      const recUser = this.data.users[payload.recipientUid];
+      const recSeat = room.seats.find((s) => s.occupiedByUid === payload.recipientUid);
+      const recListener = room.listeners.find((l) => l.uid === payload.recipientUid);
+      const isRecipientInGame = Boolean(game && game.players.some((p) => p.uid === payload.recipientUid));
+      if (
+        (!isUserPresentInRoom(room, payload.recipientUid, recUser?.currentRoomId) && !isRecipientInGame) ||
+        isPracticeBotUid(payload.recipientUid)
+      ) {
+        return { ok: false, error: 'لا يمكن إرسال إطار لشخص غير متواجد داخل الغرفة حالياً.' };
+      }
+      targets = [
+        {
+          uid: payload.recipientUid,
+          name: recUser?.displayName || recSeat?.displayName || recListener?.displayName || 'مشارك',
+          avatarUrl: recUser?.avatarUrl || recSeat?.avatarUrl || recListener?.avatarUrl || '',
+        },
+      ];
+    } else if (game) {
+      if (isPracticeBotUid(payload.recipientUid)) {
+        return { ok: false, error: 'لا يمكن إرسال إطار للبوت التجريبي.' };
+      }
+      const pTarget = game.players.find((p) => p.uid === payload.recipientUid);
+      const recUser = this.data.users[payload.recipientUid];
+      if (!pTarget && !recUser) {
+        return { ok: false, error: 'المستلم غير متواجد في هذه المباراة.' };
+      }
+      targets = [
+        {
+          uid: payload.recipientUid,
+          name: recUser?.displayName || pTarget?.displayName || 'مشارك',
+          avatarUrl: recUser?.avatarUrl || pTarget?.avatarUrl || '',
+        },
+      ];
+    }
+
+    const totalCost = framePrice * targets.length;
+    const isUnlimitedSender = this.isPrimaryAdmin(sender.uid);
+    if (!isUnlimitedSender && (!Number.isFinite(sender.coins) || sender.coins < totalCost)) {
+      return {
+        ok: false,
+        error: `رصيد العملات غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, sender.coins).toLocaleString('en-US')} عملة.`,
+      };
+    }
+
+    if (!isUnlimitedSender) {
+      sender.coins = Math.max(0, Math.floor(sender.coins - totalCost));
+    }
+    const deductedAmount = isUnlimitedSender ? 0 : totalCost;
+    sender.totalGiftsSent += totalCost;
+    sender.level = Math.max(sender.level, 1 + Math.floor(sender.totalGiftsSent / 1000));
+    if (room) room.giftCoinsTotal += totalCost;
+
+    const ownerUser = room ? this.data.users[room.hostId] : undefined;
+    const isRoomOwnerPresent = room ? isUserPresentInRoom(room, room.hostId, ownerUser?.currentRoomId) : false;
+    const appAdminUid = this.resolveAppAdminUid();
+    const now = Date.now();
+    const expiresAt = now + TEMP_GIFT_FRAME_DURATION_MS;
+    const effectiveGameId = game?.id || (room ? this.data.activeGameIdByRoom[room.id] : undefined);
+
+    const syntheticGift: GiftItem = {
+      id: `frame_gift_${frame.id}`,
+      name: `إطار ${frame.name} (3 دقائق)`,
+      subtitle: 'إطار هدية مؤقت حول الصورة لمدة 3 دقائق',
+      price: framePrice,
+      tier: framePrice >= 1500 ? 'royal' : 'featured',
+      accentHex: frame.accentHex || '#F5C451',
+      imageUrl: frame.imageUrl,
+      durationMs: 3600,
+    };
+
+    const createdEvents: GiftEvent[] = [];
+    const createdMsgs: RoomMessage[] = [];
+    const createdGameChatMsgs: GameChatMessage[] = [];
+    const senderTxs: WalletTransaction[] = [];
+    const notifications: AppNotification[] = [];
+    const creditedUidSet = new Set<string>();
+    const recipientUsers: UserProfile[] = [];
+    const ROLE_LABEL_MAP = {
+      recipient: 'مستلم',
+      room_owner: 'صاحب الغرفة',
+      app_admin: 'مدير التطبيق',
+    } as const;
+
+    for (const target of targets) {
+      const recUser = this.data.users[target.uid];
+      if (recUser) {
+        recUser.tempAvatarFrameId = frame.id;
+        recUser.tempAvatarFrameExpiresAt = expiresAt;
+        recipientUsers.push(this.decorateUser(recUser));
+      }
+
+      const split = calculateGiftSplit({
+        totalAmount: framePrice,
+        recipientUid: target.uid,
+        roomOwnerUid: room ? room.hostId : appAdminUid,
+        isRoomOwnerPresent,
+        appAdminUid,
+      });
+
+      const ev: GiftEvent = {
+        id: `fgift_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        roomId: room ? room.id : effectiveGameId || 'online_game',
+        senderId: sender.uid,
+        senderName: sender.displayName,
+        senderAvatar: sender.avatarUrl,
+        recipientId: target.uid,
+        recipientName: target.name,
+        recipientAvatar: target.avatarUrl,
+        gift: syntheticGift,
+        quantity: 1,
+        totalCoins: framePrice,
+        createdAt: now,
+      };
+      createdEvents.push(ev);
+      this.data.giftEvents.unshift(ev);
+
+      for (const credit of Object.values(split.creditsByUid)) {
+        const creditUser = this.data.users[credit.uid];
+        if (creditUser) {
+          creditUser.coins = Math.max(0, Math.floor(creditUser.coins + credit.totalCoins));
+          creditUser.totalGiftsReceived += credit.totalCoins;
+          creditedUidSet.add(credit.uid);
+        }
+        const roleLabel = credit.roles.map((r) => ROLE_LABEL_MAP[r]).join(' + ');
+        const tx = this.appendWalletTx(credit.uid, {
+          kind: 'gift_received',
+          title: `حصة من إهداء إطار ${frame.name} (${roleLabel})`,
+          amount: credit.totalCoins,
+          balanceAfter: creditUser?.coins,
+          counterpartyName: sender.displayName,
+        });
+        if (credit.uid === sender.uid) senderTxs.push(tx);
+      }
+
+      if (room) {
+        room.seats = room.seats.map((s) => {
+          if (!s.occupiedByUid) return s;
+          const seatCredit = split.creditsByUid[s.occupiedByUid];
+          const isTarget = s.occupiedByUid === target.uid;
+          if (!seatCredit && !isTarget) return s;
+          return {
+            ...s,
+            charmCoins: (s.charmCoins ?? 0) + (seatCredit?.totalCoins ?? 0),
+            ...(isTarget
+              ? {
+                  avatarFrame: frame.id,
+                  tempAvatarFrameId: frame.id,
+                  tempAvatarFrameExpiresAt: expiresAt,
+                }
+              : {}),
+          };
+        });
+
+        const gmsg = this.appendRoomMessage(room.id, {
+          senderId: sender.uid,
+          senderName: sender.displayName,
+          senderAvatar: sender.avatarUrl,
+          text: `أهدى إطار "${frame.name}" لمدة 3 دقائق إلى ${target.name} ✨`,
+          type: 'gift',
+          giftId: syntheticGift.id,
+          giftName: syntheticGift.name,
+          giftCoins: framePrice,
+          giftQuantity: 1,
+          recipientId: target.uid,
+          recipientName: target.name,
+          recipientAvatar: target.avatarUrl,
+        });
+        createdMsgs.push(gmsg);
+      }
+
+      if (effectiveGameId && this.data.gamesById[effectiveGameId]) {
+        const chatEntry: GameChatMessage = {
+          id: `gchat_${now}_${Math.random().toString(36).slice(2, 6)}`,
+          gameId: effectiveGameId,
+          senderUid: sender.uid,
+          senderName: sender.displayName,
+          senderAvatar: sender.avatarUrl,
+          text: `أهدى إطار "${frame.name}" لمدة 3 دقائق إلى ${target.name} ✨`,
+          type: 'gift',
+          createdAt: now,
+        };
+        if (!this.data.gameChatByGameId) this.data.gameChatByGameId = {};
+        const prevChat = this.data.gameChatByGameId[effectiveGameId] ?? [];
+        this.data.gameChatByGameId[effectiveGameId] = [...prevChat, chatEntry].slice(-80);
+        createdGameChatMsgs.push(chatEntry);
+      }
+
+      senderTxs.push(
+        this.appendWalletTx(sender.uid, {
+          kind: 'gift_sent',
+          title: isUnlimitedSender
+            ? `إهداء إطار ${frame.name} (3 دقائق · رصيد المالك بلا حدود)`
+            : `إهداء إطار ${frame.name} (3 دقائق)`,
+          amount: isUnlimitedSender ? 0 : -framePrice,
+          balanceAfter: sender.coins,
+          counterpartyName: target.name,
+          idempotencyKey: payload.idempotencyKey,
+        })
+      );
+
+      if (target.uid !== sender.uid) {
+        notifications.push(
+          this.pushNotification(target.uid, {
+            type: 'gift',
+            title: `حصلت على إطار "${frame.name}" مؤقت!`,
+            body: `أهداه لك ${sender.displayName} وسيبقى حول صورتك لمدة 3 دقائق.`,
+            roomId: room?.id,
+            fromUid: sender.uid,
+            fromName: sender.displayName,
+          })
+        );
+      }
+    }
+
+    if (room) {
+      const levelUpMsg = this.awardRoomXp(room.id, totalCost);
+      if (levelUpMsg) createdMsgs.push(levelUpMsg);
+    }
+
+    const creditedUsers = Array.from(creditedUidSet)
+      .map((id) => this.data.users[id])
+      .filter((u): u is UserProfile => Boolean(u))
+      .map((u) => this.decorateUser(u));
+
+    this.data.giftEvents = this.data.giftEvents.slice(0, 300);
+    this.persistNow();
+    return {
+      ok: true,
+      sender: this.decorateUser(sender),
+      room: room ? this.decorateRoom(room) : undefined,
+      events: createdEvents,
+      messages: createdMsgs,
+      gameChatMessages: createdGameChatMsgs,
+      targetGameId: effectiveGameId,
+      walletTransactions: (this.data.walletTransactionsByUser[sender.uid] ?? []).slice(0, 60),
+      notifications,
+      creditedUsers,
+      recipientUsers,
+      deductedAmount,
+      remainingCoins: sender.coins,
+      expiresAt,
+    };
+  }
+
   sendGift(payload: {
     senderUid: string;
     roomId?: string;
@@ -3996,7 +4354,8 @@ class SawtnaStore {
   addGameChatMessage(
     gameId: string,
     senderUid: string,
-    rawText: string
+    rawText: string,
+    rawStickerUrl?: string
   ): { ok: boolean; message?: GameChatMessage; error?: string } {
     const g = this.data.gamesById[gameId];
     const user = this.data.users[senderUid];
@@ -4006,9 +4365,10 @@ class SawtnaStore {
     if (user.isBanned) {
       return { ok: false, error: 'غير مصرح لك بإرسال رسائل حالياً.' };
     }
+    const safeStickerUrl = isValidStickerAssetUrl(rawStickerUrl) ? rawStickerUrl!.trim() : undefined;
     const text = String(rawText || '').trim().slice(0, 300);
-    if (!text) {
-      return { ok: false, error: 'اكتب رسالة أولاً.' };
+    if (!text && !safeStickerUrl) {
+      return { ok: false, error: 'اكتب رسالة أو اختر ملصقاً أولاً.' };
     }
     const msg: GameChatMessage = {
       id: `gchat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -4016,7 +4376,8 @@ class SawtnaStore {
       senderUid: user.uid,
       senderName: user.displayName,
       senderAvatar: user.avatarUrl,
-      text,
+      text: text || 'ملصق',
+      stickerUrl: safeStickerUrl,
       type: 'chat',
       createdAt: Date.now(),
     };

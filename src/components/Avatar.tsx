@@ -65,16 +65,40 @@ export function Avatar({
   const framePad =
     size === 'xs' ? 'p-[1.5px]' : size === 'sm' ? 'p-[2px]' : 'p-[2.5px]';
 
+  const showRoyalMotion = (hasFrame || isPrimaryOwner) && size !== 'xs';
+  const auraColor = hasFrame && frameItem?.accentHex ? frameItem.accentHex : '#F5C451';
+
   return (
     <div
       className={`relative flex shrink-0 items-center justify-center leading-none ${
         fill ? 'h-full w-full' : ''
       }`}
     >
+      {showRoyalMotion && (
+        <span
+          aria-hidden="true"
+          style={{
+            background: `radial-gradient(circle, ${auraColor}55 0%, ${auraColor}1f 48%, transparent 74%)`,
+          }}
+          className="royal-halo-pulse pointer-events-none absolute -inset-[18%] z-0 rounded-full blur-[6px]"
+        />
+      )}
+      {showRoyalMotion && (
+        <span
+          aria-hidden="true"
+          style={{
+            background: `conic-gradient(from 0deg, transparent 0deg, ${auraColor}e6 42deg, #fff8d6 58deg, transparent 96deg, transparent 180deg, ${auraColor}b8 228deg, #fff8d6 242deg, transparent 280deg)`,
+            WebkitMask:
+              'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
+            mask: 'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
+          }}
+          className="royal-aura-ring pointer-events-none absolute -inset-[3px] z-[2] rounded-full opacity-85"
+        />
+      )}
       <div
         className={
           hasFrame
-            ? `flex aspect-square items-center justify-center rounded-full ${fill ? 'h-full w-full' : ''} ${framePad}`
+            ? `relative z-[1] flex aspect-square items-center justify-center rounded-full ${fill ? 'h-full w-full' : ''} ${framePad}`
             : 'contents'
         }
         style={
@@ -89,13 +113,13 @@ export function Avatar({
         }
       >
         <div
-          className={`relative aspect-square overflow-hidden rounded-full border transition-shadow duration-200 ${
+          className={`relative z-[1] aspect-square overflow-hidden rounded-full border transition-shadow duration-200 ${
             hasFrame
               ? 'border-[#120624]/70'
               : isSpeaking
                 ? 'ring-2 ring-amber-300 border-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.38)]'
                 : isPrimaryOwner
-                  ? 'ring-2 ring-amber-400/75 border-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.32)]'
+                  ? 'ring-2 ring-amber-300/85 border-amber-200 shadow-[0_0_16px_rgba(245,158,11,0.45)]'
                   : 'border-amber-100/20'
           } ${fill ? 'h-full w-full text-xs' : SIZE_CLASSES[size]} flex items-center justify-center font-semibold bg-[#181430]`}
         >
@@ -135,9 +159,9 @@ export function Avatar({
       {isPrimaryOwner && showOwnerBadge && size !== 'xs' && (
         <span
           title="المالك الرئيسي للمنصة"
-          className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#090612] shadow"
+          className="absolute -bottom-0.5 -right-0.5 z-10 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#090612] shadow-[0_0_10px_rgba(251,191,36,0.65)] ring-1 ring-amber-300/60"
         >
-          <OwnerCrestSvg className="h-3.5 w-3.5" />
+          <OwnerCrestSvg className="royal-crest-glow h-3.5 w-3.5" />
         </span>
       )}
     </div>

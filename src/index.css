@@ -296,6 +296,141 @@
   animation: entry-ring-flare 1.7s ease-in-out infinite;
 }
 
+/* ═══ Royal Gold Glow & Motion System (compositor-only, reduced-motion safe) ═══ */
+@keyframes royal-shimmer-sweep {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.72;
+  }
+  44% {
+    opacity: 0.65;
+  }
+  58%,
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes royal-halo-breathe {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.88;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes royal-conic-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes royal-crest-gleam {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 4px rgba(251, 191, 36, 0.55)) brightness(1);
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 11px rgba(254, 240, 138, 0.92)) brightness(1.16);
+    transform: scale(1.045);
+  }
+}
+
+.royal-badge-sheen {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.royal-badge-sheen::after {
+  content: '';
+  position: absolute;
+  inset: -25% auto -25% 0;
+  width: 46%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 248, 214, 0.58) 48%,
+    transparent 100%
+  );
+  animation: royal-shimmer-sweep 3.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.royal-room-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.royal-room-sheen::after {
+  content: '';
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 38%;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(254, 240, 138, 0.16) 45%,
+    rgba(255, 251, 235, 0.24) 52%,
+    transparent 100%
+  );
+  animation: royal-shimmer-sweep 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.royal-halo-pulse {
+  animation: royal-halo-breathe 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.royal-aura-ring {
+  animation: royal-conic-spin 7.5s linear infinite;
+  will-change: transform;
+}
+
+.royal-crest-glow {
+  animation: royal-crest-gleam 2.8s ease-in-out infinite;
+  will-change: transform, filter;
+}
+
+.royal-vip-pill {
+  border-color: rgba(253, 224, 71, 0.85);
+  box-shadow:
+    0 0 14px rgba(245, 196, 81, 0.34),
+    inset 0 1px 0 rgba(255, 248, 214, 0.38);
+}
+
+.royal-room-card-featured {
+  border-color: rgba(251, 191, 36, 0.62);
+  box-shadow:
+    0 0 0 1px rgba(254, 240, 138, 0.18),
+    0 14px 32px -12px rgba(245, 158, 11, 0.5),
+    inset 0 1px 0 rgba(255, 244, 196, 0.28);
+}
+
+.royal-room-card-featured:hover {
+  border-color: rgba(254, 240, 138, 0.9);
+  box-shadow:
+    0 0 0 1px rgba(254, 240, 138, 0.32),
+    0 18px 38px -12px rgba(245, 158, 11, 0.68),
+    inset 0 1px 0 rgba(255, 250, 220, 0.42);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

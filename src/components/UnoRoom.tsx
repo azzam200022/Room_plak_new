@@ -50,6 +50,7 @@ import {
   type UnoSoundSnapshot,
 } from '../game-engine/unoEngine';
 import { unoAudioManager, type UnoAudioStateSnapshot } from '../audioManager';
+import { GameStickerPicker } from './GameStickerPicker';
 
 export interface UnoRoomProps {
   game: RoomGameState;
@@ -68,7 +69,11 @@ export interface UnoRoomProps {
     gameId: string,
     action: Record<string, unknown>
   ) => Promise<{ ok: boolean; error?: string }>;
-  onSendMatchChat?: (gameId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  onSendMatchChat?: (
+    gameId: string,
+    text: string,
+    stickerUrl?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onPlayAgain?: (finishedGame: RoomGameState) => Promise<void> | void;
   onLeaveRoom: () => void;
 }
@@ -85,8 +90,21 @@ const UNO_UI_V4_DOCK = {
 interface FloatingReaction {
   id: string;
   emoji: string;
+  stickerUrl?: string;
   senderName: string;
   offsetX: number;
+}
+
+interface FlyingDrawnCard {
+  id: string;
+  startX: number;
+  startY: number;
+  dx: number;
+  dy: number;
+  endRotate: number;
+  isSelf: boolean;
+  delayMs: number;
+  phase: 'start' | 'end';
 }
 
 /**
@@ -660,6 +678,8 @@ function SelfCrownPortrait({
   timerSeconds,
   timerProgress,
   avatarFrameId,
+  strictFrame = false,
+  onSelect,
 }: {
   player: RoomGameState['players'][number] | null;
   isActiveTurn: boolean;
@@ -669,16 +689,16 @@ function SelfCrownPortrait({
   timerSeconds: number;
   timerProgress: number;
   avatarFrameId?: string;
+  strictFrame?: boolean;
+  onSelect?: () => void;
 }) {
   const name = player?.displayName || 'أنت';
-  const equippedFrame = findCosmeticItem(avatarFrameId || player?.avatarFrame);
+  const resolvedFrameId = strictFrame ? avatarFrameId : avatarFrameId || player?.avatarFrame;
+  const equippedFrame = findCosmeticItem(resolvedFrameId);
   const hasCustomFrame = Boolean(equippedFrame && equippedFrame.category === 'avatar_frame');
 
-  return (
-    <div
-      data-testid="uno-podium-bottom"
-      className="relative flex shrink-0 flex-col items-center"
-    >
+  const content = (
+    <>
       <div className="relative h-[84px] w-[78px]">
         {(isSpeaking || isActiveTurn) && (
           <span
@@ -764,6 +784,29 @@ function SelfCrownPortrait({
       <span className="z-20 -mt-1.5 min-w-[54px] rounded-full border border-[#E7B74A]/85 bg-[#140729]/95 px-3 py-0.5 text-center text-[10.5px] font-black text-amber-200 shadow-md whitespace-nowrap">
         أنت
       </span>
+    </>
+  );
+
+  if (onSelect) {
+    return (
+      <button
+        type="button"
+        data-testid="uno-podium-bottom"
+        onClick={onSelect}
+        aria-label="عرض ملفك الشخصي"
+        className="relative flex shrink-0 cursor-pointer flex-col items-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-300"
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      data-testid="uno-podium-bottom"
+      className="relative flex shrink-0 flex-col items-center"
+    >
+      {content}
     </div>
   );
 }
@@ -807,12 +850,25 @@ export function UnoRoom({
   const [showSettings, setShowSettings] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showEmojis, setShowEmojis] = useState(false);
+  const [emojiPanelTab, setEmojiPanelTab] = useState<'emojis' | 'stickers'>('stickers');
+  const [showChatStickers, setShowChatStickers] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [flyingCards, setFlyingCards] = useState<FlyingDrawnCard[]>([]);
+  const [newlyDrawnCardIds, setNewlyDrawnCardIds] = useState<Record<string, true>>({});
+  const [drawPilePulse, setDrawPilePulse] = useState(false);
   const [turnSecondsLeft, setTurnSecondsLeft] = useState(
     game.status === 'playing' ? UNO_TURN_DURATION_SECONDS : 0
   );
   const [turnProgress, setTurnProgress] = useState(game.status === 'playing' ? 1 : 0);
+
+  const drawPileRef = useRef<HTMLButtonElement | null>(null);
+  const handFanRef = useRef<HTMLElement | null>(null);
+  const podiumRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const prevGameIdRef = useRef<string | null>(null);
+  const prevHandIdsRef = useRef<Set<string> | null>(null);
+  const prevOpponentCountsRef = useRef<Record<string, number> | null>(null);
+  const drawAnimTimersRef = useRef<number[]>([]);
 
   const shuffledForGameIdRef = useRef<string | null>(null);
   const timerTickPlayedRef = useRef<boolean>(false);
@@ -843,6 +899,8 @@ export function UnoRoom({
       unoAudioManager.stopBgm();
       reactionTimersRef.current.forEach((t) => window.clearTimeout(t));
       reactionTimersRef.current = [];
+      drawAnimTimersRef.current.forEach((t) => window.clearTimeout(t));
+      drawAnimTimersRef.current = [];
     };
   }, []);
 
@@ -1010,6 +1068,24 @@ export function UnoRoom({
     }
   };
 
+  const handleSendSticker = (stickerUrl: string) => {
+    setShowEmojis(false);
+    setShowChatStickers(false);
+    const id = `rx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const offsetX = Math.round((Math.random() - 0.5) * 120);
+    setReactions((prev) => [
+      ...prev.slice(-8),
+      { id, emoji: 'ملصق', stickerUrl, senderName: currentUser.displayName, offsetX },
+    ]);
+    const timer = window.setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => r.id !== id));
+    }, 2200);
+    reactionTimersRef.current.push(timer);
+    if (onSendMatchChat) {
+      void onSendMatchChat(game.id, '', stickerUrl);
+    }
+  };
+
   const handleQuickPhrase = (phrase: string) => {
     if (onSendMatchChat) {
       void onSendMatchChat(game.id, phrase);
@@ -1047,6 +1123,138 @@ export function UnoRoom({
     if (seats.left) list.push({ player: seats.left, slot: 'left' });
     return list;
   }, [seats.left, seats.right, seats.top]);
+
+  // حركة طيران واضحة للأوراق المسحوبة من «كومة السحب» نحو يد اللاعب أو صورة الخصم
+  useEffect(() => {
+    const currentHandIds = new Set(myHand.map((c) => c.id));
+    const currentOpponentCounts: Record<string, number> = {};
+    for (const entry of opponentsList) {
+      const uid = entry.player.uid;
+      currentOpponentCounts[uid] =
+        unoState.handCounts?.[uid] ?? unoState.hands?.[uid]?.length ?? 0;
+    }
+
+    // تهيئة أولية بدون تشغيل حركة على التوزيع الافتتاحي عند بدء الجولة
+    if (prevGameIdRef.current !== game.id || !prevHandIdsRef.current || !prevOpponentCountsRef.current) {
+      prevGameIdRef.current = game.id;
+      prevHandIdsRef.current = currentHandIds;
+      prevOpponentCountsRef.current = currentOpponentCounts;
+      setFlyingCards([]);
+      setNewlyDrawnCardIds({});
+      return;
+    }
+
+    const prevHandIds = prevHandIdsRef.current;
+    const prevOppCounts = prevOpponentCountsRef.current;
+    prevHandIdsRef.current = currentHandIds;
+    prevOpponentCountsRef.current = currentOpponentCounts;
+
+    if (game.status !== 'playing') return;
+
+    const addedCards = myHand.filter((c) => !prevHandIds.has(c.id));
+    const isInitialBulkDeal = prevHandIds.size === 0 && addedCards.length >= 5;
+    const selfDrawn = isInitialBulkDeal ? [] : addedCards.slice(0, 4);
+
+    const oppDraws: Array<{ slot: 'left' | 'top' | 'right'; count: number }> = [];
+    for (const entry of opponentsList) {
+      const uid = entry.player.uid;
+      const prevCount = prevOppCounts[uid] ?? 0;
+      const nextCount = currentOpponentCounts[uid] ?? 0;
+      const diff = nextCount - prevCount;
+      if (prevCount > 0 && diff > 0 && diff <= 4) {
+        oppDraws.push({ slot: entry.slot, count: Math.min(diff, 3) });
+      }
+    }
+
+    if (selfDrawn.length === 0 && oppDraws.length === 0) return;
+
+    const drawRect = drawPileRef.current?.getBoundingClientRect();
+    if (!drawRect) return;
+    const startX = drawRect.left + drawRect.width / 2;
+    const startY = drawRect.top + drawRect.height * 0.42;
+
+    const batch: FlyingDrawnCard[] = [];
+    const nowStamp = Date.now();
+
+    if (selfDrawn.length > 0) {
+      const handRect = handFanRef.current?.getBoundingClientRect();
+      const targetBaseX = handRect ? handRect.left + handRect.width / 2 : startX + 35;
+      const targetBaseY = handRect ? handRect.top + handRect.height * 0.42 : startY + 210;
+
+      selfDrawn.forEach((card, i) => {
+        const spread = (i - (selfDrawn.length - 1) / 2) * 26;
+        batch.push({
+          id: `fly_self_${card.id}_${nowStamp}_${i}`,
+          startX,
+          startY,
+          dx: targetBaseX + spread - startX,
+          dy: targetBaseY - startY,
+          endRotate: (i - (selfDrawn.length - 1) / 2) * 8 - 4,
+          isSelf: true,
+          delayMs: i * 95,
+          phase: 'start',
+        });
+      });
+
+      // تمييز الأوراق الجديدة عند وصولها إلى اليد
+      setNewlyDrawnCardIds((prev) => {
+        const next = { ...prev };
+        for (const c of selfDrawn) next[c.id] = true;
+        return next;
+      });
+      const highlightClearTimer = window.setTimeout(() => {
+        setNewlyDrawnCardIds((prev) => {
+          const next = { ...prev };
+          for (const c of selfDrawn) delete next[c.id];
+          return next;
+        });
+      }, 1350);
+      drawAnimTimersRef.current.push(highlightClearTimer);
+    }
+
+    oppDraws.forEach(({ slot, count }) => {
+      const podRect = podiumRefs.current[slot]?.getBoundingClientRect();
+      if (!podRect) return;
+      const targetX = podRect.left + podRect.width / 2;
+      const targetY = podRect.top + podRect.height * 0.42;
+      for (let i = 0; i < count; i++) {
+        batch.push({
+          id: `fly_opp_${slot}_${nowStamp}_${i}`,
+          startX,
+          startY,
+          dx: targetX - startX + (i - (count - 1) / 2) * 10,
+          dy: targetY - startY,
+          endRotate: (i - (count - 1) / 2) * 14,
+          isSelf: false,
+          delayMs: i * 85,
+          phase: 'start',
+        });
+      }
+    });
+
+    if (batch.length === 0) return;
+
+    setDrawPilePulse(true);
+    const pulseTimer = window.setTimeout(() => setDrawPilePulse(false), 380);
+    drawAnimTimersRef.current.push(pulseTimer);
+
+    const spawnedIds = new Set(batch.map((b) => b.id));
+    setFlyingCards((prev) => [...prev.slice(-8), ...batch]);
+
+    const flightStartTimer = window.setTimeout(() => {
+      setFlyingCards((prev) =>
+        prev.map((fc) => (spawnedIds.has(fc.id) ? { ...fc, phase: 'end' } : fc))
+      );
+    }, 24);
+    drawAnimTimersRef.current.push(flightStartTimer);
+
+    const maxCleanupMs =
+      Math.max(...batch.map((b) => b.delayMs + (b.isSelf ? 660 : 540))) + 110;
+    const cleanupTimer = window.setTimeout(() => {
+      setFlyingCards((prev) => prev.filter((fc) => !spawnedIds.has(fc.id)));
+    }, maxCleanupMs);
+    drawAnimTimersRef.current.push(cleanupTimer);
+  }, [game.id, game.status, myHand, opponentsList, unoState.handCounts, unoState.hands]);
 
   const catchableOpponent = useMemo(
     () =>
@@ -1266,7 +1474,16 @@ export function UnoRoom({
                 style={{ transform: `translateX(${rx.offsetX}px)` }}
                 className="animate-float-reaction absolute bottom-1/3 flex flex-col items-center"
               >
-                <span className="text-4xl drop-shadow-lg">{rx.emoji}</span>
+                {rx.stickerUrl ? (
+                  <img
+                    src={rx.stickerUrl}
+                    alt="ملصق"
+                    decoding="async"
+                    className="h-20 w-20 object-contain drop-shadow-[0_8px_18px_rgba(0,0,0,0.65)]"
+                  />
+                ) : (
+                  <span className="text-4xl drop-shadow-lg">{rx.emoji}</span>
+                )}
                 <span className="rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                   {rx.senderName}
                 </span>
@@ -1305,23 +1522,30 @@ export function UnoRoom({
                 const { player } = entry;
                 const count = getPlayerCount(player.uid);
                 return (
-                  <OpponentPortrait
+                  <div
                     key={player.uid}
-                    player={player}
-                    cardCount={count}
-                    isActiveTurn={
-                      game.currentTurnUid === player.uid && game.status === 'playing'
-                    }
-                    unoCalled={Boolean(unoState.unoCalledBy?.[player.uid])}
-                    isSpeaking={isPlayerSpeaking(player.uid)}
-                    isMuted={isOpponentMuted(player.uid)}
-                    isForfeited={Boolean(game.forfeitedUids?.includes(player.uid))}
-                    testId={`uno-podium-${slot}`}
-                    timerSeconds={turnSecondsLeft}
-                    timerProgress={turnProgress}
-                    slotIndex={slotIndex}
-                    onSelect={onSelectPlayer ? () => onSelectPlayer(player) : undefined}
-                  />
+                    ref={(el) => {
+                      podiumRefs.current[slot] = el;
+                    }}
+                    className="flex flex-1 justify-center"
+                  >
+                    <OpponentPortrait
+                      player={player}
+                      cardCount={count}
+                      isActiveTurn={
+                        game.currentTurnUid === player.uid && game.status === 'playing'
+                      }
+                      unoCalled={Boolean(unoState.unoCalledBy?.[player.uid])}
+                      isSpeaking={isPlayerSpeaking(player.uid)}
+                      isMuted={isOpponentMuted(player.uid)}
+                      isForfeited={Boolean(game.forfeitedUids?.includes(player.uid))}
+                      testId={`uno-podium-${slot}`}
+                      timerSeconds={turnSecondsLeft}
+                      timerProgress={turnProgress}
+                      slotIndex={slotIndex}
+                      onSelect={onSelectPlayer ? () => onSelectPlayer(player) : undefined}
+                    />
+                  </div>
                 );
               })}
             </section>
@@ -1335,15 +1559,18 @@ export function UnoRoom({
               <div dir="ltr" className="flex items-center justify-center gap-7 sm:gap-10">
                 {/* كومة السحب ثلاثية الأبعاد بأوراق UNO الكلاسيكية */}
                 <button
+                  ref={drawPileRef}
                   type="button"
                   data-testid="uno-draw-pile-btn"
                   disabled={!isMyTurn || busy || unoState.phase === 'drawn_playable'}
                   onClick={() => void runAction({ type: 'draw_card' })}
                   aria-label={`سحب بطاقة (${unoState.drawPileCount ?? 0} متبقية)`}
-                  className={`group relative flex shrink-0 flex-col items-center transition-transform ${
-                    isMyTurn && unoState.phase !== 'drawn_playable'
-                      ? 'cursor-pointer hover:scale-105 active:scale-95'
-                      : 'cursor-default'
+                  className={`group relative flex shrink-0 flex-col items-center transition-transform duration-200 ${
+                    drawPilePulse
+                      ? 'scale-95 drop-shadow-[0_0_18px_rgba(255,215,90,0.8)]'
+                      : isMyTurn && unoState.phase !== 'drawn_playable'
+                        ? 'cursor-pointer hover:scale-105 active:scale-95'
+                        : 'cursor-default'
                   }`}
                 >
                   <div className="relative h-[126px] w-[82px]">
@@ -1495,6 +1722,12 @@ export function UnoRoom({
               timerSeconds={turnSecondsLeft}
               timerProgress={turnProgress}
               avatarFrameId={currentUser.equippedAvatarFrame}
+              strictFrame
+              onSelect={
+                onSelectPlayer && seats.bottom
+                  ? () => onSelectPlayer(seats.bottom!)
+                  : undefined
+              }
             />
 
             <div className="flex flex-1 items-center justify-end gap-2.5 pt-3">
@@ -1561,6 +1794,7 @@ export function UnoRoom({
 
           {/* ═══ يد اللاعب الطافية فوق أرضية بنفسجية عاكسة ناعمة ═══ */}
           <section
+            ref={handFanRef}
             aria-label="أوراقك في اليد"
             data-testid="uno-hand-fan"
             dir="rtl"
@@ -1592,7 +1826,8 @@ export function UnoRoom({
                       : Math.max(-13, Math.min(13, -rel * (total > 7 ? 2.1 : 3.5)));
                   const arcDropY = Math.abs(rel) * (total > 7 ? 1.8 : 2.8);
                   const playable = canPlayCardInTurn(card, unoState, isMyTurn);
-                  const playableLiftY = playable ? -14 : 0;
+                  const isNewlyDrawn = Boolean(newlyDrawnCardIds[card.id]);
+                  const playableLiftY = isNewlyDrawn ? -26 : playable ? -14 : 0;
                   const stepPx =
                     total <= 1
                       ? 74
@@ -1602,13 +1837,18 @@ export function UnoRoom({
                   return (
                     <div
                       key={card.id}
+                      data-newly-drawn={isNewlyDrawn ? 'true' : undefined}
                       style={{
                         marginInlineStart: `${overlapPx}px`,
-                        transform: `translateY(${arcDropY + playableLiftY}px) rotate(${angle}deg)`,
-                        zIndex: playable ? 30 + idx : idx + 1,
+                        transform: `translateY(${arcDropY + playableLiftY}px) rotate(${angle}deg) scale(${isNewlyDrawn ? 1.07 : 1})`,
+                        zIndex: isNewlyDrawn ? 45 : playable ? 30 + idx : idx + 1,
                         transformOrigin: 'center bottom',
                       }}
-                      className="shrink-0 transition-transform duration-150"
+                      className={`shrink-0 transition-transform duration-300 ${
+                        isNewlyDrawn
+                          ? 'rounded-[12px] shadow-[0_0_26px_rgba(255,220,102,0.95)] ring-2 ring-[#FFE58F]'
+                          : ''
+                      }`}
                     >
                       <RoyalUnoCard
                         card={card}
@@ -1698,23 +1938,56 @@ export function UnoRoom({
           </button>
         </div>
 
-        {/* شريط التفاعلات السريعة فوق الزر */}
+        {/* لوحة التفاعلات والملصقات المملوكة فوق الزر */}
         {showEmojis && (
           <div
             role="dialog"
-            aria-label="اختر تفاعلاً"
-            className="absolute bottom-[62px] right-2.5 z-40 flex items-center gap-1 rounded-full border border-[#E7B74A]/60 bg-[#1b0d38]/96 px-2.5 py-1.5 shadow-2xl backdrop-blur-md"
+            aria-label="اختر تفاعلاً أو ملصقاً"
+            className="absolute bottom-[64px] right-2.5 z-40 w-[min(92vw,300px)] rounded-2xl border border-[#E7B74A]/60 bg-[#1b0d38]/98 p-2 shadow-2xl"
           >
-            {QUICK_EMOJIS.map((em) => (
+            <div className="mb-2 flex items-center gap-1 rounded-xl bg-black/35 p-1">
               <button
-                key={em}
                 type="button"
-                onClick={() => handleSendReaction(em)}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-xl transition-transform hover:scale-115 active:scale-95"
+                onClick={() => setEmojiPanelTab('stickers')}
+                className={`flex-1 rounded-lg py-1 text-[11px] font-bold transition-colors ${
+                  emojiPanelTab === 'stickers'
+                    ? 'bg-amber-400 text-[#1a0d2e]'
+                    : 'text-slate-300 hover:bg-white/10'
+                }`}
               >
-                {em}
+                ملصقاتي
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setEmojiPanelTab('emojis')}
+                className={`flex-1 rounded-lg py-1 text-[11px] font-bold transition-colors ${
+                  emojiPanelTab === 'emojis'
+                    ? 'bg-amber-400 text-[#1a0d2e]'
+                    : 'text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                إيموجي
+              </button>
+            </div>
+            {emojiPanelTab === 'emojis' ? (
+              <div className="flex items-center justify-around py-1">
+                {QUICK_EMOJIS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => handleSendReaction(em)}
+                    className="flex h-9 w-9 items-center justify-center rounded-full text-xl transition-transform hover:scale-110 active:scale-95"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <GameStickerPicker
+                currentUser={currentUser}
+                onSelectSticker={handleSendSticker}
+              />
+            )}
           </div>
         )}
 
@@ -1934,7 +2207,17 @@ export function UnoRoom({
                     }`}
                   >
                     <span className="font-bold text-amber-300">{msg.senderName}: </span>
-                    <span>{msg.text}</span>
+                    {msg.stickerUrl ? (
+                      <img
+                        src={msg.stickerUrl}
+                        alt="ملصق"
+                        loading="lazy"
+                        decoding="async"
+                        className="mt-1 h-20 w-20 object-contain"
+                      />
+                    ) : (
+                      <span>{msg.text}</span>
+                    )}
                   </div>
                 ))
               )}
@@ -1952,11 +2235,32 @@ export function UnoRoom({
                 </button>
               ))}
             </div>
+            {showChatStickers && (
+              <div className="px-3 pt-2">
+                <GameStickerPicker
+                  currentUser={currentUser}
+                  onSelectSticker={handleSendSticker}
+                />
+              </div>
+            )}
             {onSendMatchChat && (
               <form
                 onSubmit={handleChatSubmit}
                 className="flex items-center gap-2 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
               >
+                <button
+                  type="button"
+                  onClick={() => setShowChatStickers((prev) => !prev)}
+                  aria-label="ملصقاتي"
+                  data-testid="uno-chat-stickers-toggle"
+                  className={`flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border text-base transition-colors ${
+                    showChatStickers
+                      ? 'border-amber-400 bg-amber-400/25 text-amber-200'
+                      : 'border-amber-300/25 bg-[#0c051c] text-amber-200 hover:bg-white/10'
+                  }`}
+                >
+                  😊
+                </button>
                 <input
                   type="text"
                   value={chatInput}
@@ -2046,6 +2350,51 @@ export function UnoRoom({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+        {/* طبقة الأوراق الطائرة من كومة السحب إلى اليد أو الخصم */}
+        {flyingCards.length > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="uno-flying-cards-layer"
+            className="pointer-events-none fixed inset-0 z-[70] overflow-hidden"
+          >
+            {flyingCards.map((fc) => {
+              const durationMs = fc.isSelf ? 560 : 480;
+              const transform =
+                fc.phase === 'end'
+                  ? `translate3d(${fc.dx}px, ${fc.dy}px, 0) rotate(${fc.endRotate}deg) scale(${fc.isSelf ? 1.06 : 0.72})`
+                  : `translate3d(0px, 0px, 0) rotate(0deg) scale(${fc.isSelf ? 0.92 : 0.85})`;
+              return (
+                <div
+                  key={fc.id}
+                  style={{
+                    left: `${fc.startX}px`,
+                    top: `${fc.startY}px`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className="fixed"
+                >
+                  <div
+                    style={{
+                      transform,
+                      opacity: fc.phase === 'end' ? 0.15 : 1,
+                      transitionProperty: 'transform, opacity',
+                      transitionDuration: `${durationMs}ms, ${Math.round(durationMs * 0.42)}ms`,
+                      transitionDelay: `${fc.delayMs}ms, ${fc.delayMs + Math.round(durationMs * 0.62)}ms`,
+                      transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1), ease-out',
+                    }}
+                    className={
+                      fc.isSelf
+                        ? 'h-[94px] w-[62px] rounded-[8px] shadow-[0_0_24px_rgba(255,214,96,0.9),0_14px_26px_rgba(0,0,0,0.75)]'
+                        : 'h-[58px] w-[39px] rounded-[5px] shadow-[0_0_16px_rgba(255,214,96,0.7),0_8px_16px_rgba(0,0,0,0.7)]'
+                    }
+                  >
+                    <ClassicUnoCardBack className="h-full w-full" />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

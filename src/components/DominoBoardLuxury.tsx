@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DominoMatchMode, RoomGamePlayer } from '../types';
+import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { Avatar } from './Avatar';
 
 export type PipValue = 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -633,20 +634,35 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
         className="group relative flex w-full min-w-0 items-center text-right transition-transform active:scale-[0.985]"
       >
         <div className="relative z-10 flex shrink-0 items-center justify-center">
-          <div className="pointer-events-none absolute -top-2.5 left-1/2 z-20 -translate-x-1/2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]">
-            <SmallCrown />
-          </div>
-          <div
-            className={`relative rounded-full p-[2px] shadow-md ${
-              isTurn
-                ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 shadow-[0_0_16px_rgba(251,191,36,0.75)]'
-                : 'bg-gradient-to-b from-amber-300/80 via-amber-500/75 to-amber-700'
-            }`}
-          >
-            <div className="rounded-full bg-[#1a0a38] p-0.5">
-              <Avatar src={player.avatarUrl} name={player.displayName} size="sm" />
-            </div>
-          </div>
+          {(() => {
+            const customFrame = findCosmeticItem(player.avatarFrame);
+            const hasCustomFrame = Boolean(customFrame && customFrame.category === 'avatar_frame');
+            return hasCustomFrame ? (
+              <Avatar
+                src={player.avatarUrl}
+                name={player.displayName}
+                size="sm"
+                avatarFrameId={player.avatarFrame}
+              />
+            ) : (
+              <>
+                <div className="pointer-events-none absolute -top-2.5 left-1/2 z-20 -translate-x-1/2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]">
+                  <SmallCrown />
+                </div>
+                <div
+                  className={`relative rounded-full p-[2px] shadow-md ${
+                    isTurn
+                      ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 shadow-[0_0_16px_rgba(251,191,36,0.75)]'
+                      : 'bg-gradient-to-b from-amber-300/80 via-amber-500/75 to-amber-700'
+                  }`}
+                >
+                  <div className="rounded-full bg-[#1a0a38] p-0.5">
+                    <Avatar src={player.avatarUrl} name={player.displayName} size="sm" />
+                  </div>
+                </div>
+              </>
+            );
+          })()}
           <span className="absolute -bottom-1.5 left-1/2 z-20 inline-flex min-w-[20px] -translate-x-1/2 items-center justify-center rounded-b-md rounded-t-sm border border-amber-200 bg-gradient-to-b from-[#3b1575] to-[#1d083d] px-1 font-mono-num text-[9px] font-black leading-tight text-amber-200 shadow">
             {level}
           </span>
@@ -788,7 +804,12 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                       className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.05] px-2.5 py-1.5"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <Avatar src={item.player.avatarUrl} name={item.player.displayName} size="xs" />
+                        <Avatar
+                          src={item.player.avatarUrl}
+                          name={item.player.displayName}
+                          size="xs"
+                          avatarFrameId={item.player.avatarFrame}
+                        />
                         <span className="truncate font-bold text-white">{item.player.displayName}</span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0 text-[11px]">
@@ -832,7 +853,12 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                       }}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-75"
                     >
-                      <Avatar src={item.player.avatarUrl} name={item.player.displayName} size="xs" />
+                      <Avatar
+                        src={item.player.avatarUrl}
+                        name={item.player.displayName}
+                        size="xs"
+                        avatarFrameId={item.player.avatarFrame}
+                      />
                       <span>{item.player.displayName}</span>
                     </button>
                   ))}

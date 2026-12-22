@@ -39,13 +39,21 @@ export function UserVerifyBadge({
               ? Star
               : Check;
 
+  const isRoyalBadge =
+    item.id === 'badge_verified_gold' ||
+    item.badgeKind === 'crown' ||
+    item.badgeKind === 'diamond' ||
+    item.badgeKind === 'flame';
+
   if (item.badgeImageUrl) {
     return (
       <img
         src={item.badgeImageUrl}
         alt={item.name}
         title={item.name}
-        className={`inline-block shrink-0 rounded-full object-contain drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)] ${sizeClass} ${className}`}
+        className={`inline-block shrink-0 rounded-full object-contain drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)] ${
+          isRoyalBadge ? 'royal-crest-glow' : ''
+        } ${sizeClass} ${className}`}
       />
     );
   }
@@ -54,7 +62,11 @@ export function UserVerifyBadge({
     <span
       title={item.name}
       aria-label={item.name}
-      className={`inline-flex shrink-0 items-center justify-center rounded-full shadow-[0_1px_6px_rgba(0,0,0,0.45)] ${sizeClass} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-full ${
+        isRoyalBadge
+          ? 'royal-badge-sheen royal-crest-glow ring-1 ring-amber-200/55 shadow-[0_0_10px_rgba(251,191,36,0.48)]'
+          : 'shadow-[0_1px_6px_rgba(0,0,0,0.45)]'
+      } ${sizeClass} ${className}`}
       style={{
         background: item.badgeBg || item.accentHex,
         color: item.badgeColor || '#ffffff',

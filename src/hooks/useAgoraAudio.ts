@@ -47,6 +47,7 @@ export function useAgoraAudio({
   const localTrackRef = useRef<IMicrophoneAudioTrack | null>(null);
   const isPublishedRef = useRef(false);
   const micSyncPromiseRef = useRef<Promise<void> | null>(null);
+  const pendingMicSyncRef = useRef(false);
   const remoteUidsRef = useRef<Set<string>>(new Set());
   const activeRoomRef = useRef<string | null>(null);
   const sessionSeqRef = useRef(0);
@@ -158,13 +159,18 @@ export function useAgoraAudio({
 
   const syncMicrophoneTrack = useCallback(async () => {
     if (micSyncPromiseRef.current) {
+      pendingMicSyncRef.current = true;
       return micSyncPromiseRef.current;
     }
     const run = async () => {
       const client = clientRef.current;
       if (!client || !activeRoomRef.current) return;
 
-      const shouldCaptureMic = allowMicCaptureRef.current && isSeatedRef.current;
+      // Only capture & publish the microphone when seated AND explicitly unmuted.
+      // When muted/closed, unpublish + stop + close releases the mic hardware,
+      // prevents any audio from reaching remote players, and stops Agora publish billing.
+      const shouldCaptureMic =
+        allowMicCaptureRef.current && isSeatedRef.current && !isMutedRef.current;
       if (!shouldCaptureMic) {
         await stopAndReleaseLocalMic(client);
         micDeniedRef.current = false;
@@ -188,7 +194,12 @@ export function useAgoraAudio({
             ANS: true,
             AGC: true,
           });
-          if (clientRef.current !== client || !isSeatedRef.current || !allowMicCaptureRef.current) {
+          if (
+            clientRef.current !== client ||
+            !isSeatedRef.current ||
+            !allowMicCaptureRef.current ||
+            isMutedRef.current
+          ) {
             track.stop();
             track.close();
             return;
@@ -196,9 +207,6 @@ export function useAgoraAudio({
           localTrackRef.current = track;
           setMicPermission('granted');
           micDeniedRef.current = false;
-          if (isMutedRef.current) {
-            await track.setMuted(true);
-          }
           await client.publish(track);
           isPublishedRef.current = true;
           if (activeRoomRef.current) {
@@ -219,26 +227,25 @@ export function useAgoraAudio({
 
       const track = localTrackRef.current;
       if (track) {
-        const muted = isMutedRef.current;
         try {
-          await track.setMuted(muted);
+          await track.setMuted(false);
         } catch {
           // Ignore mute toggle race
         }
-        if (muted) {
-          resetSpeakingIndicator();
-        } else {
-          startSpeakingMeter();
-        }
+        startSpeakingMeter();
       }
     };
 
     const p = run().finally(() => {
       micSyncPromiseRef.current = null;
+      if (pendingMicSyncRef.current) {
+        pendingMicSyncRef.current = false;
+        void syncMicrophoneTrack();
+      }
     });
     micSyncPromiseRef.current = p;
     return p;
-  }, [resetSpeakingIndicator, sendAudioStatus, startSpeakingMeter, stopAndReleaseLocalMic]);
+  }, [sendAudioStatus, startSpeakingMeter, stopAndReleaseLocalMic]);
 
   const leaveAudioChannel = useCallback(() => {
     sessionSeqRef.current += 1;

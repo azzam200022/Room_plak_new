@@ -268,7 +268,7 @@ export function RoomsView({
               <div
                 key={myRoom.id}
                 data-testid={`my-room-card-${myRoom.id}`}
-                className="group relative h-28 w-full overflow-hidden rounded-2xl border border-amber-400/50 bg-[#140D2A] shadow-[0_14px_30px_-14px_rgba(245,158,11,0.45)]"
+                className="royal-room-sheen royal-room-card-featured group relative h-28 w-full overflow-hidden rounded-2xl border bg-[#140D2A]"
               >
                 {sanitizeDisplayMediaUrl(myRoom.coverImage) ? (
                   <img
@@ -282,10 +282,10 @@ export function RoomsView({
                 )}
                 <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,5,18,0.88)_0%,rgba(10,7,24,0.68)_50%,rgba(8,5,18,0.92)_100%)]" />
 
-                <div className="absolute inset-0 flex items-center justify-between gap-3 px-4">
+                <div className="absolute inset-0 z-10 flex items-center justify-between gap-3 px-4">
                   <div className="min-w-0 space-y-1">
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-[#140A28]/85 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                      <Crown className="h-3 w-3" aria-hidden="true" />
+                    <span className="royal-badge-sheen royal-vip-pill inline-flex items-center gap-1 rounded-full border bg-[#140A28]/90 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                      <Crown className="royal-crest-glow h-3 w-3 text-amber-300" aria-hidden="true" />
                       <span>غرفتي الخاصة</span>
                     </span>
                     <h2 className="truncate font-display text-sm font-extrabold text-white">
@@ -373,6 +373,7 @@ export function RoomsView({
           >
             {sectionRooms.map((room) => {
               const isCurrent = activeRoomId === room.id;
+              const isRoyalRoom = Boolean(room.isFeatured || isCurrent || (room.roomLevel ?? 1) >= 3);
               return (
                 <button
                   key={room.id}
@@ -380,9 +381,9 @@ export function RoomsView({
                   data-testid={`room-card-${room.id}`}
                   onClick={() => onEnterRoom(room.id)}
                   className={`group relative aspect-[4/4.4] w-full overflow-hidden rounded-2xl border bg-[#140D2A] text-right transition-all duration-200 ${
-                    isCurrent
-                      ? 'border-amber-400 shadow-[0_12px_28px_-12px_rgba(245,158,11,0.65)]'
-                      : 'border-white/10 hover:border-amber-400/55'
+                    isRoyalRoom
+                      ? 'royal-room-sheen royal-room-card-featured'
+                      : 'border-white/10 hover:border-amber-400/60 hover:shadow-[0_12px_28px_-14px_rgba(245,158,11,0.45)]'
                   }`}
                 >
                   {sanitizeDisplayMediaUrl(room.coverImage) ? (
@@ -400,7 +401,17 @@ export function RoomsView({
 
                   <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(8,6,18,0.08)_0%,rgba(8,6,18,0.35)_48%,rgba(6,4,14,0.92)_100%)]" />
 
-                  <div className="absolute inset-x-2.5 bottom-2.5 space-y-1">
+                  {isRoyalRoom && (
+                    <span
+                      aria-label={isCurrent ? 'غرفتك الحالية' : 'غرفة ملكية مميزة'}
+                      title={isCurrent ? 'غرفتك الحالية' : 'غرفة ملكية مميزة'}
+                      className="royal-badge-sheen royal-vip-pill absolute top-2 left-2 z-10 inline-flex h-7 w-7 items-center justify-center rounded-full border bg-[#140728]/88 backdrop-blur-sm"
+                    >
+                      <Crown className="royal-crest-glow h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    </span>
+                  )}
+
+                  <div className="absolute inset-x-2.5 bottom-2.5 z-10 space-y-1">
                     <div className="room-title-marquee-wrap w-full overflow-hidden">
                       <h3 className="sr-only">{room.title}</h3>
                       <div

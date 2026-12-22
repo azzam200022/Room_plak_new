@@ -104,6 +104,7 @@ import {
   respondOnlineGameInviteApi,
   sendDirectMessageApi,
   sendFriendRequestApi,
+  sendFrameGiftApi,
   sendGameChatApi,
   sendGiftApi,
   startGameApi,
@@ -1363,6 +1364,9 @@ function AppShell() {
         r.id === activeRoomId ? { ...r, seats: toggleSeatMuteInList(r.seats, currentUser.uid) } : r
       )
     );
+    if (!nextMuted && !channelJoined) {
+      void joinAudioChannel(activeRoomId);
+    }
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
@@ -1670,12 +1674,80 @@ function AppShell() {
     }
   };
 
+  const handleSendFrameGift = async (
+    frame: CosmeticItem,
+    recipientUid: string,
+    recipientName: string
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
+    if (!activeRoomId) return { ok: false, error: 'لا توجد غرفة نشطة.' };
+    try {
+      const idempotencyKey = `fgift_${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const res = await sendFrameGiftApi(currentUser.uid, {
+        roomId: activeRoomId,
+        frameId: frame.id,
+        recipientUid,
+        idempotencyKey,
+      });
+      setCurrentUser(res.sender);
+      if (res.room) {
+        setRooms((prev) => prev.map((r) => (r.id === res.room!.id ? res.room! : r)));
+      }
+      setWalletTransactions(res.walletTransactions);
+      for (const ev of res.events as GiftEvent[]) {
+        launchCelebration(ev);
+      }
+      const deductedAmount =
+        typeof res.deductedAmount === 'number'
+          ? res.deductedAmount
+          : hasUserUnlimitedCoins(res.sender)
+            ? 0
+            : Math.max(0, frame.price);
+      const remainingCoins =
+        typeof res.remainingCoins === 'number' ? res.remainingCoins : res.sender.coins;
+      showToast(
+        formatGiftActionSummary({
+          actionLabel: `تم إهداء إطار ${frame.name} (3 دقائق) إلى ${recipientName}`,
+          deductedAmount,
+          remainingCoins,
+          hasUnlimitedCoins: hasUserUnlimitedCoins(res.sender),
+        })
+      );
+      return { ok: true, deductedAmount, remainingCoins };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'تعذر إهداء الإطار.' };
+    }
+  };
+
+  useEffect(() => {
+    const expiresAt = currentUser.tempAvatarFrameExpiresAt;
+    if (!expiresAt) return;
+    const delay = expiresAt - Date.now();
+    if (delay <= 0) {
+      setCurrentUser((prev) =>
+        prev.tempAvatarFrameExpiresAt === expiresAt
+          ? { ...prev, tempAvatarFrameId: undefined, tempAvatarFrameExpiresAt: undefined }
+          : prev
+      );
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCurrentUser((prev) =>
+        prev.tempAvatarFrameExpiresAt === expiresAt
+          ? { ...prev, tempAvatarFrameId: undefined, tempAvatarFrameExpiresAt: undefined }
+          : prev
+      );
+      showToast('انتهت مدة الإطار المؤقت المهداة (3 دقائق)');
+    }, delay + 150);
+    return () => window.clearTimeout(timer);
+  }, [currentUser.tempAvatarFrameExpiresAt, showToast]);
+
   const handleSendMatchChat = async (
     gameId: string,
-    text: string
+    text: string,
+    stickerUrl?: string
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const res = await sendGameChatApi(currentUser.uid, gameId, text);
+      const res = await sendGameChatApi(currentUser.uid, gameId, text, stickerUrl);
       setGameChatByGameId((prev) => {
         const existing = prev[gameId] ?? [];
         if (existing.some((m) => m.id === res.message.id)) return prev;
@@ -2967,6 +3039,7 @@ function AppShell() {
             giftPreferences={giftPreferences}
             onToggleSfxMute={handleToggleGiftSfx}
             onSendGift={handleSendGift}
+            onSendFrameGift={handleSendFrameGift}
             onPreviewGift={handlePreviewGift}
           />
 

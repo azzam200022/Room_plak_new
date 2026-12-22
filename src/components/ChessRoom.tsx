@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { GameChatMessage, RoomGamePlayer, RoomGameState, RoomSeat, UserProfile } from '../types';
+import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import {
   computeExactLegalChessMoves,
   type ChessBoardSnapshot,
@@ -74,6 +75,7 @@ function CircularPlayerAvatar({
   sizeClass = 'h-11 w-11',
   isMicOn,
   showBadges = true,
+  avatarFrameId,
 }: {
   src?: string;
   name: string;
@@ -81,29 +83,59 @@ function CircularPlayerAvatar({
   sizeClass?: string;
   isMicOn?: boolean;
   showBadges?: boolean;
+  avatarFrameId?: string;
 }) {
+  const frameItem = findCosmeticItem(avatarFrameId);
+  const hasFrame = Boolean(frameItem && frameItem.category === 'avatar_frame');
   return (
     <div className="relative shrink-0">
       <div
-        className={`relative flex ${sizeClass} items-center justify-center overflow-hidden rounded-full border-2 transition-shadow duration-200 ${
-          isSpeaking
-            ? 'border-emerald-300 shadow-[0_0_16px_rgba(52,211,153,0.75)]'
-            : 'border-amber-300/90 shadow-[0_0_10px_rgba(251,191,36,0.3)]'
-        } bg-gradient-to-b from-[#3d295c] to-[#1a0f2e]`}
+        className={`relative flex aspect-square ${sizeClass} items-center justify-center rounded-full ${
+          hasFrame && frameItem!.ringCss
+            ? 'p-[2px]'
+            : `border-2 ${
+                isSpeaking
+                  ? 'border-emerald-300 shadow-[0_0_16px_rgba(52,211,153,0.75)]'
+                  : 'border-amber-300/90 shadow-[0_0_10px_rgba(251,191,36,0.3)]'
+              }`
+        } bg-gradient-to-b from-[#3d295c] to-[#1a0f2e] transition-shadow duration-200`}
+        style={
+          hasFrame && frameItem!.ringCss
+            ? {
+                background: frameItem!.ringCss,
+                boxShadow: isSpeaking
+                  ? '0 0 16px rgba(52,211,153,0.75)'
+                  : frameItem!.glowCss,
+              }
+            : undefined
+        }
       >
-        {src ? (
-          <img
-            src={src}
-            alt={name}
-            className="h-full w-full object-cover"
-            draggable={false}
-          />
-        ) : (
-          <span className="font-display text-sm font-black text-amber-100">
-            {getInitials(name)}
-          </span>
-        )}
+        <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#1a0f2e]">
+          {src ? (
+            <img
+              src={src}
+              alt={name}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+              draggable={false}
+            />
+          ) : (
+            <span className="font-display text-sm font-black text-amber-100">
+              {getInitials(name)}
+            </span>
+          )}
+        </div>
       </div>
+      {hasFrame && frameItem!.frameImageUrl && (
+        <img
+          src={frameItem!.frameImageUrl}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className="pointer-events-none absolute left-1/2 top-1/2 z-[5] h-[132%] w-[132%] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+        />
+      )}
 
       {showBadges && (
         <>
@@ -711,13 +743,22 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
               />
 
               {/* Right Side (RTL start): YOU */}
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => mePlayer && onSelectPlayer?.(mePlayer)}
+                className="flex min-w-0 flex-1 items-center gap-2 text-right"
+              >
                 <CircularPlayerAvatar
                   src={mePlayer?.avatarUrl}
                   name={mePlayer?.displayName ?? currentUser.displayName}
                   isSpeaking={meSpeaking}
                   isMicOn={isMyMicOn}
                   sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+                  avatarFrameId={
+                    mePlayer?.uid === currentUser.uid
+                      ? currentUser.equippedAvatarFrame
+                      : mePlayer?.avatarFrame
+                  }
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-display text-[11.5px] font-extrabold leading-tight text-white sm:text-xs">
@@ -727,7 +768,7 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                     {myColor === 'w' ? 'الأبيض' : 'أسود'}
                   </p>
                 </div>
-              </div>
+              </button>
 
               {/* Center: Green Crowned Turn Badge */}
               <div className="relative z-10 flex shrink-0 flex-col items-center justify-center px-0.5">
@@ -774,6 +815,7 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                   isSpeaking={oppSpeaking}
                   isMicOn={false}
                   sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+                  avatarFrameId={opponentPlayer?.avatarFrame}
                 />
               </button>
             </div>
@@ -1049,22 +1091,29 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                               className="pointer-events-none absolute inset-0 z-20 flex items-end justify-center"
                               style={{
                                 transformStyle: 'preserve-3d',
-                                transformOrigin: 'center 82%',
+                                transformOrigin: 'center 84%',
+                                backfaceVisibility: 'hidden',
                                 transform: is3DTilt
-                                  ? `rotateX(-21deg) translateY(${isSelected ? '-20%' : '-6%'}) scale(${isSelected ? 1.2 : 1.12})`
-                                  : `translateY(${isSelected ? '-10%' : '-2%'}) scale(${isSelected ? 1.14 : 1.02})`,
+                                  ? `rotateX(-18deg) translateY(${isSelected ? '-18%' : '-3%'}) scale(${isSelected ? 1.15 : 1.04})`
+                                  : `translateY(${isSelected ? '-9%' : '-1%'}) scale(${isSelected ? 1.1 : 1.0})`,
                                 transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+                                willChange: 'transform',
                               }}
                             >
                               {/* Soft grounded contact shadow */}
                               <span
                                 aria-hidden="true"
-                                className="absolute bottom-[6%] h-[22%] w-[68%] rounded-full bg-black/55 blur-[2px]"
+                                className="absolute bottom-[5%] h-[18%] w-[64%] rounded-full bg-black/50"
+                                style={{
+                                  background:
+                                    'radial-gradient(ellipse at center, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.22) 55%, transparent 78%)',
+                                }}
                               />
                               <img
                                 src={pieceSrc}
                                 alt={piece ?? ''}
-                                className="relative h-[122%] w-[98%] max-w-none object-contain object-bottom drop-shadow-[0_4px_5px_rgba(0,0,0,0.62)]"
+                                decoding="async"
+                                className="relative h-[132%] w-[104%] max-w-none object-contain object-bottom drop-shadow-[0_3px_4px_rgba(0,0,0,0.5)]"
                                 draggable={false}
                               />
                             </span>
@@ -1293,6 +1342,11 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                     isSpeaking={speakerSet.has(p.uid)}
                     sizeClass="h-6 w-6"
                     showBadges={false}
+                    avatarFrameId={
+                      p.uid === currentUser.uid
+                        ? currentUser.equippedAvatarFrame
+                        : p.avatarFrame
+                    }
                   />
                 ))}
               </div>
