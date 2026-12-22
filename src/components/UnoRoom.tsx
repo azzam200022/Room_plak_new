@@ -16,6 +16,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   Crown,
+  Gift,
+  Layers,
   Loader2,
   Mic,
   MicOff,
@@ -74,11 +76,165 @@ export interface UnoRoomProps {
 const QUICK_EMOJIS = ['👏', '🔥', '😂', '👑', '🎉', '😮'];
 const QUICK_PHRASES = ['كفو!', 'بالتوفيق!', 'أونو!'];
 
+const UNO_UI_V4_DOCK = {
+  chat: '/assets/uno/ui_v4/dock_chat_v4.png',
+  micOff: '/assets/uno/ui_v4/dock_mic_off_v4.png',
+  emoji: '/assets/uno/ui_v4/dock_emoji_v4.png',
+} as const;
+
 interface FloatingReaction {
   id: string;
   emoji: string;
   senderName: string;
   offsetX: number;
+}
+
+/**
+ * ظهر بطاقة أونو كلاسيكي (إطار كريمي ذهبي + خلفية سوداء + بيضاوي أحمر + شعار UNO ذهبي)
+ * مطابق تماماً للتصميم المرفق في مراوح الخصوم وكومة السحب.
+ */
+function ClassicUnoCardBack({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 100 150"
+      aria-hidden="true"
+      className={`select-none ${className}`}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient id="unoBackBorder" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#FFF3CE" />
+          <stop offset="50%" stopColor="#EBC672" />
+          <stop offset="100%" stopColor="#B98229" />
+        </linearGradient>
+        <linearGradient id="unoBackOval" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#F02336" />
+          <stop offset="55%" stopColor="#CF0E22" />
+          <stop offset="100%" stopColor="#940818" />
+        </linearGradient>
+        <linearGradient id="unoBackText" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFF59D" />
+          <stop offset="48%" stopColor="#FFD21F" />
+          <stop offset="100%" stopColor="#F59E0B" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="1"
+        y="1"
+        width="98"
+        height="148"
+        rx="11"
+        fill="url(#unoBackBorder)"
+        stroke="#7D5212"
+        strokeWidth="1.2"
+      />
+      <rect x="6.5" y="6.5" width="87" height="137" rx="7.5" fill="#0B090E" />
+      <g transform="translate(50 75) rotate(-25)">
+        <ellipse cx="0" cy="0" rx="33" ry="52" fill="url(#unoBackOval)" />
+        <ellipse
+          cx="0"
+          cy="0"
+          rx="30.5"
+          ry="49"
+          fill="none"
+          stroke="rgba(255,215,120,0.22)"
+          strokeWidth="1.2"
+        />
+      </g>
+      <g transform="translate(50 76) rotate(-18)">
+        <text
+          x="0"
+          y="9"
+          textAnchor="middle"
+          fontFamily="Arial Black, Impact, sans-serif"
+          fontWeight="900"
+          fontSize="30"
+          letterSpacing="-1.5"
+          fill="#0B090E"
+          stroke="#0B090E"
+          strokeWidth="8"
+          strokeLinejoin="round"
+        >
+          UNO
+        </text>
+        <text
+          x="0"
+          y="9"
+          textAnchor="middle"
+          fontFamily="Arial Black, Impact, sans-serif"
+          fontWeight="900"
+          fontSize="30"
+          letterSpacing="-1.5"
+          fill="url(#unoBackText)"
+        >
+          UNO
+        </text>
+      </g>
+    </svg>
+  );
+}
+
+/**
+ * زخرفة ذهبية أنيقة في زوايا الإطار المستطيل الملكي للطاولة.
+ */
+function RoyalCornerFlourish({
+  position,
+}: {
+  position: 'tl' | 'tr' | 'bl' | 'br';
+}) {
+  const transform =
+    position === 'tr'
+      ? 'scaleX(-1)'
+      : position === 'bl'
+        ? 'scaleY(-1)'
+        : position === 'br'
+          ? 'scale(-1, -1)'
+          : undefined;
+  const posClass =
+    position === 'tl'
+      ? 'top-[5px] left-[5px]'
+      : position === 'tr'
+        ? 'top-[5px] right-[5px]'
+        : position === 'bl'
+          ? 'bottom-[5px] left-[5px]'
+          : 'bottom-[5px] right-[5px]';
+
+  return (
+    <svg
+      viewBox="0 0 42 42"
+      aria-hidden="true"
+      style={{ transform }}
+      className={`pointer-events-none absolute z-10 h-9 w-9 text-[#F2C95D]/85 ${posClass}`}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="M3 38V14C3 7.5 7.5 3 14 3H38"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M7 28C7 18 10 12 16 10C21 8.5 23 11.5 20.5 14C18.5 16 15 14.5 14 12"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+      <path
+        d="M11 7C17 7 22 9 27 7C30 5.8 31 3.8 29 3"
+        stroke="currentColor"
+        strokeWidth="1.15"
+        strokeLinecap="round"
+      />
+      <path
+        d="M3 23C5.5 19 8 18 10 20C11.5 21.5 10.5 24 8.5 24.5"
+        stroke="currentColor"
+        strokeWidth="1.15"
+        strokeLinecap="round"
+      />
+      <circle cx="9.5" cy="9.5" r="1.6" fill="currentColor" />
+    </svg>
+  );
 }
 
 /**
@@ -145,8 +301,8 @@ function RoyalUnoCard({
 
   const dims =
     size === 'pile'
-      ? 'h-[66px] w-[44px]'
-      : 'h-[115px] w-[76px]';
+      ? 'h-[76px] w-[52px]'
+      : 'h-[112px] w-[74px]';
 
   const fallbackBg =
     card.color === 'red'
@@ -184,8 +340,8 @@ function RoyalUnoCard({
         size === 'hand' && playable
           ? 'cursor-pointer ring-2 ring-[#FFE58F] shadow-[0_0_20px_rgba(255,212,96,0.78),0_10px_20px_rgba(0,0,0,0.68)] hover:-translate-y-1.5 active:scale-95'
           : size === 'hand'
-            ? 'cursor-not-allowed ring-1 ring-amber-200/20 shadow-[0_8px_16px_rgba(0,0,0,0.62)]'
-            : 'shadow-[0_8px_18px_rgba(0,0,0,0.78)]',
+            ? 'cursor-not-allowed ring-[1.5px] ring-[#F3D98B]/70 shadow-[0_8px_16px_rgba(0,0,0,0.68)]'
+            : 'ring-[2px] ring-[#F6E2A5] shadow-[0_10px_22px_rgba(0,0,0,0.82)]',
       ].join(' ')}
     >
       {!imgFailed ? (
@@ -276,98 +432,48 @@ function RoyalUnoCard({
 }
 
 /**
- * مروحة بطاقات الخصم المقلوبة (Mini Fan) على الحافة الداخلية للطاولة:
- * - عرض البطاقة ~34px بنسبة 2:3 مع ظل ناعم drop-shadow
- * - شارة دائرية تُظهر العدد الفعلي للأوراق
+ * مروحة بطاقات الخصم المقلوبة (Classic black/red/yellow UNO card backs)
+ * موضوعة مباشرة أسفل صورة كل خصم وخلف شارة الاسم داخل الصف العلوي للطاولة المستطيلة.
  */
-function OpponentMiniFan({
-  count,
-  position,
-}: {
-  count: number;
-  position: 'top' | 'left' | 'right';
-}) {
-  if (count <= 0) return null;
-  const visibleCount = Math.min(count, 7);
+function OpponentMiniFan({ count }: { count: number }) {
+  if (count <= 0) return <div className="h-[28px]" aria-hidden="true" />;
+  const visibleCount = Math.min(count, 4);
   const cards = Array.from({ length: visibleCount });
   const mid = (visibleCount - 1) / 2;
-
-  const containerPosClass =
-    position === 'top'
-      ? 'top-[60px] left-1/2 -translate-x-1/2'
-      : position === 'left'
-        ? 'top-[142px] left-[32px]'
-        : 'top-[142px] right-[32px]';
-
-  const badgePosClass =
-    position === 'top'
-      ? '-bottom-1 -right-2'
-      : position === 'left'
-        ? '-bottom-1 left-1/2 -translate-x-1/2'
-        : '-bottom-1 left-1/2 -translate-x-1/2';
 
   return (
     <div
       aria-hidden="true"
-      className={`pointer-events-none absolute z-10 flex items-center justify-center ${containerPosClass}`}
+      className="pointer-events-none relative -mt-2.5 flex h-[44px] w-[86px] items-end justify-center"
     >
-      <div
-        className={`relative flex items-center justify-center ${
-          position === 'top'
-            ? 'h-[58px] w-[124px]'
-            : 'h-[62px] w-[62px]'
-        }`}
-      >
-        {cards.map((_, idx) => {
-          const rel = idx - mid;
-          const isTop = position === 'top';
-          const angle = isTop
-            ? rel * (visibleCount > 5 ? 6 : 8)
-            : position === 'left'
-              ? -24 + rel * 10
-              : 24 + rel * 10;
-          const tx = isTop
-            ? rel * (visibleCount > 5 ? 11 : 13)
-            : position === 'left'
-              ? Math.abs(rel) * 3 - idx * 1.5
-              : -(Math.abs(rel) * 3 - idx * 1.5);
-          const ty = isTop
-            ? Math.abs(rel) * 2
-            : rel * (visibleCount > 4 ? 5 : 7);
-
-          return (
-            <img
-              key={idx}
-              src={UNO_CARD_ASSETS.back}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              draggable={false}
-              style={{
-                transform: `translate(${tx}px, ${ty}px) rotate(${angle}deg)`,
-                zIndex: idx + 1,
-                transformOrigin: 'center bottom',
-              }}
-              className="absolute aspect-[2/3] w-[34px] rounded-[5px] object-cover drop-shadow-[0_4px_8px_rgba(0,0,0,0.72)]"
-            />
-          );
-        })}
-
-        {/* شارة رقم البطاقات بجانب المروحة */}
-        <span
-          className={`font-mono-num absolute z-20 flex h-[20px] min-w-[20px] items-center justify-center rounded-full border border-amber-300/80 bg-[#120726]/95 px-1 text-[10px] font-black text-amber-100 shadow-md ${badgePosClass}`}
-        >
-          {count}
-        </span>
-      </div>
+      {cards.map((_, idx) => {
+        const rel = idx - mid;
+        const angle = rel * 10;
+        const tx = rel * 14;
+        const ty = Math.abs(rel) * 2.5;
+        return (
+          <div
+            key={idx}
+            style={{
+              transform: `translate(${tx}px, ${ty}px) rotate(${angle}deg)`,
+              zIndex: idx + 1,
+              transformOrigin: 'center bottom',
+            }}
+            className="absolute bottom-0 w-[29px] drop-shadow-[0_4px_7px_rgba(0,0,0,0.75)]"
+          >
+            <ClassicUnoCardBack className="aspect-[2/3] w-full rounded-[4px]" />
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 /**
- * إطار خصم ملكي خارج الحافة الذهبية للطاولة (Outside Rim):
- * - قلب الصورة الرمزية الدائرية بقياس 54px × 54px بالضبط
- * - درع عدد البطاقات متصل بالإطار + شارة المايك + الاسم أسفل الأفاتار
+ * بطاقة الخصم الملكية داخل الصف العلوي للطاولة المستطيلة:
+ * - صورة دائرية متساوية داخل إطار ذهبي متوّج (أو الإطار المشتري المجهّز)
+ * - درع عدد الأوراق (بنفسجي/ذهبي) في الأعلى يميناً + شارة المايك في الأسفل يميناً
+ * - مروحة أوراق كلاسيكية أسفل الصورة + شارة الاسم بحد ذهبي أسفلها
  */
 function OpponentPortrait({
   player,
@@ -380,6 +486,7 @@ function OpponentPortrait({
   testId,
   timerSeconds,
   timerProgress,
+  slotIndex,
   onSelect,
 }: {
   player: RoomGameState['players'][number];
@@ -392,9 +499,16 @@ function OpponentPortrait({
   testId: string;
   timerSeconds: number;
   timerProgress: number;
+  slotIndex: number;
   onSelect?: () => void;
 }) {
   const showActiveGlow = isSpeaking || (isActiveTurn && !isForfeited);
+  const equippedFrame = findCosmeticItem(player.avatarFrame);
+  const hasCustomFrame = Boolean(equippedFrame && equippedFrame.category === 'avatar_frame');
+  const isBot =
+    player.uid.startsWith('bot') ||
+    player.displayName.includes('بوت') ||
+    player.displayName.includes('تجريبي');
 
   return (
     <button
@@ -403,17 +517,17 @@ function OpponentPortrait({
       onClick={onSelect}
       aria-label={`${player.displayName} — ${cardCount} بطاقات`}
       className={[
-        'group relative flex flex-col items-center transition-transform duration-200 focus-visible:outline-2 focus-visible:outline-amber-300',
+        'group relative flex w-full max-w-[106px] flex-col items-center transition-transform duration-200 focus-visible:outline-2 focus-visible:outline-amber-300',
         isForfeited ? 'opacity-50' : 'opacity-100',
         onSelect ? 'cursor-pointer active:scale-95' : 'cursor-default',
       ].join(' ')}
     >
-      {/* إطار خارجي متناسب يجعل الصورة الداخلية الدائرية 54px × 54px تماماً */}
-      <div className="relative h-[74px] w-[74px]">
+      {/* إطار الأفاتار المتوّج بقياس 68px × 68px */}
+      <div className="relative h-[68px] w-[68px] shrink-0">
         {showActiveGlow && (
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute left-1/2 top-[50.5%] h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-md ${
+            className={`pointer-events-none absolute left-1/2 top-[54%] h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-md ${
               isSpeaking
                 ? 'bg-emerald-400/65 animate-pulse'
                 : timerSeconds <= 4
@@ -432,56 +546,48 @@ function OpponentPortrait({
                 timerSeconds <= 4 ? '#FB7185' : '#FFE28A'
               } ${Math.round(Math.max(0, Math.min(1, timerProgress)) * 360)}deg, rgba(255,255,255,0.16) 0deg)`,
             }}
-            className="pointer-events-none absolute left-1/2 top-[50.5%] h-[60px] w-[60px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+            className="pointer-events-none absolute left-1/2 top-[54%] h-[58px] w-[58px] -translate-x-1/2 -translate-y-1/2 rounded-full"
           />
         )}
 
-        {/* الصورة الرمزية الدائرية بقياس 54px × 54px تملأ الإطار بالكامل */}
-        {(() => {
-          const equippedFrame = findCosmeticItem(player.avatarFrame);
-          const hasCustomFrame = Boolean(equippedFrame && equippedFrame.category === 'avatar_frame');
-          return (
-            <>
-              <div
-                className={`absolute left-1/2 top-[50.5%] h-[54px] w-[54px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0d36] ${
-                  hasCustomFrame && equippedFrame!.ringCss ? 'p-[2.5px]' : ''
-                }`}
-                style={
-                  hasCustomFrame && equippedFrame!.ringCss
-                    ? { background: equippedFrame!.ringCss, boxShadow: equippedFrame!.glowCss }
-                    : undefined
-                }
-              >
-                <div className="h-full w-full overflow-hidden rounded-full">
-                  <FrameAvatarFill src={player.avatarUrl || ''} name={player.displayName} />
-                </div>
-              </div>
+        {/* الصورة الرمزية الدائرية 50px × 50px تملأ الإطار تماماً */}
+        <div
+          className={`absolute left-1/2 top-[54%] flex aspect-square h-[50px] w-[50px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full bg-[#1a0d36] ${
+            hasCustomFrame && equippedFrame!.ringCss ? 'p-[2px]' : ''
+          }`}
+          style={
+            hasCustomFrame && equippedFrame!.ringCss
+              ? { background: equippedFrame!.ringCss, boxShadow: equippedFrame!.glowCss }
+              : undefined
+          }
+        >
+          <div className="h-full w-full overflow-hidden rounded-full">
+            <FrameAvatarFill src={player.avatarUrl || ''} name={player.displayName} />
+          </div>
+        </div>
 
-              {hasCustomFrame && equippedFrame!.frameImageUrl ? (
-                <img
-                  src={equippedFrame!.frameImageUrl}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="pointer-events-none absolute left-1/2 top-[50.5%] z-10 h-[72px] w-[72px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.72)]"
-                />
-              ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
-                <img
-                  src={UNO_UI_V3_ASSETS.frameNormal}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.72)]"
-                />
-              )}
-            </>
-          );
-        })()}
+        {hasCustomFrame && equippedFrame!.frameImageUrl ? (
+          <img
+            src={equippedFrame!.frameImageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="pointer-events-none absolute left-1/2 top-[54%] z-10 h-[68px] w-[68px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+          />
+        ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
+          <img
+            src={UNO_UI_V3_ASSETS.frameCrown}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+          />
+        )}
 
-        {/* درع عدد البطاقات متصل بالإطار */}
-        <div className="pointer-events-none absolute -right-1.5 -top-0.5 z-20 flex h-7 w-6 items-center justify-center">
+        {/* درع عدد البطاقات (أعلى يمين) */}
+        <div className="pointer-events-none absolute -right-2 top-0.5 z-20 flex h-[28px] w-[25px] items-center justify-center">
           <img
             src={UNO_UI_V3_ASSETS.badgeShield}
             alt=""
@@ -489,15 +595,15 @@ function OpponentPortrait({
             referrerPolicy="no-referrer"
             className="h-full w-full object-contain drop-shadow-md"
           />
-          <span className="font-mono-num absolute inset-0 flex items-center justify-center pb-0.5 text-[10px] font-black text-amber-50 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)]">
+          <span className="font-mono-num absolute inset-0 flex items-center justify-center pb-0.5 text-[10.5px] font-black text-white drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)]">
             {cardCount}
           </span>
         </div>
 
-        {/* مؤشر المايك */}
+        {/* مؤشر المايك (أسفل يمين) */}
         <span
           aria-label={isSpeaking ? 'يتحدث الآن' : isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
-          className="pointer-events-none absolute -bottom-0.5 right-0 z-20 flex h-5 w-5 items-center justify-center"
+          className="pointer-events-none absolute -bottom-1 right-0 z-20 flex h-[22px] w-[22px] items-center justify-center rounded-full"
         >
           <img
             src={isSpeaking || !isMuted ? UNO_UI_V3_ASSETS.micOn : UNO_UI_V3_ASSETS.micOff}
@@ -510,27 +616,40 @@ function OpponentPortrait({
           />
         </span>
 
-        {/* شارة قول أونو! */}
+        {/* شارة أونو */}
         {unoCalled && (
-          <span className="pointer-events-none absolute -left-2 -top-1 z-20 rounded-full border border-amber-200 bg-gradient-to-l from-rose-600 to-amber-500 px-1.5 py-0.5 text-[8.5px] font-black text-white shadow-lg">
+          <span className="pointer-events-none absolute -left-2 -top-0.5 z-20 rounded-full border border-amber-200 bg-gradient-to-l from-rose-600 to-amber-500 px-1.5 py-0.5 text-[8.5px] font-black text-white shadow-lg">
             أونو!
           </span>
         )}
       </div>
 
-      {/* الاسم تحت الأفاتار بوضوح عالٍ */}
-      <span className="-mt-1 max-w-[88px] truncate rounded-full border border-amber-300/20 bg-[rgba(14,6,32,0.88)] px-2 py-0.5 text-[9.5px] font-extrabold text-white shadow backdrop-blur-sm">
-        {player.displayName}
+      {/* مروحة البطاقات الكلاسيكية خلف الاسم */}
+      <OpponentMiniFan count={cardCount} />
+
+      {/* شارة الاسم الملكية بحد ذهبي أسفل مروحة الأوراق */}
+      <span
+        dir="rtl"
+        className="relative z-20 -mt-2 flex h-[22px] w-full max-w-[96px] items-center justify-center gap-1 rounded-full border border-[#E7B74A]/85 bg-[#120624]/95 px-2 text-[9.5px] font-extrabold text-white shadow-[0_4px_10px_rgba(0,0,0,0.75)]"
+      >
+        <span className="truncate">{player.displayName}</span>
+        {isBot ? (
+          <span aria-hidden="true" className="shrink-0 text-[9px] text-amber-300">
+            {slotIndex === 0 ? '🤖' : slotIndex === 1 ? '🎯' : '👑'}
+          </span>
+        ) : (
+          <Crown className="h-2.5 w-2.5 shrink-0 text-amber-300" aria-hidden="true" />
+        )}
       </span>
       {isForfeited && (
-        <span className="text-[8.5px] font-bold text-rose-300">منسحب</span>
+        <span className="mt-0.5 text-[8.5px] font-bold text-rose-300">منسحب</span>
       )}
     </button>
   );
 }
 
 /**
- * الإطار المتوّج الخاص باللاعب (أنت) — قياس الأفاتار 54px × 54px خارج الحافة اليسرى السفلية للطاولة
+ * الإطار المتوّج الخاص باللاعب (أنت) — متداخل بنعومة مع الزاوية السفلية اليسرى للإطار الذهبي للطاولة
  */
 function SelfCrownPortrait({
   player,
@@ -560,11 +679,11 @@ function SelfCrownPortrait({
       data-testid="uno-podium-bottom"
       className="relative flex shrink-0 flex-col items-center"
     >
-      <div className="relative h-[82px] w-[76px]">
+      <div className="relative h-[84px] w-[78px]">
         {(isSpeaking || isActiveTurn) && (
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute left-1/2 top-[56%] h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-md ${
+            className={`pointer-events-none absolute left-1/2 top-[56%] h-[64px] w-[64px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-md ${
               isSpeaking
                 ? 'bg-emerald-400/65 animate-pulse'
                 : timerSeconds <= 4
@@ -582,13 +701,13 @@ function SelfCrownPortrait({
                 timerSeconds <= 4 ? '#FB7185' : '#FFE28A'
               } ${Math.round(Math.max(0, Math.min(1, timerProgress)) * 360)}deg, rgba(255,255,255,0.16) 0deg)`,
             }}
-            className="pointer-events-none absolute left-1/2 top-[56%] h-[60px] w-[60px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+            className="pointer-events-none absolute left-1/2 top-[56%] h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 rounded-full"
           />
         )}
 
-        {/* قلب الأفاتار الدائري 54px × 54px */}
+        {/* قلب الأفاتار الدائري 56px × 56px */}
         <div
-          className={`absolute left-1/2 top-[56%] h-[54px] w-[54px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0d36] ${
+          className={`absolute left-1/2 top-[56%] flex aspect-square h-[56px] w-[56px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full bg-[#1a0d36] ${
             hasCustomFrame && equippedFrame!.ringCss ? 'p-[2.5px]' : ''
           }`}
           style={
@@ -609,7 +728,7 @@ function SelfCrownPortrait({
             aria-hidden="true"
             referrerPolicy="no-referrer"
             draggable={false}
-            className="pointer-events-none absolute left-1/2 top-[56%] z-10 h-[74px] w-[74px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
+            className="pointer-events-none absolute left-1/2 top-[56%] z-10 h-[76px] w-[76px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
           />
         ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
           <img
@@ -624,7 +743,7 @@ function SelfCrownPortrait({
 
         <span
           aria-label={isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
-          className="pointer-events-none absolute bottom-0.5 right-0.5 z-20 flex h-5 w-5 items-center justify-center"
+          className="pointer-events-none absolute bottom-0 right-0 z-20 flex h-[23px] w-[23px] items-center justify-center"
         >
           <img
             src={isMuted ? UNO_UI_V3_ASSETS.micOff : UNO_UI_V3_ASSETS.micOn}
@@ -642,7 +761,7 @@ function SelfCrownPortrait({
         )}
       </div>
 
-      <span className="-mt-2 z-20 rounded-full border border-amber-200/80 bg-[rgba(18,8,38,0.92)] px-3 py-0.5 text-[10px] font-black text-amber-200 shadow-md whitespace-nowrap">
+      <span className="z-20 -mt-1.5 min-w-[54px] rounded-full border border-[#E7B74A]/85 bg-[#140729]/95 px-3 py-0.5 text-center text-[10.5px] font-black text-amber-200 shadow-md whitespace-nowrap">
         أنت
       </span>
     </div>
@@ -984,11 +1103,11 @@ export function UnoRoom({
       className="relative flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#0e051d] text-[#FFF8E7]"
     >
       {/* إطار الموبايل العمودي (Portrait 9:16 بدون تمرير أفقي) */}
-      <div className="relative flex h-full w-full max-w-[430px] flex-col overflow-hidden overflow-x-hidden bg-[radial-gradient(ellipse_95%_60%_at_50%_40%,#3b1c6e_0%,#1c0b3a_58%,#120624_100%)] shadow-[0_0_80px_rgba(124,58,237,0.32)]">
-        {/* إضاءة محيطية ناعمة */}
+      <div className="relative flex h-full w-full max-w-[430px] flex-col overflow-hidden overflow-x-hidden bg-[radial-gradient(ellipse_95%_65%_at_50%_40%,#3d1d73_0%,#1c0a3a_58%,#0f0420_100%)] shadow-[0_0_80px_rgba(124,58,237,0.32)]">
+        {/* إضاءة محيطية ملكية ناعمة */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-12 h-72 bg-[radial-gradient(ellipse_75%_55%_at_50%_48%,rgba(251,191,36,0.12),transparent_72%)]"
+          className="pointer-events-none absolute inset-x-0 top-10 h-80 bg-[radial-gradient(ellipse_78%_55%_at_50%_48%,rgba(251,191,36,0.14),transparent_72%)]"
         />
 
         {/* شريط حالة انقطاع الاتصال الآمن */}
@@ -1004,19 +1123,19 @@ export function UnoRoom({
         )}
 
         {/* ═══════════════════════════════════════════════════════════
-            1) الشريط العلوي (Top Bar) — ~8vh (~72px)
+            1) الشريط العلوي مطابق تماماً للصورة المرجعية
             ═══════════════════════════════════════════════════════════ */}
-        <header className="relative z-30 flex min-h-[72px] shrink-0 flex-col justify-center gap-1 px-3 pt-[max(0.35rem,env(safe-area-inset-top))] pb-1">
-          {/* الصف الأول: اسم الغرفة والعدد + رصيد العملات (∞ للمالك فقط بشارة واضحة) */}
+        <header className="relative z-30 flex shrink-0 flex-col gap-1.5 px-3 pt-[max(0.45rem,env(safe-area-inset-top))] pb-2">
+          {/* الصف الأول: عنوان الغرفة والعدد (يمين) + شارة المالك ورصيد العملات (يسار) */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <h1 className="truncate font-display text-[13px] font-black tracking-tight text-amber-300 drop-shadow">
-                غرفة الصوت • أونو الملكي
+              <h1 className="truncate font-display text-[13.5px] font-black tracking-tight text-amber-300 drop-shadow">
+                غرفة الصوت - أونو الملكي
               </h1>
               <Volume2 className="h-3.5 w-3.5 shrink-0 text-amber-300/90" aria-hidden="true" />
               <span
                 data-testid="uno-player-count"
-                className="font-mono-num shrink-0 text-[12px] font-black text-amber-100"
+                className="font-mono-num shrink-0 text-[12px] font-black text-amber-50"
               >
                 {game.players.length}/{maxPlayersDisplay}
               </span>
@@ -1026,7 +1145,7 @@ export function UnoRoom({
               {currentUser.isPrimaryOwner && (
                 <span
                   data-testid="uno-owner-badge"
-                  className="inline-flex items-center gap-0.5 rounded-full border border-amber-200/80 bg-gradient-to-b from-amber-300 to-amber-600 px-1.5 py-0.5 text-[9px] font-black text-[#261202] shadow"
+                  className="inline-flex h-[24px] items-center gap-1 rounded-full border border-amber-200/80 bg-gradient-to-b from-[#FFE68C] to-[#D99118] px-2 text-[9.5px] font-black text-[#261202] shadow"
                 >
                   <Crown className="h-2.5 w-2.5" aria-hidden="true" />
                   <span>المالك</span>
@@ -1041,8 +1160,8 @@ export function UnoRoom({
                   className="pointer-events-none h-full w-full object-fill drop-shadow-md"
                 />
                 <span
-                  className={`font-mono-num absolute inset-0 flex items-center justify-center pl-5 pr-5 font-black text-amber-50 drop-shadow ${
-                    currentUser.isPrimaryOwner ? 'text-[15px] leading-none' : 'text-[11px]'
+                  className={`font-mono-num absolute inset-0 flex items-center justify-center pl-6 pr-6 font-black text-amber-50 drop-shadow ${
+                    currentUser.isPrimaryOwner ? 'text-[16px] leading-none' : 'text-[11px]'
                   }`}
                 >
                   {coinsLabel}
@@ -1051,18 +1170,46 @@ export function UnoRoom({
             </div>
           </div>
 
-          {/* الصف الثاني: أزرار الخروج والصوت والإعدادات + مؤقت الدور */}
+          {/* الصف الثاني: مؤقت الدور (يمين) + أزرار الخروج والصوت والإعدادات (يسار) */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+            <div
+              data-testid="uno-turn-timer"
+              className={`flex h-[30px] items-center gap-2 rounded-full border px-3 text-[12px] font-black shadow-md backdrop-blur-md ${
+                game.status === 'playing' && turnSecondsLeft <= 4
+                  ? 'border-rose-400/90 bg-rose-950/90 text-rose-100 animate-pulse'
+                  : 'border-rose-400/55 bg-[#290b2e]/92 text-amber-50'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2.5 w-2.5 rounded-full ${
+                  isMyTurn
+                    ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)] animate-pulse'
+                    : 'bg-amber-500/80'
+                }`}
+              />
+              <span className="font-mono-num whitespace-nowrap">
+                دور: {turnSecondsLeft} ث
+              </span>
+              <img
+                src={UNO_UI_V3_ASSETS.iconTimer}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="h-4 w-4 object-contain"
+              />
+            </div>
+
+            <div dir="ltr" className="flex items-center gap-1.5">
               <button
                 type="button"
-                data-testid="uno-settings-btn"
-                onClick={() => setShowSettings(true)}
-                aria-label="إعدادات الصوت واللعبة"
-                className="h-8 w-8 shrink-0 transition-transform active:scale-95 hover:brightness-110"
+                data-testid="uno-leave-btn"
+                onClick={onLeaveRoom}
+                aria-label="مغادرة الغرفة"
+                className="h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110"
               >
                 <img
-                  src={UNO_UI_V3_ASSETS.iconSettings}
+                  src={UNO_UI_V3_ASSETS.iconLeave}
                   alt=""
                   aria-hidden="true"
                   referrerPolicy="no-referrer"
@@ -1075,7 +1222,7 @@ export function UnoRoom({
                 data-testid="uno-header-sound-btn"
                 onClick={handleQuickSoundToggle}
                 aria-label={allGameAudioMuted ? 'تشغيل صوت اللعبة' : 'كتم صوت اللعبة'}
-                className={`h-8 w-8 shrink-0 transition-transform active:scale-95 hover:brightness-110 ${
+                className={`h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110 ${
                   allGameAudioMuted ? 'opacity-50' : ''
                 }`}
               >
@@ -1090,13 +1237,13 @@ export function UnoRoom({
 
               <button
                 type="button"
-                data-testid="uno-leave-btn"
-                onClick={onLeaveRoom}
-                aria-label="مغادرة الغرفة"
-                className="h-8 w-8 shrink-0 transition-transform active:scale-95 hover:brightness-110"
+                data-testid="uno-settings-btn"
+                onClick={() => setShowSettings(true)}
+                aria-label="إعدادات الصوت واللعبة"
+                className="h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110"
               >
                 <img
-                  src={UNO_UI_V3_ASSETS.iconLeave}
+                  src={UNO_UI_V3_ASSETS.iconSettings}
                   alt=""
                   aria-hidden="true"
                   referrerPolicy="no-referrer"
@@ -1104,42 +1251,15 @@ export function UnoRoom({
                 />
               </button>
             </div>
-
-            <div
-              data-testid="uno-turn-timer"
-              className={`flex h-[28px] items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-black backdrop-blur-md ${
-                game.status === 'playing' && turnSecondsLeft <= 4
-                  ? 'border-rose-400/75 bg-rose-950/80 text-rose-200 animate-pulse'
-                  : 'border-amber-300/40 bg-[rgba(18,8,36,0.82)] text-amber-200'
-              }`}
-            >
-              <img
-                src={UNO_UI_V3_ASSETS.iconTimer}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="h-4 w-4 object-contain"
-              />
-              <span className="font-mono-num whitespace-nowrap">
-                دور: {turnSecondsLeft} ث
-              </span>
-              {isMyTurn && (
-                <span
-                  aria-label="دورك الآن"
-                  className="h-2 w-2 rounded-full bg-amber-300 animate-pulse"
-                />
-              )}
-            </div>
           </div>
         </header>
 
         {/* ═══════════════════════════════════════════════════════════
-            2 + 3 + 4) حاوية الطاولة البيضاوية الملكية بإطار ذهبي مصقول
-                       min(90vw,360px) × clamp(340px,47vh,430px) / aspect 4:4.4
+            2) المحتوى الرئيسي: اللوحة المستطيلة الملكية + الأزرار + اليد
             ═══════════════════════════════════════════════════════════ */}
-        <main className="relative flex min-h-0 flex-1 flex-col items-center justify-between overflow-visible px-2 pt-9 pb-1">
+        <main className="relative flex min-h-0 flex-1 flex-col overflow-visible">
           {/* التفاعلات الطائرة */}
-          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden">
+          <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center overflow-hidden">
             {reactions.map((rx) => (
               <div
                 key={rx.id}
@@ -1147,84 +1267,73 @@ export function UnoRoom({
                 className="animate-float-reaction absolute bottom-1/3 flex flex-col items-center"
               >
                 <span className="text-4xl drop-shadow-lg">{rx.emoji}</span>
-                <span className="rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                <span className="rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                   {rx.senderName}
                 </span>
               </div>
             ))}
           </div>
 
-          {/* حاوية الطاولة — overflow-visible حتى لا يُقتطع أفاتار الخصوم على الحافة الخارجية */}
-          <div
-            className="relative mx-auto flex h-[clamp(340px,47vh,430px)] w-[min(90vw,360px)] aspect-[4/4.4] shrink-0 items-center justify-center overflow-visible"
-          >
-            {/* الإطار الذهبي المصقول (سماكة 9px + rounded-[44%]) مع سطح الطاولة الملكية بالداخل */}
+          {/* ═══ اللوحة المستطيلة بإطار ذهبي مزدوج وزخارف الزوايا ═══ */}
+          <div className="relative mx-2.5 flex min-h-[290px] flex-1 max-h-[455px] flex-col justify-between overflow-visible rounded-[18px] border-[2.5px] border-[#E7B74A] bg-[radial-gradient(ellipse_88%_72%_at_50%_54%,#441e82_0%,#250d4d_60%,#160730_100%)] px-2 pt-2.5 pb-3 shadow-[0_0_26px_rgba(244,190,68,0.22),0_20px_42px_rgba(0,0,0,0.78)]">
+            {/* خط الإطار الذهبي الداخلي + الزخارف الملكية بالزوايا الأربع */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-[44%] border-[9px] border-[#d8a237] bg-[#2a1052] shadow-[0_20px_48px_rgba(0,0,0,0.86),inset_0_2px_10px_rgba(255,235,160,0.5),0_0_0_1.5px_rgba(255,232,150,0.65)]"
-            >
-              <div className="relative h-full w-full overflow-hidden rounded-[41%] ring-1 ring-inset ring-amber-200/35">
-                <img
-                  src={UNO_UI_V3_ASSETS.tableRoyal}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="h-full w-full scale-[1.06] object-cover"
-                />
-                <div className="absolute inset-0 bg-[radial-gradient(ellipse_78%_70%_at_50%_46%,transparent_38%,rgba(14,4,30,0.45)_100%)]" />
-              </div>
-            </div>
+              className="pointer-events-none absolute inset-[4px] rounded-[13px] border border-[#F5CF6B]/45"
+            />
+            <RoyalCornerFlourish position="tl" />
+            <RoyalCornerFlourish position="tr" />
+            <RoyalCornerFlourish position="bl" />
+            <RoyalCornerFlourish position="br" />
 
-            {/* 3) منصات الخصوم خارج الحافة (Outside Rim) + مراوح البطاقات المصغرة داخل الحافة (Mini Fan) */}
+            {/* توهج قوسي خفيف في خلفية اللوحة */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-6 top-[40%] h-40 rounded-full bg-[radial-gradient(ellipse_65%_50%_at_50%_50%,rgba(244,190,68,0.12),transparent_72%)]"
+            />
+
+            {/* الصف العلوي: جميع الخصوم جنباً إلى جنب داخل اللوحة المستطيلة */}
             <section
               aria-label="الخصوم على الطاولة"
               data-testid="uno-opponents-arc"
-              className="pointer-events-none absolute inset-0 z-20 overflow-visible"
+              dir="ltr"
+              className="relative z-20 flex w-full shrink-0 items-start justify-around gap-1 px-1 pt-0.5"
             >
-              {opponentsList.map(({ player, slot }) => {
+              {(['left', 'top', 'right'] as const).map((slot, slotIndex) => {
+                const entry = opponentsList.find((o) => o.slot === slot);
+                if (!entry) return null;
+                const { player } = entry;
                 const count = getPlayerCount(player.uid);
-                const positionClass =
-                  slot === 'top'
-                    ? '-top-[34px] left-1/2 -translate-x-1/2'
-                    : slot === 'left'
-                      ? 'top-[15%] -left-[14px]'
-                      : 'top-[15%] -right-[14px]';
-
                 return (
-                  <div key={player.uid}>
-                    <OpponentMiniFan count={count} position={slot} />
-                    <div className={`pointer-events-auto absolute z-30 ${positionClass}`}>
-                      <OpponentPortrait
-                        player={player}
-                        cardCount={count}
-                        isActiveTurn={
-                          game.currentTurnUid === player.uid && game.status === 'playing'
-                        }
-                        unoCalled={Boolean(unoState.unoCalledBy?.[player.uid])}
-                        isSpeaking={isPlayerSpeaking(player.uid)}
-                        isMuted={isOpponentMuted(player.uid)}
-                        isForfeited={Boolean(game.forfeitedUids?.includes(player.uid))}
-                        testId={`uno-podium-${slot}`}
-                        timerSeconds={turnSecondsLeft}
-                        timerProgress={turnProgress}
-                        onSelect={onSelectPlayer ? () => onSelectPlayer(player) : undefined}
-                      />
-                    </div>
-                  </div>
+                  <OpponentPortrait
+                    key={player.uid}
+                    player={player}
+                    cardCount={count}
+                    isActiveTurn={
+                      game.currentTurnUid === player.uid && game.status === 'playing'
+                    }
+                    unoCalled={Boolean(unoState.unoCalledBy?.[player.uid])}
+                    isSpeaking={isPlayerSpeaking(player.uid)}
+                    isMuted={isOpponentMuted(player.uid)}
+                    isForfeited={Boolean(game.forfeitedUids?.includes(player.uid))}
+                    testId={`uno-podium-${slot}`}
+                    timerSeconds={turnSecondsLeft}
+                    timerProgress={turnProgress}
+                    slotIndex={slotIndex}
+                    onSelect={onSelectPlayer ? () => onSelectPlayer(player) : undefined}
+                  />
                 );
               })}
             </section>
 
-            {/* 4) مركز الطاولة (Center Table): كومة السحب (~76px) + حلقة الرمي والاتجاه (82px × 82px) + مؤشر اللون (~28px) */}
+            {/* وسط اللوحة: كومة السحب ثلاثية الأبعاد (يسار) + حلقة الرمي والأسهم الذهبية (يمين) */}
             <section
               aria-label="وسط الطاولة"
               data-testid="uno-center-arena"
-              className="relative z-20 mt-14 flex w-full flex-col items-center justify-center px-4"
+              className="relative z-20 flex flex-1 flex-col items-center justify-center pt-1 pb-0.5"
             >
-              {/* LTR داخل الوسط لمطابقة مكان كومة السحب يساراً وحلقة الرمي يميناً تماماً كالصورة المرجعية */}
-              <div dir="ltr" className="flex items-center justify-center gap-7 sm:gap-9">
-                {/* كومة السحب (~76px-80px, 2:3) */}
+              <div dir="ltr" className="flex items-center justify-center gap-7 sm:gap-10">
+                {/* كومة السحب ثلاثية الأبعاد بأوراق UNO الكلاسيكية */}
                 <button
                   type="button"
                   data-testid="uno-draw-pile-btn"
@@ -1237,50 +1346,65 @@ export function UnoRoom({
                       : 'cursor-default'
                   }`}
                 >
-                  <div className="relative aspect-[2/3] w-[76px]">
+                  <div className="relative h-[126px] w-[82px]">
                     {isMyTurn && unoState.phase !== 'drawn_playable' && (
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute -inset-1.5 rounded-2xl bg-amber-300/28 blur-md"
+                        className="pointer-events-none absolute -inset-2 rounded-2xl bg-amber-300/24 blur-md"
                       />
                     )}
-                    <img
-                      src={UNO_UI_V3_ASSETS.deckStack}
-                      alt="كومة السحب"
-                      referrerPolicy="no-referrer"
-                      draggable={false}
-                      className="relative h-full w-full object-contain drop-shadow-[0_12px_20px_rgba(0,0,0,0.78)]"
+                    {/* حواف الورق المكدس ثلاثي الأبعاد */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-[2px] bottom-0 top-[14px] rounded-[9px] border border-[#b99b70] bg-gradient-to-b from-[#efe7d9] via-[#d7cbb9] to-[#a79782] shadow-[0_12px_20px_rgba(0,0,0,0.82)]"
                     />
-                    <span className="font-mono-num absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-amber-300/80 bg-[#14072b]/95 px-2 py-0.5 text-[10px] font-black text-amber-100 shadow-lg">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-[1px] bottom-[4px] top-[9px] rounded-[9px] border border-[#ccbca2] bg-gradient-to-b from-[#f6efe4] to-[#cec1ae]"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-[0.5px] bottom-[8px] top-[4.5px] rounded-[9px] border border-[#dfd2bc] bg-gradient-to-b from-[#fbf7ef] to-[#dcd0bd]"
+                    />
+                    {/* الورقة العلوية */}
+                    <div className="absolute inset-x-0 top-0 bottom-[11px] overflow-hidden rounded-[9px] shadow-[0_4px_10px_rgba(0,0,0,0.65)]">
+                      <ClassicUnoCardBack className="h-full w-full" />
+                    </div>
+                    {/* شارة العدد المتبقي */}
+                    <span className="font-mono-num absolute -bottom-1 left-1/2 z-10 min-w-[36px] -translate-x-1/2 rounded-full border border-[#E7B74A]/85 bg-[#120624]/96 px-2 py-0.5 text-center text-[11px] font-black text-amber-50 shadow-lg">
                       {unoState.drawPileCount ?? 0}
                     </span>
                   </div>
-                  <span className="mt-2.5 rounded-full border border-amber-300/25 bg-[rgba(14,6,32,0.88)] px-2.5 py-0.5 text-[9.5px] font-bold text-amber-100 shadow-sm whitespace-nowrap">
+                  <span className="mt-2 rounded-full border border-[#E7B74A]/55 bg-[#120624]/92 px-3 py-0.5 text-[10.5px] font-extrabold text-amber-100 shadow-sm whitespace-nowrap">
                     كومة السحب
                   </span>
                 </button>
 
-                {/* كومة الرمي وحلقة الاتجاه (82px × 82px / 1:1) */}
-                <div className="relative flex h-[82px] w-[82px] shrink-0 items-center justify-center">
+                {/* حلقة البوصلة والاتجاه + بطاقة كومة الرمي */}
+                <div className="relative flex h-[112px] w-[112px] shrink-0 items-center justify-center">
                   {/* هالة اللون النشط */}
                   <span
                     aria-hidden="true"
                     style={{
                       background: `radial-gradient(circle, ${colorMeta.glowRgba} 0%, transparent 72%)`,
                     }}
-                    className="pointer-events-none absolute -inset-5 rounded-full opacity-90 blur-md transition-colors duration-300"
+                    className="pointer-events-none absolute -inset-5 rounded-full opacity-90 blur-lg transition-colors duration-300"
                   />
 
                   {/* سهم الاتجاه العلوي */}
                   <img
                     src={UNO_UI_V3_ASSETS.arrowRight}
-                    alt={direction === 1 ? 'اتجاه اللعب مع عقارب الساعة' : 'اتجاه اللعب عكس عقارب الساعة'}
+                    alt={
+                      direction === 1
+                        ? 'اتجاه اللعب مع عقارب الساعة'
+                        : 'اتجاه اللعب عكس عقارب الساعة'
+                    }
                     referrerPolicy="no-referrer"
                     draggable={false}
                     style={{
                       transform: direction === -1 ? 'scaleX(-1)' : 'scaleX(1)',
                     }}
-                    className="pointer-events-none absolute -top-[22px] left-1/2 h-[20px] w-[76px] -translate-x-1/2 object-contain drop-shadow-[0_0_8px_rgba(255,214,102,0.75)] transition-transform duration-500"
+                    className="pointer-events-none absolute -top-[18px] left-1/2 h-[22px] w-[96px] -translate-x-1/2 object-contain drop-shadow-[0_0_10px_rgba(255,214,102,0.82)] transition-transform duration-500"
                   />
 
                   {/* سهم الاتجاه السفلي */}
@@ -1293,21 +1417,21 @@ export function UnoRoom({
                     style={{
                       transform: direction === -1 ? 'scaleX(-1)' : 'scaleX(1)',
                     }}
-                    className="pointer-events-none absolute -bottom-[22px] left-1/2 h-[20px] w-[76px] -translate-x-1/2 object-contain drop-shadow-[0_0_8px_rgba(255,214,102,0.75)] transition-transform duration-500"
+                    className="pointer-events-none absolute -bottom-[18px] left-1/2 h-[22px] w-[96px] -translate-x-1/2 object-contain drop-shadow-[0_0_10px_rgba(255,214,102,0.82)] transition-transform duration-500"
                   />
 
-                  {/* حلقة الألوان الرباعية 82px × 82px */}
+                  {/* حلقة الألوان الرباعية / البوصلة */}
                   <img
                     src={UNO_UI_V3_ASSETS.colorRing}
                     alt=""
                     aria-hidden="true"
                     referrerPolicy="no-referrer"
                     draggable={false}
-                    className="pointer-events-none relative h-[82px] w-[82px] object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.72)]"
+                    className="pointer-events-none relative h-[106px] w-[106px] object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.72)]"
                   />
 
-                  {/* بطاقة كومة الرمي العليا داخل الحلقة */}
-                  <div className="absolute flex items-center justify-center rotate-1">
+                  {/* البطاقة العليا داخل الحلقة */}
+                  <div className="absolute flex items-center justify-center">
                     {unoState.topCard ? (
                       <RoyalUnoCard
                         card={unoState.topCard}
@@ -1317,70 +1441,63 @@ export function UnoRoom({
                         disabled
                       />
                     ) : (
-                      <img
-                        src={UNO_CARD_ASSETS.back}
-                        alt="كومة الرمي"
-                        referrerPolicy="no-referrer"
-                        className="h-[66px] w-[44px] rounded-[6px] object-cover drop-shadow-xl"
-                      />
+                      <div className="h-[76px] w-[52px] overflow-hidden rounded-[8px] shadow-xl">
+                        <ClassicUnoCardBack className="h-full w-full" />
+                      </div>
                     )}
                   </div>
                 </div>
               </div>
 
-              {/* مؤشر اللون النشط (ارتفاع ~28px أسفل الوسط مباشرة) */}
+              {/* مؤشر اللون النشط أسفل الوسط */}
               <div
                 data-testid="uno-active-color-indicator"
-                className="mt-7 flex h-[28px] items-center gap-2 rounded-full border border-amber-300/45 bg-[rgba(16,7,32,0.9)] px-4 shadow-lg backdrop-blur-md"
-                style={{ boxShadow: `0 0 12px ${colorMeta.glowRgba}` }}
+                className="mt-5 flex h-[30px] items-center gap-2 rounded-full border border-[#E7B74A]/45 bg-[#120624]/92 px-5 shadow-lg backdrop-blur-md"
+                style={{ boxShadow: `0 0 14px ${colorMeta.glowRgba}` }}
               >
                 <span
                   aria-hidden="true"
                   style={{ backgroundColor: colorMeta.hex, borderColor: colorMeta.borderHex }}
-                  className="h-2.5 w-2.5 rounded-full border"
+                  className="h-3 w-3 rounded-full border"
                 />
-                <span className="text-[11px] font-extrabold text-amber-100 whitespace-nowrap">
+                <span className="text-[11.5px] font-extrabold text-amber-50 whitespace-nowrap">
                   اللون: {colorMeta.labelAr}
                 </span>
               </div>
             </section>
-
-            {/* 5أ) أفاتار اللاعب (أنت — 54px) على اليسار السفلي خارج حافة الطاولة */}
-            <div className="pointer-events-auto absolute -bottom-[32px] -left-[10px] z-30">
-              <SelfCrownPortrait
-                player={seats.bottom}
-                isActiveTurn={Boolean(
-                  seats.bottom &&
-                    game.currentTurnUid === seats.bottom.uid &&
-                    game.status === 'playing'
-                )}
-                isSpeaking={isPlayerSpeaking(seats.bottom?.uid)}
-                isMuted={isLocalMicMuted}
-                unoCalled={Boolean(seats.bottom && unoState.unoCalledBy?.[seats.bottom.uid])}
-                timerSeconds={turnSecondsLeft}
-                timerProgress={turnProgress}
-                avatarFrameId={currentUser.equippedAvatarFrame}
-              />
-            </div>
           </div>
 
           {/* رسالة الخطأ الموقتة */}
           {feedbackError && (
             <div
               role="alert"
-              className="z-30 mx-auto mt-1 rounded-full border border-rose-400/50 bg-rose-950/92 px-3.5 py-1 text-[11px] font-bold text-rose-200 shadow-lg"
+              className="pointer-events-none absolute top-[54%] left-1/2 z-50 -translate-x-1/2 rounded-full border border-rose-400/50 bg-rose-950/94 px-3.5 py-1 text-[11px] font-bold text-rose-100 shadow-lg whitespace-nowrap"
             >
               {feedbackError}
             </div>
           )}
 
-          {/* 5ب) منطقة اللاعب وأوراقه (~24vh): زرّي «أونو» و«سحب» فوق يد طافية بدون خلفية */}
-          <div className="relative z-20 mt-auto flex w-full shrink-0 flex-col justify-end overflow-visible pt-2">
-            {/* زرّي «أونو» و«سحب» بمحاذاة نظيفة على يمين أفاتار اللاعب وأعلى اليد بمسافة واضحة */}
-            <div
-              dir="ltr"
-              className="mb-2 flex w-full items-center justify-end gap-2.5 pl-[88px] pr-3"
-            >
+          {/* ═══ صف اللاعب (أنت) المتداخل مع أسفل يسار اللوحة + زرّي أونو وسحب ═══ */}
+          <div
+            dir="ltr"
+            className="relative z-30 -mt-5 flex shrink-0 items-center justify-between gap-2.5 px-2.5"
+          >
+            <SelfCrownPortrait
+              player={seats.bottom}
+              isActiveTurn={Boolean(
+                seats.bottom &&
+                  game.currentTurnUid === seats.bottom.uid &&
+                  game.status === 'playing'
+              )}
+              isSpeaking={isPlayerSpeaking(seats.bottom?.uid)}
+              isMuted={isLocalMicMuted}
+              unoCalled={Boolean(seats.bottom && unoState.unoCalledBy?.[seats.bottom.uid])}
+              timerSeconds={turnSecondsLeft}
+              timerProgress={turnProgress}
+              avatarFrameId={currentUser.equippedAvatarFrame}
+            />
+
+            <div className="flex flex-1 items-center justify-end gap-2.5 pt-3">
               {catchableOpponent ? (
                 <button
                   type="button"
@@ -1389,7 +1506,7 @@ export function UnoRoom({
                   onClick={() =>
                     void runAction({ type: 'catch_uno', targetUid: catchableOpponent.uid })
                   }
-                  className="relative flex h-[42px] min-w-[104px] flex-1 max-w-[140px] items-center justify-center rounded-xl border-2 border-rose-200 bg-gradient-to-b from-rose-500 to-red-700 px-2.5 text-[11px] font-black text-white shadow-[0_0_20px_rgba(244,63,94,0.65)] transition-transform active:scale-95"
+                  className="flex h-[44px] flex-1 max-w-[144px] items-center justify-center rounded-[12px] border-2 border-rose-200 bg-gradient-to-b from-rose-500 to-red-700 px-3 text-[12px] font-black text-white shadow-[0_0_20px_rgba(244,63,94,0.65)] transition-transform active:scale-95"
                 >
                   <span className="truncate">اكشف {catchableOpponent.displayName} (+2)</span>
                 </button>
@@ -1401,21 +1518,13 @@ export function UnoRoom({
                   onClick={() => {
                     void runAction({ type: 'call_uno' });
                   }}
-                  className={`relative flex h-[42px] w-[108px] shrink-0 items-center justify-center transition-all active:scale-95 ${
+                  className={`relative flex h-[44px] flex-1 max-w-[144px] items-center justify-center rounded-[12px] border-[2px] border-[#FFF1BD] bg-gradient-to-b from-[#FFE685] via-[#F2BA3B] to-[#C88414] px-3 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.75),0_6px_14px_rgba(0,0,0,0.55)] transition-all active:scale-95 ${
                     canCallUno
-                      ? 'brightness-110 drop-shadow-[0_0_16px_rgba(255,212,96,0.88)]'
-                      : 'cursor-not-allowed brightness-90'
+                      ? 'cursor-pointer brightness-110 shadow-[0_0_20px_rgba(255,212,96,0.85),0_6px_14px_rgba(0,0,0,0.55)]'
+                      : 'cursor-not-allowed brightness-95'
                   }`}
                 >
-                  <img
-                    src={UNO_UI_V3_ASSETS.btnUno}
-                    alt=""
-                    aria-hidden="true"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="pointer-events-none absolute inset-0 h-full w-full object-fill"
-                  />
-                  <span className="relative font-display text-[14px] font-black tracking-wide text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.65)] whitespace-nowrap">
+                  <span className="font-display text-[17px] font-black text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.5)] whitespace-nowrap">
                     أونو
                   </span>
                 </button>
@@ -1430,258 +1539,178 @@ export function UnoRoom({
                     type: unoState.phase === 'drawn_playable' ? 'pass_turn' : 'draw_card',
                   })
                 }
-                className={`relative flex h-[42px] w-[112px] shrink-0 items-center justify-center transition-all active:scale-95 ${
+                className={`relative flex h-[44px] flex-1 max-w-[144px] items-center justify-center gap-2 rounded-[12px] border-[2px] border-[#FFF1BD] bg-gradient-to-b from-[#FFE685] via-[#F2BA3B] to-[#C88414] px-3 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.75),0_6px_14px_rgba(0,0,0,0.55)] transition-all active:scale-95 ${
                   isMyTurn
-                    ? 'brightness-105 drop-shadow-[0_8px_16px_rgba(0,0,0,0.55)] hover:brightness-110'
-                    : 'cursor-not-allowed brightness-75'
+                    ? 'cursor-pointer hover:brightness-105'
+                    : 'cursor-not-allowed brightness-80'
                 }`}
               >
-                <img
-                  src={UNO_UI_V3_ASSETS.btnDraw}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="pointer-events-none absolute inset-0 h-full w-full object-fill"
-                />
-                <span className="relative flex items-center justify-center pl-6 pr-2 text-[12px] font-black text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.55)] whitespace-nowrap">
-                  {busy ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#2a1201]" aria-hidden="true" />
-                  ) : unoState.phase === 'drawn_playable' ? (
-                    'مرّر'
-                  ) : (
-                    'سحب'
-                  )}
-                </span>
+                {busy ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#2a1201]" aria-hidden="true" />
+                ) : (
+                  <>
+                    <Layers className="h-4 w-4 shrink-0 text-[#5c3008]" aria-hidden="true" />
+                    <span className="font-display text-[16px] font-black text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.5)] whitespace-nowrap">
+                      {unoState.phase === 'drawn_playable' ? 'مرّر' : 'سحب'}
+                    </span>
+                  </>
+                )}
               </button>
             </div>
-
-            {/* يد اللاعب الطافية (No Backdrop / height ~150px / cards 76px × 115px / opacity: 1) */}
-            <section
-              aria-label="أوراقك في اليد"
-              data-testid="uno-hand-fan"
-              dir="rtl"
-              className="relative z-20 flex h-[150px] w-full shrink-0 items-end justify-center overflow-visible bg-transparent px-1 pb-2"
-            >
-              {myHand.length === 0 ? (
-                <div className="flex h-full items-center justify-center text-xs font-semibold text-purple-200/75">
-                  {isSpectating ? 'أنت تشاهد هذه المباراة الآن' : 'لا توجد أوراق في يدك'}
-                </div>
-              ) : (
-                <div className="mx-auto flex h-full w-full items-end justify-center pb-2">
-                  {myHand.map((card, idx) => {
-                    const total = myHand.length;
-                    const mid = (total - 1) / 2;
-                    const rel = idx - mid;
-                    const angle =
-                      total <= 1
-                        ? 0
-                        : Math.max(-12, Math.min(12, -rel * (total > 7 ? 2 : 3.2)));
-                    const arcDropY = Math.abs(rel) * (total > 7 ? 1.6 : 2.5);
-                    const playable = canPlayCardInTurn(card, unoState, isMyTurn);
-                    const playableLiftY = playable ? -14 : 0;
-                    const stepPx =
-                      total <= 1
-                        ? 76
-                        : Math.max(18, Math.min(62, Math.floor((344 - 76) / (total - 1))));
-                    const overlapPx = idx === 0 ? 0 : stepPx - 76;
-
-                    return (
-                      <div
-                        key={card.id}
-                        style={{
-                          marginInlineStart: `${overlapPx}px`,
-                          transform: `translateY(${arcDropY + playableLiftY}px) rotate(${angle}deg)`,
-                          zIndex: playable ? 30 + idx : idx + 1,
-                          transformOrigin: 'center bottom',
-                        }}
-                        className="shrink-0 transition-transform duration-150"
-                      >
-                        <RoyalUnoCard
-                          card={card}
-                          playable={playable}
-                          isMyTurn={isMyTurn}
-                          size="hand"
-                          disabled={!playable || busy}
-                          onClick={() => handleCardClick(card)}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
           </div>
+
+          {/* ═══ يد اللاعب الطافية فوق أرضية بنفسجية عاكسة ناعمة ═══ */}
+          <section
+            aria-label="أوراقك في اليد"
+            data-testid="uno-hand-fan"
+            dir="rtl"
+            className="relative z-20 mt-auto flex h-[168px] w-full shrink-0 items-end justify-center overflow-visible px-1 pb-[52px]"
+          >
+            {/* انعكاس أرضية الطاولة البنفسجية أسفل البطاقات */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[86px] bg-[radial-gradient(ellipse_90%_80%_at_50%_100%,rgba(168,85,247,0.34),rgba(59,17,112,0.42)_48%,transparent_80%)]"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-4 bottom-[44px] h-[2px] rounded-full bg-gradient-to-r from-transparent via-fuchsia-300/35 to-transparent"
+            />
+
+            {myHand.length === 0 ? (
+              <div className="relative z-10 flex h-full items-center justify-center text-xs font-semibold text-purple-200/75">
+                {isSpectating ? 'أنت تشاهد هذه المباراة الآن' : 'لا توجد أوراق في يدك'}
+              </div>
+            ) : (
+              <div className="relative z-10 mx-auto flex h-full w-full items-end justify-center pb-1">
+                {myHand.map((card, idx) => {
+                  const total = myHand.length;
+                  const mid = (total - 1) / 2;
+                  const rel = idx - mid;
+                  const angle =
+                    total <= 1
+                      ? 0
+                      : Math.max(-13, Math.min(13, -rel * (total > 7 ? 2.1 : 3.5)));
+                  const arcDropY = Math.abs(rel) * (total > 7 ? 1.8 : 2.8);
+                  const playable = canPlayCardInTurn(card, unoState, isMyTurn);
+                  const playableLiftY = playable ? -14 : 0;
+                  const stepPx =
+                    total <= 1
+                      ? 74
+                      : Math.max(20, Math.min(60, Math.floor((346 - 74) / (total - 1))));
+                  const overlapPx = idx === 0 ? 0 : stepPx - 74;
+
+                  return (
+                    <div
+                      key={card.id}
+                      style={{
+                        marginInlineStart: `${overlapPx}px`,
+                        transform: `translateY(${arcDropY + playableLiftY}px) rotate(${angle}deg)`,
+                        zIndex: playable ? 30 + idx : idx + 1,
+                        transformOrigin: 'center bottom',
+                      }}
+                      className="shrink-0 transition-transform duration-150"
+                    >
+                      <RoyalUnoCard
+                        card={card}
+                        playable={playable}
+                        isMyTurn={isMyTurn}
+                        size="hand"
+                        disabled={!playable || busy}
+                        onClick={() => handleCardClick(card)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </main>
 
-        {/* ═══════════════════════════════════════════════════════════
-            6) شريط الدردشة والصوت السفلي (~10vh / ~90px) بفصل واضح بين الصفّين
-            ═══════════════════════════════════════════════════════════ */}
-        <footer className="relative z-30 flex min-h-[90px] shrink-0 flex-col justify-between border-t border-amber-300/25 bg-[#120624]/95 backdrop-blur-md pb-[max(0.45rem,env(safe-area-inset-bottom))]">
-          {/* الصف العلوي: الردود السريعة («كفو! بالتوفيق! أونو!») + حقل إدخال الدردشة */}
-          <div className="flex h-[34px] items-center justify-between gap-2 border-b border-amber-300/18 bg-[#180930]/88 px-3">
-            <form onSubmit={handleChatSubmit} className="flex min-w-0 flex-1 items-center">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="اكتب رسالة..."
-                maxLength={220}
-                disabled={!onSendMatchChat}
-                className="min-w-0 flex-1 bg-transparent text-[11.5px] font-semibold text-white placeholder:text-purple-200/55 focus:outline-none"
-              />
-            </form>
-            <div className="flex shrink-0 items-center gap-2.5">
-              {QUICK_PHRASES.map((phrase) => (
-                <button
-                  key={phrase}
-                  type="button"
-                  onClick={() => handleQuickPhrase(phrase)}
-                  className="text-[11px] font-extrabold text-amber-200/95 transition-colors hover:text-amber-300 whitespace-nowrap"
-                >
-                  {phrase}
-                </button>
-              ))}
-            </div>
-          </div>
+        {/* ═══ أزرار الزاوية السفلية اليمنى المستخرجة من التصميم المرفق (دردشة / مايك / إيموجي) ═══ */}
+        <div
+          dir="ltr"
+          className="absolute right-2.5 bottom-[max(0.45rem,env(safe-area-inset-bottom))] z-30 flex items-center gap-1.5"
+        >
+          {/* زر الدردشة */}
+          <button
+            type="button"
+            data-testid="uno-dock-chat-btn"
+            onClick={() => {
+              setShowEmojis(false);
+              setShowChat((v) => !v);
+            }}
+            aria-label="فتح الدردشة والهدايا"
+            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
+          >
+            <img
+              src={UNO_UI_V4_DOCK.chat}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+            />
+          </button>
 
-          {/* الصف السفلي: الأيقونات وموجة الصوت الحية */}
-          <div className="flex h-[50px] items-center justify-between gap-1.5 px-2.5">
-            {/* المايك */}
-            <button
-              type="button"
-              data-testid="uno-dock-mic-btn"
-              onClick={() => onToggleMic?.()}
-              aria-label={isLocalMicMuted ? 'تشغيل المايك' : 'كتم المايك'}
-              className="relative h-10 w-10 shrink-0 transition-transform active:scale-95"
-            >
+          {/* زر المايك (دائري مطابق تماماً للتصميم المرفق) */}
+          <button
+            type="button"
+            data-testid="uno-dock-mic-btn"
+            onClick={() => onToggleMic?.()}
+            aria-label={isLocalMicMuted ? 'تشغيل المايك' : 'كتم المايك'}
+            className="relative flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 hover:brightness-110"
+          >
+            {isLocalMicMuted ? (
               <img
-                src={isLocalMicMuted ? UNO_UI_V3_ASSETS.micOff : UNO_UI_V3_ASSETS.dockMic}
+                src={UNO_UI_V4_DOCK.micOff}
                 alt=""
                 aria-hidden="true"
                 referrerPolicy="no-referrer"
-                className={`h-full w-full object-contain drop-shadow-md ${
-                  !isLocalMicMuted ? 'drop-shadow-[0_0_10px_rgba(52,211,153,0.75)]' : ''
-                }`}
+                draggable={false}
+                className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
               />
-            </button>
+            ) : (
+              <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border-[2.5px] border-[#F2C34E] bg-gradient-to-b from-[#6d28d9] via-[#4c1d95] to-[#2e1065] shadow-[0_0_16px_rgba(52,211,153,0.75),0_6px_12px_rgba(0,0,0,0.72)]">
+                <Mic className="h-5 w-5 text-emerald-300 drop-shadow" aria-hidden="true" />
+              </span>
+            )}
+          </button>
 
-            {/* السماعة */}
-            <button
-              type="button"
-              data-testid="uno-dock-headphone-btn"
-              onClick={handleQuickSoundToggle}
-              aria-label={allGameAudioMuted ? 'تشغيل صوت اللعبة' : 'كتم صوت اللعبة'}
-              className={`h-10 w-10 shrink-0 transition-transform active:scale-95 ${
-                allGameAudioMuted ? 'opacity-45' : ''
-              }`}
-            >
-              <img
-                src={UNO_UI_V3_ASSETS.dockHeadphone}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-contain drop-shadow-md"
-              />
-            </button>
+          {/* زر التفاعلات (إيموجي) */}
+          <button
+            type="button"
+            data-testid="uno-dock-emoji-btn"
+            onClick={() => {
+              setShowChat(false);
+              setShowEmojis((v) => !v);
+            }}
+            aria-label="تفاعلات سريعة"
+            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
+          >
+            <img
+              src={UNO_UI_V4_DOCK.emoji}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+            />
+          </button>
+        </div>
 
-            {/* كبسولة موجات الصوت الحية */}
-            <button
-              type="button"
-              data-testid="uno-turn-status-pill"
-              onClick={() => setShowSettings(true)}
-              aria-label="إعدادات الصوت والغرفة"
-              className="relative flex h-10 min-w-0 flex-1 items-center justify-center transition-transform active:scale-98"
-            >
-              <img
-                src={UNO_UI_V3_ASSETS.dockWave}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className={`h-full w-full object-fill drop-shadow-md transition-all ${
-                  agoraHasActiveSpeaker ? 'brightness-125 animate-pulse' : 'opacity-95'
-                }`}
-              />
-            </button>
-
-            {/* الدردشة */}
-            <button
-              type="button"
-              data-testid="uno-dock-chat-btn"
-              onClick={() => {
-                setShowEmojis(false);
-                setShowChat((v) => !v);
-              }}
-              aria-label="فتح الدردشة"
-              className="h-10 w-10 shrink-0 transition-transform active:scale-95"
-            >
-              <img
-                src={UNO_UI_V3_ASSETS.dockChat}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-contain drop-shadow-md"
-              />
-            </button>
-
-            {/* الهدايا */}
-            <button
-              type="button"
-              data-testid="uno-dock-gift-btn"
-              onClick={() => {
-                if (onOpenGifts) {
-                  onOpenGifts();
-                } else {
-                  showTempError('لا يوجد لاعبون آخرون لإرسال هدية لهم الآن');
-                }
-              }}
-              aria-label="إرسال هدية"
-              className="h-10 w-10 shrink-0 transition-transform active:scale-95"
-            >
-              <img
-                src={UNO_UI_V3_ASSETS.dockGift}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-contain drop-shadow-md"
-              />
-            </button>
-
-            {/* التفاعلات السريعة / الأوراق */}
-            <button
-              type="button"
-              data-testid="uno-dock-emoji-btn"
-              onClick={() => {
-                setShowChat(false);
-                setShowEmojis((v) => !v);
-              }}
-              aria-label="تفاعلات سريعة"
-              className="h-10 w-10 shrink-0 transition-transform active:scale-95"
-            >
-              <img
-                src={UNO_UI_V3_ASSETS.dockCards}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-contain drop-shadow-md"
-              />
-            </button>
-          </div>
-        </footer>
-
-        {/* شريط التفاعلات السريعة */}
+        {/* شريط التفاعلات السريعة فوق الزر */}
         {showEmojis && (
           <div
             role="dialog"
             aria-label="اختر تفاعلاً"
-            className="absolute bottom-[88px] left-1/2 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-amber-300/45 bg-[#1b0d38]/96 px-3 py-1.5 shadow-2xl backdrop-blur-md"
+            className="absolute bottom-[62px] right-2.5 z-40 flex items-center gap-1 rounded-full border border-[#E7B74A]/60 bg-[#1b0d38]/96 px-2.5 py-1.5 shadow-2xl backdrop-blur-md"
           >
             {QUICK_EMOJIS.map((em) => (
               <button
                 key={em}
                 type="button"
                 onClick={() => handleSendReaction(em)}
-                className="flex h-10 w-10 items-center justify-center rounded-full text-xl transition-transform hover:scale-115 active:scale-95"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-xl transition-transform hover:scale-115 active:scale-95"
               >
                 {em}
               </button>
@@ -1855,23 +1884,39 @@ export function UnoRoom({
           </div>
         )}
 
-        {/* درج الدردشة داخل الغرفة */}
+        {/* درج الدردشة والردود السريعة والهدايا داخل الغرفة */}
         {showChat && (
           <div
             role="dialog"
             aria-label="دردشة المباراة"
-            className="absolute inset-x-0 bottom-0 z-50 flex max-h-[58dvh] flex-col rounded-t-3xl border-t border-amber-300/40 bg-[#170b33]/98 shadow-2xl backdrop-blur-md"
+            className="absolute inset-x-0 bottom-0 z-50 flex max-h-[60dvh] flex-col rounded-t-3xl border-t border-amber-300/45 bg-[#170b33]/98 shadow-2xl backdrop-blur-md"
           >
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
               <h2 className="font-display text-xs font-extrabold text-amber-200">دردشة أونو</h2>
-              <button
-                type="button"
-                aria-label="إغلاق الدردشة"
-                onClick={() => setShowChat(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-slate-200"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-2">
+                {onOpenGifts && (
+                  <button
+                    type="button"
+                    data-testid="uno-dock-gift-btn"
+                    onClick={() => {
+                      setShowChat(false);
+                      onOpenGifts();
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300/45 bg-amber-500/20 px-2.5 text-[10.5px] font-bold text-amber-200 hover:bg-amber-500/30"
+                  >
+                    <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>هدية</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="إغلاق الدردشة"
+                  onClick={() => setShowChat(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-slate-200"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
               {matchChatMessages.length === 0 ? (
@@ -1894,10 +1939,23 @@ export function UnoRoom({
                 ))
               )}
             </div>
+            {/* صف الردود السريعة */}
+            <div className="flex items-center gap-2 border-t border-white/10 px-3 pt-2">
+              {QUICK_PHRASES.map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  onClick={() => handleQuickPhrase(phrase)}
+                  className="rounded-full border border-amber-300/30 bg-white/[0.06] px-3 py-1 text-[10.5px] font-extrabold text-amber-200 hover:bg-amber-400/20 whitespace-nowrap"
+                >
+                  {phrase}
+                </button>
+              ))}
+            </div>
             {onSendMatchChat && (
               <form
                 onSubmit={handleChatSubmit}
-                className="flex items-center gap-2 border-t border-white/10 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+                className="flex items-center gap-2 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
               >
                 <input
                   type="text"
