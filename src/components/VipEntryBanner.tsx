@@ -17,10 +17,9 @@ export interface VipEntryBannerConfig {
     textColor: string;
   };
   avatar: {
-    left: string;
-    top: string;
-    width: string;
-    height: string;
+    centerX: string;
+    centerY: string;
+    sizePct: string;
     ringBg: string;
   };
   textArea: {
@@ -48,10 +47,9 @@ export const VIP_ENTRY_BANNER_CONFIGS: Record<VipEntryBannerTier, VipEntryBanner
       textColor: '#2c190e',
     },
     avatar: {
-      left: '82.6%',
-      top: '18.2%',
-      width: '12.8%',
-      height: '63.0%',
+      centerX: '89.01%',
+      centerY: '48.72%',
+      sizePct: '12.71%',
       ringBg: 'linear-gradient(135deg, #6b7280 0%, #374151 100%)',
     },
     textArea: {
@@ -77,10 +75,9 @@ export const VIP_ENTRY_BANNER_CONFIGS: Record<VipEntryBannerTier, VipEntryBanner
       textColor: '#3a1f05',
     },
     avatar: {
-      left: '81.6%',
-      top: '32.0%',
-      width: '11.8%',
-      height: '46.8%',
+      centerX: '89.06%',
+      centerY: '54.77%',
+      sizePct: '11.88%',
       ringBg: 'linear-gradient(135deg, #a855f7 0%, #581c87 100%)',
     },
     textArea: {
@@ -106,10 +103,9 @@ export const VIP_ENTRY_BANNER_CONFIGS: Record<VipEntryBannerTier, VipEntryBanner
       textColor: '#381b03',
     },
     avatar: {
-      left: '80.2%',
-      top: '35.8%',
-      width: '11.6%',
-      height: '37.8%',
+      centerX: '88.59%',
+      centerY: '54.42%',
+      sizePct: '10.63%',
       ringBg: 'linear-gradient(135deg, #be185d 0%, #581c87 100%)',
     },
     textArea: {
@@ -204,19 +200,26 @@ export function VipEntryBanner({
       {(tier === 'gold' || tier === 'royal') && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute z-0 rounded-full animate-entry-ring-flare"
+          className="pointer-events-none absolute z-0"
           style={{
-            left: tier === 'royal' ? '74%' : '76%',
-            top: tier === 'royal' ? '22%' : '20%',
-            width: tier === 'royal' ? '24%' : '22%',
-            height: tier === 'royal' ? '66%' : '68%',
-            background:
-              tier === 'royal'
-                ? 'radial-gradient(circle, rgba(254,240,138,0.85) 0%, rgba(245,158,11,0.42) 45%, transparent 74%)'
-                : 'radial-gradient(circle, rgba(253,224,71,0.72) 0%, rgba(245,158,11,0.32) 45%, transparent 72%)',
-            filter: 'blur(6px)',
+            left: cfg.avatar.centerX,
+            top: cfg.avatar.centerY,
+            width: '20%',
+            aspectRatio: '1 / 1',
+            transform: 'translate(-50%, -50%)',
           }}
-        />
+        >
+          <div
+            className="h-full w-full rounded-full animate-entry-ring-flare"
+            style={{
+              background:
+                tier === 'royal'
+                  ? 'radial-gradient(circle, rgba(254,240,138,0.85) 0%, rgba(245,158,11,0.42) 45%, transparent 74%)'
+                  : 'radial-gradient(circle, rgba(253,224,71,0.72) 0%, rgba(245,158,11,0.32) 45%, transparent 72%)',
+              filter: 'blur(6px)',
+            }}
+          />
+        </div>
       )}
 
       {/* Exact Ornate Frame Artwork */}
@@ -323,10 +326,11 @@ export function VipEntryBanner({
       <div
         className="pointer-events-none absolute z-[5] overflow-hidden rounded-full"
         style={{
-          left: cfg.avatar.left,
-          top: cfg.avatar.top,
-          width: cfg.avatar.width,
-          height: cfg.avatar.height,
+          left: cfg.avatar.centerX,
+          top: cfg.avatar.centerY,
+          width: cfg.avatar.sizePct,
+          aspectRatio: '1 / 1',
+          transform: 'translate(-50%, -50%)',
           background: cfg.avatar.ringBg,
         }}
       >

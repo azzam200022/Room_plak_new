@@ -111,7 +111,7 @@ export function Avatar({
           src={frameItem.frameImageUrl}
           alt=""
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-[16%] z-[5] h-[132%] w-[132%] max-w-none object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+          className="pointer-events-none absolute left-1/2 top-1/2 z-[5] h-[132%] w-[132%] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
         />
       )}
       {typeof isOnline === 'boolean' && (

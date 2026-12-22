@@ -9,7 +9,6 @@ import {
   Flag,
   Gamepad2,
   Gift,
-  Hand,
   Headphones,
   ImagePlus,
   Loader2,
@@ -24,7 +23,6 @@ import {
   Settings,
   Share2,
   Shield,
-  SlidersHorizontal,
   Smile,
   Sparkles,
   Trash2,
@@ -412,7 +410,6 @@ export function VoiceRoomStage({
   const canKick = isHost || canPerformRoomAction(room, currentUser.uid, 'kick_users');
   const canBan = isHost || canPerformRoomAction(room, currentUser.uid, 'ban_users');
 
-  const occupiedCount = room.seats.filter((s) => Boolean(s.occupiedByUid)).length;
   const pendingRequests = (room.micRequests ?? []).filter((r) => r.status === 'pending');
   const hasPendingMicRequest = pendingRequests.some((r) => r.uid === currentUser.uid);
   const activeTheme = resolveRoomTheme(room.backgroundId);
@@ -769,7 +766,7 @@ export function VoiceRoomStage({
       </div>
 
       {/* Fixed Top Room Header (calm 2-row royal purple & gold layout) */}
-      <header className="relative z-[40] shrink-0 bg-gradient-to-b from-[#170730]/82 via-[#130628]/52 to-transparent px-3 pt-2.5 pb-1.5">
+      <header className="relative z-[40] shrink-0 bg-gradient-to-b from-[#170730]/82 via-[#130628]/52 to-transparent px-3 pt-2 pb-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <button
@@ -874,7 +871,7 @@ export function VoiceRoomStage({
         </div>
 
         {/* Sub-bar: Voice Audio Connection Pill + Room Level + Listeners + Invite */}
-        <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="mt-1.5 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onToggleAudioChannel}
@@ -938,48 +935,11 @@ export function VoiceRoomStage({
       <section
         aria-label="منصة المتحدثين"
         data-testid="isolated-mics-stage"
-        className="relative z-[40] shrink-0 px-3 pt-1.5 pb-2.5"
+        className="relative z-[40] shrink-0 px-3 pt-1 pb-1.5"
       >
-        <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5 text-[10.5px] text-slate-200/90">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {hostIsPrimaryOwner ? (
-              <OwnerEmblem variant="icon" />
-            ) : (
-              <Crown className="h-3.5 w-3.5 shrink-0 text-[#f2c95d]" aria-hidden="true" />
-            )}
-            <span className="truncate font-medium">المالك: {room.hostName}</span>
-            <span
-              className={`shrink-0 rounded-full border px-2 py-[2px] text-[9.5px] font-bold leading-none ${
-                micAccessMode === 'open'
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                  : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-              }`}
-            >
-              {micAccessMode === 'open' ? 'مفتوح للجميع' : 'بموافقة'}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {canLockSeats && (
-              <button
-                type="button"
-                onClick={() => setShowMicControlModal(true)}
-                data-testid="room-mic-controls-btn"
-                className="inline-flex h-[24px] items-center gap-1 whitespace-nowrap rounded-full border border-[#e5ba56]/35 bg-[#1a0e32]/85 px-2.5 text-[9.5px] font-bold text-[#fde68a] transition-colors hover:border-[#f4d16c]"
-              >
-                <SlidersHorizontal className="h-2.5 w-2.5 text-[#f4d16c]" aria-hidden="true" />
-                <span>إدارة المايكات</span>
-              </button>
-            )}
-            <span className="whitespace-nowrap text-[10px] text-slate-200/85">
-              <span className="font-mono-num font-bold text-amber-100">{occupiedCount} / {room.maxSeats}</span> على المايك
-            </span>
-          </div>
-        </div>
-
         <div
           className={`grid grid-cols-4 gap-x-2 ${
-            compactSeats ? 'max-h-[214px] gap-y-2.5 overflow-y-auto pt-1 pr-0.5' : 'gap-y-3 pt-1'
+            compactSeats ? 'max-h-[208px] gap-y-2 overflow-y-auto pt-0.5 pr-0.5' : 'gap-y-2 pt-0.5'
           }`}
         >
           {room.seats.map((seat) => {
@@ -1093,6 +1053,8 @@ export function VoiceRoomStage({
               );
             }
 
+            const needsRequest =
+              !canManageRequests && (seat.isLocked || micAccessMode === 'request_only');
             return (
               <div
                 key={seat.seatIndex}
@@ -1101,43 +1063,66 @@ export function VoiceRoomStage({
               >
                 <button
                   type="button"
-                  disabled={seat.isLocked && !canLockSeats}
+                  disabled={needsRequest && hasPendingMicRequest}
                   onClick={() => {
                     if (canLockSeats) {
                       setSelectedEmptySeat(seat);
                       return;
                     }
-                    if (micAccessMode === 'request_only' && !canManageRequests) {
-                      void onRequestMic();
+                    if (needsRequest) {
+                      if (!hasPendingMicRequest) {
+                        void onRequestMic();
+                      }
                       return;
                     }
                     onClaimSeat(seat.seatIndex);
                   }}
                   aria-label={
-                    seat.isLocked
-                      ? `المقعد ${seat.seatIndex + 1} مقفل`
-                      : `الجلوس في المقعد ${seat.seatIndex + 1}`
+                    needsRequest
+                      ? hasPendingMicRequest
+                        ? `بانتظار موافقة طلب المايك`
+                        : `طلب المايك للمقعد ${seat.seatIndex + 1}`
+                      : seat.isLocked
+                        ? `المقعد ${seat.seatIndex + 1} مقفل`
+                        : `الجلوس في المقعد ${seat.seatIndex + 1}`
                   }
                   className={`group flex flex-col items-center rounded-full pt-0.5 transition-transform ${
-                    seat.isLocked && !canLockSeats ? 'cursor-not-allowed opacity-60' : 'hover:scale-[1.04]'
+                    needsRequest && hasPendingMicRequest
+                      ? 'cursor-default opacity-80'
+                      : 'hover:scale-[1.04]'
                   }`}
                 >
                   <span
-                    className={`relative flex ${compactSeats ? 'h-[46px] w-[46px]' : 'h-[52px] w-[52px]'} items-center justify-center rounded-full transition-shadow ${
+                    className={`relative flex ${compactSeats ? 'h-[44px] w-[44px]' : 'h-[50px] w-[50px]'} items-center justify-center rounded-full transition-shadow ${
                       seat.isLocked
-                        ? 'border border-slate-400/25 bg-[radial-gradient(circle_at_50%_35%,#221636_0%,#140b24_78%)]'
+                        ? needsRequest && hasPendingMicRequest
+                          ? 'border border-amber-400/55 bg-[radial-gradient(circle_at_50%_35%,#352042_0%,#190b28_78%)] shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                          : 'border border-slate-400/35 bg-[radial-gradient(circle_at_50%_35%,#221636_0%,#140b24_78%)] group-hover:border-amber-300/50'
                         : 'border border-[#e5ba56]/60 bg-[radial-gradient(circle_at_50%_32%,#3b1f54_0%,#1e0d35_68%,#130724_100%)] shadow-[0_0_18px_rgba(235,186,78,0.24),inset_0_1px_1px_rgba(255,235,175,0.22)] group-hover:shadow-[0_0_24px_rgba(244,209,108,0.42),inset_0_1px_1px_rgba(255,240,190,0.34)]'
                     }`}
                   >
                     <MicSeatFiligreeFrame locked={seat.isLocked} />
                     {seat.isLocked ? (
-                      <Lock className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                      <Lock
+                        className={`h-4 w-4 ${
+                          needsRequest && hasPendingMicRequest
+                            ? 'text-amber-300'
+                            : 'text-slate-300 group-hover:text-amber-200'
+                        }`}
+                        aria-hidden="true"
+                      />
                     ) : (
                       <Mic className="h-4.5 w-4.5 text-[#f4d16c] drop-shadow-[0_0_6px_rgba(244,209,108,0.4)] transition-transform group-hover:scale-105 group-hover:text-[#fde68a]" aria-hidden="true" />
                     )}
                   </span>
-                  <span className="mt-2.5 text-[10.5px] font-semibold text-slate-100/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]">
-                    {seat.isLocked ? 'مقفل' : `مقعد ${seat.seatIndex + 1}`}
+                  <span className="mt-2 text-[10px] font-semibold text-slate-100/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]">
+                    {seat.isLocked
+                      ? needsRequest && hasPendingMicRequest
+                        ? 'تم الطلب'
+                        : 'مقفل'
+                      : needsRequest && hasPendingMicRequest
+                        ? 'تم الطلب'
+                        : `مقعد ${seat.seatIndex + 1}`}
                   </span>
                 </button>
               </div>
@@ -1148,7 +1133,7 @@ export function VoiceRoomStage({
 
       {/* Pinned Room Announcement Banner */}
       {(room.announcement || canEditRoom) && !isGiftShowcaseActive && (
-        <div className="relative z-10 mx-3 mb-2 rounded-2xl border border-[#e5ba56]/28 bg-[linear-gradient(270deg,rgba(46,20,78,0.88)_0%,rgba(28,12,54,0.88)_100%)] px-3 py-2 shadow-[0_6px_18px_rgba(0,0,0,0.28)] backdrop-blur-md">
+        <div className="relative z-10 mx-3 mb-1.5 rounded-2xl border border-[#e5ba56]/28 bg-[linear-gradient(270deg,rgba(46,20,78,0.88)_0%,rgba(28,12,54,0.88)_100%)] px-3 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.28)] backdrop-blur-md">
           {showAnnouncementEdit ? (
             <div className="flex items-center gap-1.5">
               <input
@@ -1288,11 +1273,153 @@ export function VoiceRoomStage({
           })()}
         </AnimatePresence>
 
+        {/* Direct Floating Mic Request Alert Card for Host / Moderator / Admin */}
+        <AnimatePresence>
+          {canManageRequests && pendingRequests.length > 0 && !isGiftShowcaseActive && (
+            <motion.div
+              key="direct-mic-request-card"
+              data-testid="direct-mic-requests-card"
+              initial={{ y: -12, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: -12, opacity: 0 }}
+              className={`absolute inset-x-3 z-30 space-y-1.5 rounded-2xl border border-[#e5ba56]/55 bg-[#1b0c34]/95 p-2 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-md ${
+                activeEntryBanner ? 'top-[86px]' : 'top-1.5'
+              }`}
+            >
+              {pendingRequests.slice(0, 3).map((req) => (
+                <div
+                  key={req.id}
+                  className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-2 py-1.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Avatar src={req.avatarUrl} name={req.displayName} size="xs" />
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-bold text-amber-100">
+                        {req.displayName}
+                      </p>
+                      <p className="text-[9.5px] text-purple-200/80">
+                        يطلب الصعود للمايك
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void onDecideMicRequest(req.id, 'accepted')}
+                      data-testid={`accept-mic-req-${req.id}`}
+                      aria-label={`قبول طلب ${req.displayName}`}
+                      className="inline-flex h-7 items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/20 px-2.5 text-[10.5px] font-bold text-emerald-100 transition-colors hover:bg-emerald-500/35"
+                    >
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                      قبول
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDecideMicRequest(req.id, 'rejected')}
+                      data-testid={`reject-mic-req-${req.id}`}
+                      aria-label={`رفض طلب ${req.displayName}`}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-rose-400/40 bg-rose-500/15 text-rose-200 transition-colors hover:bg-rose-500/30"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {pendingRequests.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMembersTab('requests');
+                    setShowMembersModal(true);
+                  }}
+                  className="w-full rounded-lg py-1 text-center text-[10px] font-bold text-amber-300 hover:bg-white/5"
+                >
+                  عرض جميع الطلبات ({pendingRequests.length})
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Vertical Left-Side Quick Action Column (Mic Mute, Audio SFX Mute, Games, Gift) */}
+        <div
+          aria-label="إجراءات الغرفة السريعة"
+          className="pointer-events-auto absolute bottom-2.5 left-2.5 z-[43] flex flex-col items-center gap-2"
+        >
+          {mySeat && (
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={mySeat.isMuted ? 'فتح المايك' : 'كتم المايك'}
+              title={mySeat.isMuted ? 'فتح المايك' : 'كتم المايك'}
+              className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all active:scale-95 ${
+                mySeat.isMuted
+                  ? 'border-rose-400/60 bg-rose-950/90 text-rose-200 hover:bg-rose-900'
+                  : 'border-emerald-400/55 bg-emerald-950/90 text-emerald-200 hover:bg-emerald-900'
+              }`}
+            >
+              {mySeat.isMuted ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleGiftSfx}
+            data-testid="toggle-gift-sfx-btn"
+            aria-label={giftPreferences.sfxMuted ? 'تفعيل صوت الهدايا' : 'كتم صوت الهدايا'}
+            title={giftPreferences.sfxMuted ? 'تفعيل الصوت' : 'كتم الصوت'}
+            className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all active:scale-95 ${
+              giftPreferences.sfxMuted
+                ? 'border-rose-400/55 bg-rose-950/90 text-rose-300 hover:bg-rose-900'
+                : 'border-[#e5ba56]/45 bg-[#1d0e37]/92 text-[#f4d16c] hover:border-[#f4d16c]/75 hover:bg-[#2a154d]'
+            }`}
+          >
+            {giftPreferences.sfxMuted ? (
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-[#f4d16c]" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenGameModal}
+            data-testid="open-room-games-btn"
+            aria-label={activeGame && activeGame.status !== 'finished' ? 'لعبة جارية' : 'الألعاب'}
+            title={activeGame && activeGame.status !== 'finished' ? 'لعبة جارية' : 'الألعاب'}
+            className={`relative flex h-10 w-10 items-center justify-center rounded-full border shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all active:scale-95 ${
+              activeGame && activeGame.status !== 'finished'
+                ? 'border-[#c084fc]/80 bg-gradient-to-b from-[#7e3af2] to-[#581c87] text-white shadow-[0_0_16px_rgba(139,92,246,0.55)]'
+                : 'border-[#9b6ef3]/55 bg-[#241143]/92 text-violet-100 hover:border-[#c084fc]/75 hover:bg-[#31185b]'
+            }`}
+          >
+            <Gamepad2 className="h-4.5 w-4.5 text-[#e9d5ff]" aria-hidden="true" />
+            {activeGame && activeGame.status !== 'finished' && (
+              <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[#1a0b30] bg-emerald-400" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenGiftDrawer(room.hostId)}
+            data-testid="open-gift-drawer-btn"
+            aria-label="إرسال هدية"
+            title="هدية"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#fff2b8]/90 bg-[linear-gradient(180deg,#fce694_0%,#e4ab38_60%,#bd8017_100%)] text-[#211303] shadow-[0_0_22px_rgba(245,180,50,0.55),0_4px_12px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.75)] transition-all hover:brightness-105 active:scale-95"
+          >
+            <Gift className="h-5 w-5 stroke-[2.2]" aria-hidden="true" />
+          </button>
+        </div>
+
         <div
           ref={chatScrollRef}
           data-testid="room-chat-feed"
           aria-hidden={isGiftShowcaseActive}
-          className={`relative z-[1] flex-1 min-h-0 space-y-2 overflow-y-auto px-3 py-1.5 [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_100%)] transition-opacity duration-200 ${
+          className={`relative z-[1] flex-1 min-h-0 space-y-2 overflow-y-auto pl-16 pr-3 py-1.5 [mask-image:linear-gradient(to_bottom,transparent_0%,black_5%,black_100%)] transition-opacity duration-200 ${
             isGiftShowcaseActive ? 'pointer-events-none select-none opacity-0' : 'opacity-100'
           }`}
         >
@@ -1617,7 +1744,7 @@ export function VoiceRoomStage({
         {isGiftShowcaseActive && latestMessage && (
           <div
             data-testid="gift-active-last-message"
-            className="pointer-events-auto absolute inset-x-3 bottom-2 z-20"
+            className="pointer-events-auto absolute left-16 right-3 bottom-2 z-20"
           >
             {latestMessage.type === 'system' ||
             latestMessage.type === 'join' ||
@@ -1752,10 +1879,10 @@ export function VoiceRoomStage({
         )}
       </section>
 
-      {/* Fixed Bottom Controls + Pinned Chat Typing Bar */}
+      {/* Fixed Bottom Chat Typing Bar Only */}
       <footer
         data-testid="room-fixed-bottom-bar"
-        className="relative z-[42] shrink-0 space-y-2.5 border-t border-[#e5ba56]/22 bg-[linear-gradient(180deg,rgba(26,11,48,0.92)_0%,rgba(14,5,28,0.98)_100%)] px-3 pt-2.5 pb-3 backdrop-blur-md"
+        className="relative z-[42] shrink-0 space-y-1.5 border-t border-[#e5ba56]/22 bg-[linear-gradient(180deg,rgba(26,11,48,0.92)_0%,rgba(14,5,28,0.98)_100%)] px-3 pt-2 pb-2.5 backdrop-blur-md"
       >
         {/* Emoji, Reaction & Owned Sticker Tray */}
         {showEmojiPicker && (
@@ -1855,119 +1982,6 @@ export function VoiceRoomStage({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
-            {mySeat ? (
-              <button
-                type="button"
-                onClick={onToggleMute}
-                aria-label={mySeat.isMuted ? 'فتح المايك' : 'كتم المايك'}
-                className={`inline-flex h-[36px] items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[10.5px] font-bold transition-colors sm:h-[38px] sm:gap-1.5 sm:px-3 sm:text-[11.5px] ${
-                  mySeat.isMuted
-                    ? 'border-rose-400/45 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
-                    : 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
-                }`}
-              >
-                {mySeat.isMuted ? (
-                  <>
-                    <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>فتح</span>
-                  </>
-                ) : (
-                  <>
-                    <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>كتم</span>
-                  </>
-                )}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={hasPendingMicRequest}
-                onClick={async () => {
-                  const res = await onRequestMic();
-                  if (!res.ok) {
-                    const firstOpen = room.seats.find((s) => !s.occupiedByUid && !s.isLocked);
-                    if (firstOpen && canManageRequests) onClaimSeat(firstOpen.seatIndex);
-                  }
-                }}
-                data-testid="request-mic-btn"
-                className={`inline-flex h-[36px] items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[10.5px] font-bold transition-colors sm:h-[38px] sm:gap-1.5 sm:px-3 sm:text-[11px] ${
-                  hasPendingMicRequest
-                    ? 'cursor-default border-amber-400/45 bg-amber-500/20 text-amber-200'
-                    : 'border-white/15 bg-[#1e0f38]/92 text-white hover:border-[#e5ba56]/55 hover:bg-[#2a154d]'
-                }`}
-              >
-                <Hand className="h-3.5 w-3.5 shrink-0 text-[#f4d16c]" aria-hidden="true" />
-                <span>{hasPendingMicRequest ? 'بانتظار الموافقة' : 'طلب المايك'}</span>
-              </button>
-            )}
-
-            {canManageRequests && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMembersTab('requests');
-                  setShowMembersModal(true);
-                }}
-                data-testid="open-mic-requests-btn"
-                className="relative inline-flex h-[36px] items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-[#1e0f38]/92 px-2 text-[10.5px] font-bold text-slate-100 transition-colors hover:border-[#e5ba56]/55 hover:bg-[#2a154d] sm:h-[38px] sm:px-2.5 sm:text-[11px]"
-              >
-                <Users className="h-3 w-3 shrink-0 text-[#f4d16c] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-                <span>الطلبات</span>
-                {pendingRequests.length > 0 && (
-                  <span className="font-mono-num inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black text-[#080612]">
-                    {pendingRequests.length}
-                  </span>
-                )}
-              </button>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            <button
-              type="button"
-              onClick={onOpenGameModal}
-              data-testid="open-room-games-btn"
-              className={`inline-flex h-[36px] items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[10.5px] font-bold transition-colors sm:h-[38px] sm:gap-1.5 sm:px-3 sm:text-[11px] ${
-                activeGame && activeGame.status !== 'finished'
-                  ? 'border-[#c084fc]/70 bg-gradient-to-b from-[#7e3af2] to-[#581c87] text-white shadow-[0_0_16px_rgba(139,92,246,0.45)]'
-                  : 'border-[#9b6ef3]/45 bg-[#251245]/92 text-violet-100 hover:border-[#c084fc]/65 hover:bg-[#31185b]'
-              }`}
-            >
-              <Gamepad2 className="h-3.5 w-3.5 shrink-0 text-[#d8b4fe]" aria-hidden="true" />
-              <span>{activeGame && activeGame.status !== 'finished' ? 'لعبة جارية' : 'الألعاب'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleGiftSfx}
-              data-testid="toggle-gift-sfx-btn"
-              aria-label={giftPreferences.sfxMuted ? 'تفعيل صوت الهدايا' : 'كتم صوت الهدايا'}
-              className={`inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full border transition-colors sm:h-[38px] sm:w-[38px] ${
-                giftPreferences.sfxMuted
-                  ? 'border-rose-400/45 bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
-                  : 'border-[#e5ba56]/35 bg-[#1e0f38]/92 text-[#f4d16c] hover:border-[#f4d16c]/65 hover:bg-[#2a154d]'
-              }`}
-            >
-              {giftPreferences.sfxMuted ? (
-                <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
-              ) : (
-                <Volume2 className="h-3.5 w-3.5 text-[#f4d16c] sm:h-4 sm:w-4" aria-hidden="true" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onOpenGiftDrawer(room.hostId)}
-              data-testid="open-gift-drawer-btn"
-              className="inline-flex h-[38px] items-center gap-1 whitespace-nowrap rounded-full border border-[#fff2b8]/85 bg-[linear-gradient(180deg,#fce694_0%,#e4ab38_60%,#bd8017_100%)] px-3 text-[11.5px] font-black text-[#211303] shadow-[0_0_22px_rgba(245,180,50,0.48),0_4px_12px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.75)] transition-all hover:brightness-105 active:scale-[0.98] sm:h-[40px] sm:gap-1.5 sm:px-4 sm:text-[12.5px]"
-            >
-              <Gift className="h-3.5 w-3.5 shrink-0 stroke-[2.2] sm:h-4 sm:w-4" aria-hidden="true" />
-              <span>هدية</span>
-            </button>
-          </div>
-        </div>
 
         {replyingTo && (
           <div
