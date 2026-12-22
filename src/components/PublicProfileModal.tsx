@@ -348,7 +348,7 @@ export function PublicProfileModal({
                       aria-hidden="true"
                     />
                   )}
-                  <div className="rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_55%,#f6d26d_100%)] p-[2.5px] shadow-[0_0_18px_rgba(245,196,76,0.35)]">
+                  <div className="inline-flex aspect-square items-center justify-center rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_55%,#f6d26d_100%)] p-[2.5px] shadow-[0_0_18px_rgba(245,196,76,0.35)]">
                     <Avatar
                       src={shownProfile.avatarUrl}
                       name={shownProfile.displayName}

@@ -44,6 +44,7 @@ export let db: Firestore = getFirestore(
   firebaseApp,
   buildTimeConfig.firestoreDatabaseId || '(default)'
 );
+export let publicReadDb: Firestore = db;
 export let auth: Auth = getAuth(firebaseApp);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -72,11 +73,6 @@ export function initRuntimeFirebaseConfig(): Promise<void> {
         return;
       }
 
-      const existing = getApps();
-      for (const appInstance of existing) {
-        await deleteApp(appInstance).catch(() => {});
-      }
-
       const nextConfig: PublicFirebaseConfig = {
         apiKey: data.firebase.apiKey,
         authDomain: data.firebase.authDomain,
@@ -85,11 +81,29 @@ export function initRuntimeFirebaseConfig(): Promise<void> {
         storageBucket:
           data.firebase.storageBucket || `${data.firebase.projectId}.firebasestorage.app`,
         messagingSenderId: data.firebase.messagingSenderId,
+        firestoreDatabaseId: data.firebase.firestoreDatabaseId || '(default)',
       };
 
-      firebaseApp = initializeApp(nextConfig);
-      db = getFirestore(firebaseApp, data.firebase.firestoreDatabaseId || '(default)');
-      auth = getAuth(firebaseApp);
+      const defaultDbId = defaultFirebaseConfig.firestoreDatabaseId || '(default)';
+      const sameProjectAndDb =
+        nextConfig.projectId === defaultFirebaseConfig.projectId &&
+        nextConfig.firestoreDatabaseId === defaultDbId;
+
+      if (sameProjectAndDb) {
+        return;
+      }
+
+      // Keep default AI Studio app alive for public catalog/room reads whose rules are deployed,
+      // while switching Auth (and custom DB reference) to the runtime custom Firebase project.
+      const existingCustom = getApps().find((appInstance) => appInstance.name === 'custom-firebase');
+      if (existingCustom) {
+        await deleteApp(existingCustom).catch(() => {});
+      }
+
+      const customApp = initializeApp(nextConfig, 'custom-firebase');
+      firebaseApp = customApp;
+      db = getFirestore(customApp, nextConfig.firestoreDatabaseId || '(default)');
+      auth = getAuth(customApp);
       firebaseProjectId = nextConfig.projectId;
       firebaseAuthDomain = nextConfig.authDomain;
       hasCustomFirebaseConfig = true;

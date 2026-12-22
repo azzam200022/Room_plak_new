@@ -129,6 +129,7 @@ export interface VoiceRoom {
   hostId: string;
   hostName: string;
   hostAvatar: string;
+  hostAvatarFrame?: string;
   maxSeats: 8 | 10 | 12 | 14 | 16 | 20 | 24 | number;
   roomLevel?: number;
   roomXp?: number;
@@ -177,6 +178,7 @@ export interface RoomMessage {
   recipientId?: string;
   recipientName?: string;
   recipientAvatar?: string;
+  recipientAvatarFrame?: string;
   replyTo?: RoomMessageReply;
   createdAt: number;
 }
@@ -477,6 +479,7 @@ export interface RoomGamePlayer {
   uid: string;
   displayName: string;
   avatarUrl: string;
+  avatarFrame?: string;
   seat: number;
   team?: number;
   color?: 'red' | 'green' | 'yellow' | 'blue' | 'white' | 'black';

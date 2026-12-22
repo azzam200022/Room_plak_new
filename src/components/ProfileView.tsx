@@ -330,13 +330,16 @@ export function ProfileView({
         <div className="relative z-10 flex items-center gap-3.5 pl-8">
           {/* Right: Crowned Royal Gold Avatar Frame */}
           <div className="relative flex shrink-0 flex-col items-center">
-            <div className="relative h-[94px] w-[86px]">
+            <div className="relative flex h-[94px] w-[86px] items-center justify-center">
               <div
-                className="absolute left-1/2 top-[56%] h-[60px] w-[60px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0a38] ring-2 ring-[#f3cb6c]/75"
+                className={`relative aspect-square h-[62px] w-[62px] overflow-hidden rounded-full bg-[#1a0a38] ${
+                  equippedFrame?.category === 'avatar_frame' && equippedFrame.ringCss
+                    ? 'p-[2.5px]'
+                    : 'ring-2 ring-[#f3cb6c]/75'
+                }`}
                 style={
                   equippedFrame?.category === 'avatar_frame' && equippedFrame.ringCss
                     ? {
-                        padding: '3px',
                         background: equippedFrame.ringCss,
                         boxShadow: equippedFrame.glowCss,
                       }
@@ -350,7 +353,7 @@ export function ProfileView({
                       alt={currentUser.displayName}
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarFailed(true)}
-                      className="h-full w-full object-cover"
+                      className="block h-full w-full object-cover object-center"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#4d2490] to-[#1d0a3c] text-lg font-black text-amber-200">
@@ -359,14 +362,25 @@ export function ProfileView({
                   )}
                 </div>
               </div>
-              <img
-                src="/assets/uno/ui_v3/frame_crown_v3.png"
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                decoding="async"
-                className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
-              />
+              {equippedFrame?.category === 'avatar_frame' && equippedFrame.frameImageUrl ? (
+                <img
+                  src={equippedFrame.frameImageUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  decoding="async"
+                  className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-[82px] w-[82px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
+                />
+              ) : equippedFrame?.category === 'avatar_frame' && equippedFrame.ringCss ? null : (
+                <img
+                  src="/assets/uno/ui_v3/frame_crown_v3.png"
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  decoding="async"
+                  className="pointer-events-none absolute left-1/2 top-[43%] z-10 h-[94px] w-[86px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
+                />
+              )}
             </div>
 
             {isOwner ? (

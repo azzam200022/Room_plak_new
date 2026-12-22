@@ -12,6 +12,7 @@ interface AvatarProps {
   isPrimaryOwner?: boolean;
   showOwnerBadge?: boolean;
   avatarFrameId?: string;
+  fill?: boolean;
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -54,6 +55,7 @@ export function Avatar({
   isPrimaryOwner = false,
   showOwnerBadge = true,
   avatarFrameId,
+  fill = false,
 }: AvatarProps) {
   const [imgError, setImgError] = useState(false);
   const showImage = Boolean(src && !imgError);
@@ -64,9 +66,17 @@ export function Avatar({
     size === 'xs' ? 'p-[1.5px]' : size === 'sm' ? 'p-[2px]' : 'p-[2.5px]';
 
   return (
-    <div className="relative inline-flex shrink-0 items-center justify-center">
+    <div
+      className={`relative flex shrink-0 items-center justify-center leading-none ${
+        fill ? 'h-full w-full' : ''
+      }`}
+    >
       <div
-        className={hasFrame ? `rounded-full ${framePad}` : 'contents'}
+        className={
+          hasFrame
+            ? `flex aspect-square items-center justify-center rounded-full ${fill ? 'h-full w-full' : ''} ${framePad}`
+            : 'contents'
+        }
         style={
           hasFrame
             ? {
@@ -79,7 +89,7 @@ export function Avatar({
         }
       >
         <div
-          className={`relative overflow-hidden rounded-full border transition-shadow duration-200 ${
+          className={`relative aspect-square overflow-hidden rounded-full border transition-shadow duration-200 ${
             hasFrame
               ? 'border-[#120624]/70'
               : isSpeaking
@@ -87,7 +97,7 @@ export function Avatar({
                 : isPrimaryOwner
                   ? 'ring-2 ring-amber-400/75 border-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.32)]'
                   : 'border-amber-100/20'
-          } ${SIZE_CLASSES[size]} flex items-center justify-center font-semibold bg-[#181430]`}
+          } ${fill ? 'h-full w-full text-xs' : SIZE_CLASSES[size]} flex items-center justify-center font-semibold bg-[#181430]`}
         >
           {showImage ? (
             <img
@@ -95,7 +105,7 @@ export function Avatar({
               alt={name}
               referrerPolicy="no-referrer"
               onError={() => setImgError(true)}
-              className="h-full w-full object-cover"
+              className="block h-full w-full object-cover object-center"
             />
           ) : (
             <div

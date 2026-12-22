@@ -820,8 +820,10 @@ class SawtnaStore {
         uniqueListeners.push(this.decorateUser(liveUser));
       }
     }
+    const hostUser = this.data.users[room.hostId];
     return {
       ...room,
+      hostAvatarFrame: hostUser?.equippedAvatarFrame || room.hostAvatarFrame,
       listenerCount: uniqueListeners.length,
       seats: room.seats.map((s) => {
         if (!s.occupiedByUid) {
@@ -831,8 +833,8 @@ class SawtnaStore {
         return {
           ...s,
           isPrimaryOwner: this.isPrimaryAdmin(s.occupiedByUid),
-          avatarFrame: occupant?.equippedAvatarFrame || s.avatarFrame,
-          verifyBadge: occupant?.equippedVerifyBadge || s.verifyBadge,
+          avatarFrame: occupant ? occupant.equippedAvatarFrame : s.avatarFrame,
+          verifyBadge: occupant ? occupant.equippedVerifyBadge : s.verifyBadge,
         };
       }),
       members: room.members?.map((m) => {
@@ -840,11 +842,25 @@ class SawtnaStore {
         return {
           ...m,
           isPrimaryOwner: this.isPrimaryAdmin(m.uid),
-          avatarFrame: memberUser?.equippedAvatarFrame || m.avatarFrame,
-          verifyBadge: memberUser?.equippedVerifyBadge || m.verifyBadge,
+          avatarFrame: memberUser ? memberUser.equippedAvatarFrame : m.avatarFrame,
+          verifyBadge: memberUser ? memberUser.equippedVerifyBadge : m.verifyBadge,
         };
       }),
       listeners: uniqueListeners,
+    };
+  }
+
+  private decorateGameForViewer(game: RoomGameState, viewerUid: string): RoomGameState {
+    const sanitized = sanitizeGameForViewer(game, viewerUid);
+    return {
+      ...sanitized,
+      players: sanitized.players.map((p) => {
+        const live = this.data.users[p.uid];
+        return {
+          ...p,
+          avatarFrame: live ? live.equippedAvatarFrame : p.avatarFrame,
+        };
+      }),
     };
   }
 
@@ -1073,6 +1089,9 @@ class SawtnaStore {
       imageUrl: safeImageUrl,
       stickerUrl: safeStickerUrl,
       senderAvatarFrame: msg.senderAvatarFrame ?? senderRecord?.equippedAvatarFrame,
+      recipientAvatarFrame:
+        msg.recipientAvatarFrame ??
+        (msg.recipientId ? this.data.users[msg.recipientId]?.equippedAvatarFrame : undefined),
       senderVerifyBadge: msg.senderVerifyBadge ?? senderRecord?.equippedVerifyBadge,
       senderChatFrame: msg.senderChatFrame ?? senderRecord?.equippedChatFrame,
       replyTo: sanitizedReply,
@@ -1283,16 +1302,26 @@ class SawtnaStore {
       .map((r) => this.decorateRoom(r));
     const messagesByRoom: Record<string, RoomMessage[]> = {};
     for (const [roomId, msgs] of Object.entries(this.data.messagesByRoom)) {
-      messagesByRoom[roomId] = msgs.map((m) => ({
-        ...m,
-        isPrimaryOwner: m.isPrimaryOwner || this.isPrimaryAdmin(m.senderId),
-      }));
+      messagesByRoom[roomId] = msgs.map((m) => {
+        const senderLive = this.data.users[m.senderId];
+        const recipientLive = m.recipientId ? this.data.users[m.recipientId] : undefined;
+        return {
+          ...m,
+          senderAvatarFrame: senderLive ? senderLive.equippedAvatarFrame : m.senderAvatarFrame,
+          senderVerifyBadge: senderLive ? senderLive.equippedVerifyBadge : m.senderVerifyBadge,
+          senderChatFrame: senderLive ? senderLive.equippedChatFrame : m.senderChatFrame,
+          recipientAvatarFrame: recipientLive
+            ? recipientLive.equippedAvatarFrame
+            : m.recipientAvatarFrame,
+          isPrimaryOwner: m.isPrimaryOwner || this.isPrimaryAdmin(m.senderId),
+        };
+      });
     }
     const activeGamesByRoom: Record<string, RoomGameState> = {};
     for (const [roomId, gameId] of Object.entries(this.data.activeGameIdByRoom)) {
       const g = this.data.gamesById[gameId];
       if (g) {
-        activeGamesByRoom[roomId] = sanitizeGameForViewer(g, uid);
+        activeGamesByRoom[roomId] = this.decorateGameForViewer(g, uid);
       }
     }
 
@@ -3701,7 +3730,7 @@ class SawtnaStore {
           g.players.some((p) => p.uid === viewerUid) &&
           !(g.forfeitedUids ?? []).includes(viewerUid)
       )
-      .map((g) => sanitizeGameForViewer(g, viewerUid));
+      .map((g) => this.decorateGameForViewer(g, viewerUid));
 
     const openTables = allOnline
       .filter(
@@ -3711,7 +3740,7 @@ class SawtnaStore {
           !g.players.some((p) => p.uid === viewerUid) &&
           g.players.length < getEffectiveMaxPlayers(g)
       )
-      .map((g) => sanitizeGameForViewer(g, viewerUid));
+      .map((g) => this.decorateGameForViewer(g, viewerUid));
 
     const friendUids = new Set(
       this.data.friendships
@@ -3736,7 +3765,7 @@ class SawtnaStore {
         return true;
       })
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((g) => sanitizeGameForViewer(g, viewerUid));
+      .map((g) => this.decorateGameForViewer(g, viewerUid));
 
     const invites = (this.data.onlineInvites ?? []).filter(
       (i) =>
@@ -3924,7 +3953,7 @@ class SawtnaStore {
 
   getGameForViewer(gameId: string, viewerUid: string): RoomGameState | undefined {
     const g = this.data.gamesById[gameId];
-    return g ? sanitizeGameForViewer(g, viewerUid) : undefined;
+    return g ? this.decorateGameForViewer(g, viewerUid) : undefined;
   }
 
   getGameChat(gameId: string): GameChatMessage[] {
@@ -3959,7 +3988,7 @@ class SawtnaStore {
     }
     return {
       ok: true,
-      game: sanitizeGameForViewer(g, viewerUid),
+      game: this.decorateGameForViewer(g, viewerUid),
       chatMessages: this.getGameChat(gameId),
     };
   }

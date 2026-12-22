@@ -1697,7 +1697,15 @@ export function GamePlayArenaOverlay({
                       key={msg.id}
                       className={`flex items-start gap-2 ${isMine ? 'flex-row-reverse' : ''}`}
                     >
-                      <Avatar src={msg.senderAvatar || ''} name={msg.senderName} size="xs" />
+                      <Avatar
+                        src={msg.senderAvatar || ''}
+                        name={msg.senderName}
+                        size="xs"
+                        avatarFrameId={
+                          game.players.find((gp) => gp.uid === msg.senderUid)?.avatarFrame ||
+                          (msg.senderUid === currentUser.uid ? currentUser.equippedAvatarFrame : undefined)
+                        }
+                      />
                       <div
                         className={`max-w-[78%] rounded-2xl px-2.5 py-1.5 text-[11.5px] ${
                           isMine
@@ -2419,7 +2427,12 @@ export function GamePlayArenaOverlay({
                             }}
                             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-75"
                           >
-                            <Avatar src={p.avatarUrl} name={p.displayName} size="xs" />
+                            <Avatar
+                              src={p.avatarUrl}
+                              name={p.displayName}
+                              size="xs"
+                              avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
+                            />
                             <span>{p.displayName}</span>
                           </button>
                         ))}
@@ -2602,8 +2615,13 @@ export function GamePlayArenaOverlay({
                                 : 'bg-gradient-to-b from-amber-300/85 via-amber-500/80 to-amber-700'
                             }`}
                           >
-                            <div className="rounded-full bg-[#1a0a38] p-0.5">
-                              <Avatar src={p.avatarUrl} name={p.displayName} size="sm" />
+                            <div className="flex aspect-square items-center justify-center rounded-full bg-[#1a0a38] p-0.5">
+                              <Avatar
+                                src={p.avatarUrl}
+                                name={p.displayName}
+                                size="sm"
+                                avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
+                              />
                             </div>
                           </div>
                           {/* Golden Level Shield */}
@@ -2847,7 +2865,12 @@ export function GamePlayArenaOverlay({
                       const innerContent = (
                         <>
                           <div className="flex flex-col items-center gap-0.5 text-center">
-                            <Avatar src={p.avatarUrl} name={p.displayName} size="xs" />
+                            <Avatar
+                              src={p.avatarUrl}
+                              name={p.displayName}
+                              size="xs"
+                              avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
+                            />
                             <span className="max-w-[74px] truncate rounded bg-black/45 px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none text-white">
                               {p.displayName}
                             </span>
@@ -2955,7 +2978,12 @@ export function GamePlayArenaOverlay({
                         isSelf ? 'cursor-default' : 'hover:border-amber-300/45 hover:bg-white/10'
                       }`}
                     >
-                      <Avatar src={p.avatarUrl} name={p.displayName} size="sm" />
+                      <Avatar
+                        src={p.avatarUrl}
+                        name={p.displayName}
+                        size="sm"
+                        avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
+                      />
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-white">{p.displayName}</p>
                         <p className="text-[10px] text-amber-300">
@@ -3085,7 +3113,12 @@ export function GamePlayArenaOverlay({
                         className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-2.5 py-1.5"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <Avatar src={friend.avatarUrl} name={friend.displayName} size="xs" />
+                          <Avatar
+                            src={friend.avatarUrl}
+                            name={friend.displayName}
+                            size="xs"
+                            avatarFrameId={friend.equippedAvatarFrame}
+                          />
                           <span className="truncate text-xs font-bold">{friend.displayName}</span>
                         </div>
                         <button
@@ -4360,7 +4393,15 @@ export function GamePlayArenaOverlay({
                         }
                         className={canOpenSender ? 'shrink-0 cursor-pointer' : 'shrink-0 cursor-default'}
                       >
-                        <Avatar src={msg.senderAvatar || ''} name={msg.senderName} size="xs" />
+                        <Avatar
+                          src={msg.senderAvatar || ''}
+                          name={msg.senderName}
+                          size="xs"
+                          avatarFrameId={
+                            game.players.find((gp) => gp.uid === msg.senderUid)?.avatarFrame ||
+                            (msg.senderUid === currentUser.uid ? currentUser.equippedAvatarFrame : undefined)
+                          }
+                        />
                       </button>
                       <div
                         className={`max-w-[78%] rounded-2xl px-2.5 py-1.5 text-[11.5px] ${

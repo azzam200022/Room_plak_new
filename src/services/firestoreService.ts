@@ -14,7 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, OperationType, publicReadDb } from '../firebase';
 import { buildEmptySeats } from '../data/seedData';
 import { ROOM_THEMES_CATALOG } from '../data/themesRegistry';
 import type {
@@ -309,7 +309,7 @@ export async function deleteFirestoreRoom(roomId: string): Promise<void> {
 export async function fetchFirestoreRooms(): Promise<VoiceRoom[]> {
   const path = 'rooms';
   try {
-    const q = query(collection(db, path), where('status', 'in', ['live', 'ended']), limit(80));
+    const q = query(collection(publicReadDb, path), where('status', 'in', ['live', 'ended']), limit(80));
     const snap = await getDocs(q);
     const rooms: VoiceRoom[] = snap.docs.map((d) => {
       const data = d.data();
@@ -454,7 +454,7 @@ export async function deleteFirestoreGift(giftId: string): Promise<void> {
 export async function fetchFirestoreGiftCatalog(): Promise<GiftItem[]> {
   const path = 'giftCatalog';
   try {
-    const q = query(collection(db, path), where('enabled', 'in', [true, false]), limit(100));
+    const q = query(collection(publicReadDb, path), where('enabled', 'in', [true, false]), limit(100));
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const data = d.data();
@@ -544,14 +544,14 @@ export async function fetchGiftMediaFromFirestore(
   const path = `giftMedia/${mediaId}`;
 
   try {
-    const mediaSnap = await getDoc(doc(db, 'giftMedia', mediaId));
+    const mediaSnap = await getDoc(doc(publicReadDb, 'giftMedia', mediaId));
     if (!mediaSnap.exists()) return null;
     const mediaData = mediaSnap.data();
     const totalChunks = Number(mediaData.totalChunks ?? 0);
     if (totalChunks < 1) return null;
 
     const chunksSnap = await getDocs(
-      query(collection(db, 'giftMedia', mediaId, 'chunks'), where('index', '>=', 0), limit(65))
+      query(collection(publicReadDb, 'giftMedia', mediaId, 'chunks'), where('index', '>=', 0), limit(65))
     );
     const chunkList = chunksSnap.docs.map((d) => ({
       index: Number(d.data().index ?? 0),
@@ -699,7 +699,7 @@ export function subscribeFriendships(
 
 export function subscribeLiveRooms(onData: (rooms: Partial<VoiceRoom>[]) => void): () => void {
   const path = 'rooms';
-  const q = query(collection(db, path), where('status', 'in', ['live', 'ended']), limit(60));
+  const q = query(collection(publicReadDb, path), where('status', 'in', ['live', 'ended']), limit(60));
   return onSnapshot(
     q,
     (snap) => {

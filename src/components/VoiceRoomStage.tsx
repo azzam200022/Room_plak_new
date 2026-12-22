@@ -778,13 +778,14 @@ export function VoiceRoomStage({
               <ChevronRight className="h-5 w-5" aria-hidden="true" />
             </button>
 
-            <div className="shrink-0 rounded-full p-[1.5px] bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_55%,#f6d56f_100%)] shadow-[0_0_14px_rgba(235,186,78,0.34)]">
+            <div className="inline-flex aspect-square shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_55%,#f6d56f_100%)] p-[1.5px] shadow-[0_0_14px_rgba(235,186,78,0.34)]">
               <Avatar
                 src={room.hostAvatar}
                 name={room.hostName}
                 size="sm"
                 isSpeaking
                 isPrimaryOwner={hostIsPrimaryOwner}
+                avatarFrameId={room.hostId === currentUser.uid ? currentUser.equippedAvatarFrame : room.hostAvatarFrame}
               />
             </div>
 
@@ -931,264 +932,276 @@ export function VoiceRoomStage({
         </div>
       </header>
 
-      {/* Isolated Transparent Mic Pedestals with Ornate Golden Filigree Frames (supports 8 up to 24 seats) */}
-      <section
-        aria-label="منصة المتحدثين"
-        data-testid="isolated-mics-stage"
-        className="relative z-[40] shrink-0 px-3 pt-1 pb-1.5"
-      >
-        <div
-          className={`grid grid-cols-4 gap-x-2 ${
-            compactSeats ? 'max-h-[208px] gap-y-2 overflow-y-auto pt-0.5 pr-0.5' : 'gap-y-2 pt-0.5'
-          }`}
+      {/* Shared room body: chat & wallpaper span full height behind transparent floating mics */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Transparent Mic Pedestals floating above the chat stream (chat text shows through behind empty areas) */}
+        <section
+          aria-label="منصة المتحدثين"
+          data-testid="isolated-mics-stage"
+          className="pointer-events-none relative z-[20] shrink-0 bg-transparent px-3 pt-1 pb-1.5"
         >
-          {room.seats.map((seat) => {
-            const isOccupied = Boolean(seat.occupiedByUid);
-            const isMine = seat.occupiedByUid === currentUser.uid;
-            const speakingActive = isMine
-              ? !seat.isMuted && isMicSpeaking
-              : Boolean(seat.isSpeaking && !seat.isMuted);
+          <div
+            className={`grid grid-cols-4 gap-x-2 ${
+              compactSeats ? 'max-h-[208px] gap-y-2 overflow-y-auto pt-0.5 pr-0.5' : 'gap-y-2 pt-0.5'
+            }`}
+          >
+            {room.seats.map((seat) => {
+              const isOccupied = Boolean(seat.occupiedByUid);
+              const isMine = seat.occupiedByUid === currentUser.uid;
+              const speakingActive = isMine
+                ? !seat.isMuted && isMicSpeaking
+                : Boolean(seat.isSpeaking && !seat.isMuted);
+              const seatFrameId = isMine ? currentUser.equippedAvatarFrame || seat.avatarFrame : seat.avatarFrame;
 
-            if (isOccupied) {
+              if (isOccupied) {
+                return (
+                  <div
+                    key={seat.seatIndex}
+                    data-testid={`mic-seat-${seat.seatIndex}`}
+                    className="flex flex-col items-center bg-transparent text-center"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSpeaker(seat)}
+                      aria-label={`خيارات المتحدث ${seat.displayName}`}
+                      className="pointer-events-auto group relative flex flex-col items-center rounded-full focus-visible:outline-2 focus-visible:outline-amber-400"
+                    >
+                      <div
+                        className={`relative flex ${compactSeats ? 'h-[46px] w-[46px]' : 'h-[52px] w-[52px]'} aspect-square items-center justify-center rounded-full ${
+                          speakingActive
+                            ? 'shadow-[0_0_22px_rgba(245,196,76,0.52)]'
+                            : 'shadow-[0_0_16px_rgba(229,186,86,0.24)]'
+                        }`}
+                      >
+                        {!seatFrameId && (
+                          <MicSeatFiligreeFrame active={speakingActive || Boolean(seat.isPrimaryOwner)} />
+                        )}
+                        <div
+                          className={`relative h-full w-full rounded-full ${
+                            seatFrameId ? '' : 'overflow-hidden ring-1 ring-[#e5ba56]/60'
+                          }`}
+                        >
+                          <Avatar
+                            src={seat.avatarUrl}
+                            name={seat.displayName}
+                            size={compactSeats ? 'sm' : 'md'}
+                            isSpeaking={speakingActive}
+                            isPrimaryOwner={Boolean(seat.isPrimaryOwner)}
+                            showOwnerBadge={false}
+                            avatarFrameId={seatFrameId}
+                            fill
+                          />
+                        </div>
+
+                        {seat.isPrimaryOwner ? (
+                          <span
+                            title="المالك الرئيسي للمنصة"
+                            className="absolute -top-2 right-0 z-10 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#090514] shadow-[0_0_8px_rgba(245,158,11,0.75)]"
+                          >
+                            <OwnerCrestSvg className="h-4 w-4" />
+                          </span>
+                        ) : seat.isHost ? (
+                          <span
+                            title="مالك الغرفة"
+                            className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[#07090F]/90 text-amber-400 shadow"
+                          >
+                            <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                          </span>
+                        ) : seat.isModerator ? (
+                          <span
+                            title="مشرف الغرفة"
+                            className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-violet-950/95 text-violet-300 shadow"
+                          >
+                            <Shield className="h-2.5 w-2.5" aria-hidden="true" />
+                          </span>
+                        ) : null}
+
+                        {seat.audioStatus === 'connected' && (
+                          <span
+                            title="متصل بالصوت"
+                            className="absolute top-0 left-0 z-10 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070512]"
+                          />
+                        )}
+
+                        <span
+                          className={`absolute bottom-0 left-0 z-10 flex h-4 w-4 items-center justify-center rounded-full shadow ${
+                            seat.isMuted
+                              ? 'bg-rose-950/90 text-rose-300'
+                              : 'bg-emerald-950/90 text-emerald-300'
+                          }`}
+                        >
+                          {seat.isMuted ? (
+                            <MicOff className="h-2.5 w-2.5" aria-hidden="true" />
+                          ) : (
+                            <Mic className="h-2.5 w-2.5" aria-hidden="true" />
+                          )}
+                        </span>
+                      </div>
+
+                      <span className="mt-2 flex max-w-[78px] items-center justify-center gap-0.5 text-[10.5px] font-bold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                        <UserVerifyBadge badgeId={seat.verifyBadge} size="xs" />
+                        <span className="truncate">{seat.displayName}</span>
+                      </span>
+                      <span
+                        className={`font-mono-num text-[9.5px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
+                          seat.isPrimaryOwner
+                            ? 'font-extrabold text-amber-200'
+                            : 'text-amber-200/90'
+                        }`}
+                      >
+                        {(seat.charmCoins ?? 0) > 0
+                          ? `♦ ${(seat.charmCoins ?? 0).toLocaleString('en-US')}`
+                          : seat.isPrimaryOwner
+                            ? 'المالك العام'
+                            : seat.isHost
+                              ? 'المالك'
+                              : isMine
+                                ? 'أنت'
+                                : seat.isModerator
+                                  ? 'مشرف'
+                                  : `رقم ${seat.seatIndex + 1}`}
+                      </span>
+                    </button>
+                  </div>
+                );
+              }
+
+              const needsRequest =
+                !canManageRequests && (seat.isLocked || micAccessMode === 'request_only');
               return (
                 <div
                   key={seat.seatIndex}
                   data-testid={`mic-seat-${seat.seatIndex}`}
-                  className="flex flex-col items-center bg-transparent text-center"
+                  className="relative flex flex-col items-center justify-start bg-transparent text-center"
                 >
                   <button
                     type="button"
-                    onClick={() => setSelectedSpeaker(seat)}
-                    aria-label={`خيارات المتحدث ${seat.displayName}`}
-                    className="group relative flex flex-col items-center rounded-full focus-visible:outline-2 focus-visible:outline-amber-400"
+                    disabled={needsRequest && hasPendingMicRequest}
+                    onClick={() => {
+                      if (canLockSeats) {
+                        setSelectedEmptySeat(seat);
+                        return;
+                      }
+                      if (needsRequest) {
+                        if (!hasPendingMicRequest) {
+                          void onRequestMic();
+                        }
+                        return;
+                      }
+                      onClaimSeat(seat.seatIndex);
+                    }}
+                    aria-label={
+                      needsRequest
+                        ? hasPendingMicRequest
+                          ? `بانتظار موافقة طلب المايك`
+                          : `طلب المايك للمقعد ${seat.seatIndex + 1}`
+                        : seat.isLocked
+                          ? `المقعد ${seat.seatIndex + 1} مقفل`
+                          : `الجلوس في المقعد ${seat.seatIndex + 1}`
+                    }
+                    className={`pointer-events-auto group flex flex-col items-center rounded-full pt-0.5 transition-transform ${
+                      needsRequest && hasPendingMicRequest
+                        ? 'cursor-default opacity-80'
+                        : 'hover:scale-[1.04]'
+                    }`}
                   >
-                    <div
-                      className={`relative flex items-center justify-center rounded-full p-[3px] ${
-                        speakingActive
-                          ? 'shadow-[0_0_22px_rgba(245,196,76,0.52)]'
-                          : 'shadow-[0_0_16px_rgba(229,186,86,0.24)]'
-                      }`}
-                    >
-                      <MicSeatFiligreeFrame active={speakingActive || Boolean(seat.isPrimaryOwner)} />
-                      <Avatar
-                        src={seat.avatarUrl}
-                        name={seat.displayName}
-                        size={compactSeats ? 'sm' : 'md'}
-                        isSpeaking={speakingActive}
-                        isPrimaryOwner={Boolean(seat.isPrimaryOwner)}
-                        showOwnerBadge={false}
-                        avatarFrameId={seat.avatarFrame}
-                      />
-
-                      {seat.isPrimaryOwner ? (
-                        <span
-                          title="المالك الرئيسي للمنصة"
-                          className="absolute -top-2 right-0 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#090514] shadow-[0_0_8px_rgba(245,158,11,0.75)]"
-                        >
-                          <OwnerCrestSvg className="h-4 w-4" />
-                        </span>
-                      ) : seat.isHost ? (
-                        <span
-                          title="مالك الغرفة"
-                          className="absolute -top-1.5 right-0 flex h-4 w-4 items-center justify-center rounded-full bg-[#07090F]/90 text-amber-400 shadow"
-                        >
-                          <Crown className="h-2.5 w-2.5" aria-hidden="true" />
-                        </span>
-                      ) : seat.isModerator ? (
-                        <span
-                          title="مشرف الغرفة"
-                          className="absolute -top-1.5 right-0 flex h-4 w-4 items-center justify-center rounded-full bg-violet-950/95 text-violet-300 shadow"
-                        >
-                          <Shield className="h-2.5 w-2.5" aria-hidden="true" />
-                        </span>
-                      ) : null}
-
-                      {seat.audioStatus === 'connected' && (
-                        <span
-                          title="متصل بالصوت"
-                          className="absolute top-0 left-0 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070512]"
-                        />
-                      )}
-
-                      <span
-                        className={`absolute bottom-0 left-0 flex h-4 w-4 items-center justify-center rounded-full shadow ${
-                          seat.isMuted
-                            ? 'bg-rose-950/90 text-rose-300'
-                            : 'bg-emerald-950/90 text-emerald-300'
-                        }`}
-                      >
-                        {seat.isMuted ? (
-                          <MicOff className="h-2.5 w-2.5" aria-hidden="true" />
-                        ) : (
-                          <Mic className="h-2.5 w-2.5" aria-hidden="true" />
-                        )}
-                      </span>
-                    </div>
-
-                    <span className="mt-2.5 flex max-w-[78px] items-center justify-center gap-0.5 text-[10.5px] font-bold text-white drop-shadow">
-                      <UserVerifyBadge badgeId={seat.verifyBadge} size="xs" />
-                      <span className="truncate">{seat.displayName}</span>
-                    </span>
                     <span
-                      className={`font-mono-num text-[9.5px] ${
-                        seat.isPrimaryOwner
-                          ? 'font-extrabold text-amber-200'
-                          : 'text-amber-200/90'
+                      className={`relative flex ${compactSeats ? 'h-[44px] w-[44px]' : 'h-[50px] w-[50px]'} items-center justify-center rounded-full transition-shadow ${
+                        seat.isLocked
+                          ? needsRequest && hasPendingMicRequest
+                            ? 'border border-amber-400/55 bg-[radial-gradient(circle_at_50%_35%,rgba(53,32,66,0.62)_0%,rgba(25,11,40,0.48)_78%)] shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                            : 'border border-slate-400/35 bg-[radial-gradient(circle_at_50%_35%,rgba(34,22,54,0.52)_0%,rgba(20,11,36,0.42)_78%)] group-hover:border-amber-300/50'
+                          : 'border border-[#e5ba56]/60 bg-[radial-gradient(circle_at_50%_32%,rgba(59,31,84,0.52)_0%,rgba(30,13,53,0.42)_68%,rgba(19,7,36,0.34)_100%)] shadow-[0_0_18px_rgba(235,186,78,0.24),inset_0_1px_1px_rgba(255,235,175,0.22)] group-hover:shadow-[0_0_24px_rgba(244,209,108,0.42),inset_0_1px_1px_rgba(255,240,190,0.34)]'
                       }`}
                     >
-                      {(seat.charmCoins ?? 0) > 0
-                        ? `♦ ${(seat.charmCoins ?? 0).toLocaleString('en-US')}`
-                        : seat.isPrimaryOwner
-                          ? 'المالك العام'
-                          : seat.isHost
-                            ? 'المالك'
-                            : isMine
-                              ? 'أنت'
-                              : seat.isModerator
-                                ? 'مشرف'
-                                : `رقم ${seat.seatIndex + 1}`}
+                      <MicSeatFiligreeFrame locked={seat.isLocked} />
+                      {seat.isLocked ? (
+                        <Lock
+                          className={`h-4 w-4 ${
+                            needsRequest && hasPendingMicRequest
+                              ? 'text-amber-300'
+                              : 'text-slate-300 group-hover:text-amber-200'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Mic className="h-4.5 w-4.5 text-[#f4d16c] drop-shadow-[0_0_6px_rgba(244,209,108,0.4)] transition-transform group-hover:scale-105 group-hover:text-[#fde68a]" aria-hidden="true" />
+                      )}
+                    </span>
+                    <span className="mt-2 text-[10px] font-semibold text-slate-100/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                      {seat.isLocked
+                        ? needsRequest && hasPendingMicRequest
+                          ? 'تم الطلب'
+                          : 'مقفل'
+                        : needsRequest && hasPendingMicRequest
+                          ? 'تم الطلب'
+                          : `مقعد ${seat.seatIndex + 1}`}
                     </span>
                   </button>
                 </div>
               );
-            }
+            })}
+          </div>
+        </section>
 
-            const needsRequest =
-              !canManageRequests && (seat.isLocked || micAccessMode === 'request_only');
-            return (
-              <div
-                key={seat.seatIndex}
-                data-testid={`mic-seat-${seat.seatIndex}`}
-                className="relative flex flex-col items-center justify-start bg-transparent text-center"
-              >
+        {/* Pinned Room Announcement Banner */}
+        {(room.announcement || canEditRoom) && !isGiftShowcaseActive && (
+          <div className="pointer-events-auto relative z-[20] mx-3 mb-1.5 rounded-2xl border border-[#e5ba56]/28 bg-[linear-gradient(270deg,rgba(46,20,78,0.78)_0%,rgba(28,12,54,0.78)_100%)] px-3 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.28)] backdrop-blur-sm">
+            {showAnnouncementEdit ? (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={announcementDraft}
+                  onChange={(e) => setAnnouncementDraft(e.target.value)}
+                  maxLength={200}
+                  placeholder="اكتب إعلان الغرفة المثبت..."
+                  className="min-h-[32px] flex-1 rounded-lg border border-amber-300/30 bg-[#0A0817] px-2.5 text-[11px] text-white focus:outline-none"
+                />
                 <button
                   type="button"
-                  disabled={needsRequest && hasPendingMicRequest}
-                  onClick={() => {
-                    if (canLockSeats) {
-                      setSelectedEmptySeat(seat);
-                      return;
-                    }
-                    if (needsRequest) {
-                      if (!hasPendingMicRequest) {
-                        void onRequestMic();
-                      }
-                      return;
-                    }
-                    onClaimSeat(seat.seatIndex);
+                  onClick={async () => {
+                    await onUpdateRoomSettings({ announcement: announcementDraft });
+                    setShowAnnouncementEdit(false);
                   }}
-                  aria-label={
-                    needsRequest
-                      ? hasPendingMicRequest
-                        ? `بانتظار موافقة طلب المايك`
-                        : `طلب المايك للمقعد ${seat.seatIndex + 1}`
-                      : seat.isLocked
-                        ? `المقعد ${seat.seatIndex + 1} مقفل`
-                        : `الجلوس في المقعد ${seat.seatIndex + 1}`
-                  }
-                  className={`group flex flex-col items-center rounded-full pt-0.5 transition-transform ${
-                    needsRequest && hasPendingMicRequest
-                      ? 'cursor-default opacity-80'
-                      : 'hover:scale-[1.04]'
-                  }`}
+                  className="luxe-gold-btn min-h-[32px] rounded-lg px-2.5 text-[10px] font-bold"
                 >
-                  <span
-                    className={`relative flex ${compactSeats ? 'h-[44px] w-[44px]' : 'h-[50px] w-[50px]'} items-center justify-center rounded-full transition-shadow ${
-                      seat.isLocked
-                        ? needsRequest && hasPendingMicRequest
-                          ? 'border border-amber-400/55 bg-[radial-gradient(circle_at_50%_35%,#352042_0%,#190b28_78%)] shadow-[0_0_12px_rgba(251,191,36,0.28)]'
-                          : 'border border-slate-400/35 bg-[radial-gradient(circle_at_50%_35%,#221636_0%,#140b24_78%)] group-hover:border-amber-300/50'
-                        : 'border border-[#e5ba56]/60 bg-[radial-gradient(circle_at_50%_32%,#3b1f54_0%,#1e0d35_68%,#130724_100%)] shadow-[0_0_18px_rgba(235,186,78,0.24),inset_0_1px_1px_rgba(255,235,175,0.22)] group-hover:shadow-[0_0_24px_rgba(244,209,108,0.42),inset_0_1px_1px_rgba(255,240,190,0.34)]'
-                    }`}
-                  >
-                    <MicSeatFiligreeFrame locked={seat.isLocked} />
-                    {seat.isLocked ? (
-                      <Lock
-                        className={`h-4 w-4 ${
-                          needsRequest && hasPendingMicRequest
-                            ? 'text-amber-300'
-                            : 'text-slate-300 group-hover:text-amber-200'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Mic className="h-4.5 w-4.5 text-[#f4d16c] drop-shadow-[0_0_6px_rgba(244,209,108,0.4)] transition-transform group-hover:scale-105 group-hover:text-[#fde68a]" aria-hidden="true" />
-                    )}
-                  </span>
-                  <span className="mt-2 text-[10px] font-semibold text-slate-100/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]">
-                    {seat.isLocked
-                      ? needsRequest && hasPendingMicRequest
-                        ? 'تم الطلب'
-                        : 'مقفل'
-                      : needsRequest && hasPendingMicRequest
-                        ? 'تم الطلب'
-                        : `مقعد ${seat.seatIndex + 1}`}
-                  </span>
+                  حفظ
                 </button>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Pinned Room Announcement Banner */}
-      {(room.announcement || canEditRoom) && !isGiftShowcaseActive && (
-        <div className="relative z-10 mx-3 mb-1.5 rounded-2xl border border-[#e5ba56]/28 bg-[linear-gradient(270deg,rgba(46,20,78,0.88)_0%,rgba(28,12,54,0.88)_100%)] px-3 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.28)] backdrop-blur-md">
-          {showAnnouncementEdit ? (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={announcementDraft}
-                onChange={(e) => setAnnouncementDraft(e.target.value)}
-                maxLength={200}
-                placeholder="اكتب إعلان الغرفة المثبت..."
-                className="min-h-[32px] flex-1 rounded-lg border border-amber-300/30 bg-[#0A0817] px-2.5 text-[11px] text-white focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  await onUpdateRoomSettings({ announcement: announcementDraft });
-                  setShowAnnouncementEdit(false);
-                }}
-                className="luxe-gold-btn min-h-[32px] rounded-lg px-2.5 text-[10px] font-bold"
-              >
-                حفظ
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAnnouncementEdit(false)}
-                className="min-h-[32px] rounded-lg bg-white/10 px-2 text-[10px] text-slate-200"
-              >
-                إلغاء
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2 text-[11.5px] font-medium text-amber-50/95">
-                <Pin className="h-3.5 w-3.5 shrink-0 text-[#f4d16c]" aria-hidden="true" />
-                <p className="truncate">{room.announcement || 'لا يوجد إعلان مثبت حالياً.'}</p>
-              </div>
-              {canEditRoom && (
                 <button
                   type="button"
-                  onClick={() => setShowAnnouncementEdit(true)}
-                  className="shrink-0 rounded-full border border-[#b983f5]/45 bg-gradient-to-b from-[#6932b5] to-[#471d84] px-3 py-1 text-[10.5px] font-bold text-white shadow-[0_2px_10px_rgba(88,28,135,0.4)] transition-all hover:brightness-110"
+                  onClick={() => setShowAnnouncementEdit(false)}
+                  className="min-h-[32px] rounded-lg bg-white/10 px-2 text-[10px] text-slate-200"
                 >
-                  تعديل
+                  إلغاء
                 </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 text-[11.5px] font-medium text-amber-50/95">
+                  <Pin className="h-3.5 w-3.5 shrink-0 text-[#f4d16c]" aria-hidden="true" />
+                  <p className="truncate">{room.announcement || 'لا يوجد إعلان مثبت حالياً.'}</p>
+                </div>
+                {canEditRoom && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAnnouncementEdit(true)}
+                    className="shrink-0 rounded-full border border-[#b983f5]/45 bg-gradient-to-b from-[#6932b5] to-[#471d84] px-3 py-1 text-[10.5px] font-bold text-white shadow-[0_2px_10px_rgba(88,28,135,0.4)] transition-all hover:brightness-110"
+                  >
+                    تعديل
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
-      {/* Only Scrollable Region: Live Chat & Event Stream (older messages hidden during gift showcase; latest message stays visible) */}
-      <section
-        aria-label="المحادثة وسجل الهدايا المباشر"
-        className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${
-          isGiftShowcaseActive ? 'z-[42] pointer-events-none' : 'z-10'
-        }`}
-      >
+        {/* Only Scrollable Region: spans the entire room body BEHIND the transparent mic pedestals */}
+        <section
+          aria-label="المحادثة وسجل الهدايا المباشر"
+          className={`absolute inset-0 flex min-h-0 flex-col overflow-hidden ${
+            isGiftShowcaseActive ? 'z-[42] pointer-events-none' : 'z-10'
+          }`}
+        >
         {/* User's equipped chat wallpaper overlay (personal view — full vivid colors, no purple tint) */}
         {chatWallpaper.imageUrl && !isGiftShowcaseActive ? (
           <img
@@ -1205,24 +1218,31 @@ export function VoiceRoomStage({
           />
         ) : null}
 
-        {/* Floating VIP-Tiered Room Entry Banner (slides from left edge) */}
+        {/* Floating VIP-Tiered Room Entry Banner (flush to left edge, slides out progressively) */}
         <AnimatePresence mode="wait">
           {activeEntryBanner && !isGiftShowcaseActive && (() => {
             const entryTier = resolveVipEntryBannerTier(
               activeEntryBanner.vipTier,
               activeEntryBanner.isPrimaryOwner
             );
+            const entryTopClass = compactSeats
+              ? room.announcement || canEditRoom
+                ? 'top-[252px]'
+                : 'top-[212px]'
+              : room.announcement || canEditRoom
+                ? 'top-[224px]'
+                : 'top-[182px]';
             if (entryTier) {
               return (
                 <motion.div
                   key={activeEntryBanner.id}
                   data-testid="room-entry-banner"
                   data-vip-tier={entryTier}
-                  initial={{ x: '-108%', opacity: 0, scale: entryTier === 'royal' ? 0.94 : 0.98 }}
-                  animate={{ x: 0, opacity: 1, scale: 1 }}
-                  exit={{ x: '-108%', opacity: 0 }}
-                  transition={{ type: 'spring', stiffness: 250, damping: 23 }}
-                  className="pointer-events-none absolute left-1.5 top-1 z-30 w-[min(92vw,345px)]"
+                  initial={{ x: '-100%', opacity: 0.92 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: '-100%', opacity: 0.9 }}
+                  transition={{ duration: 0.85, ease: [0.16, 1, 0.3, 1] }}
+                  className={`pointer-events-none absolute left-0 ${entryTopClass} z-30 w-[min(92vw,345px)]`}
                 >
                   <VipEntryBanner
                     tier={entryTier}
@@ -1239,11 +1259,11 @@ export function VoiceRoomStage({
                 data-testid="room-entry-banner"
                 data-vip-tier="none"
                 dir="ltr"
-                initial={{ x: '-108%', opacity: 0 }}
+                initial={{ x: '-100%', opacity: 0.92 }}
                 animate={{ x: 0, opacity: 1 }}
-                exit={{ x: '-108%', opacity: 0 }}
-                transition={{ type: 'spring', stiffness: 260, damping: 24 }}
-                className="pointer-events-none absolute left-1.5 top-2 z-30 flex h-[40px] max-w-[88%] items-center gap-2 rounded-full border border-white/18 bg-[#22143f]/90 py-1 pl-3 pr-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.4)] backdrop-blur-md"
+                exit={{ x: '-100%', opacity: 0.9 }}
+                transition={{ duration: 0.72, ease: [0.16, 1, 0.3, 1] }}
+                className={`pointer-events-none absolute left-0 ${entryTopClass} z-30 flex h-[40px] max-w-[88%] items-center gap-2 rounded-l-none rounded-r-full border border-l-0 border-white/18 bg-[#22143f]/90 py-1 pl-3 pr-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.4)] backdrop-blur-md`}
               >
                 <span className="font-mono-num inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-2 py-[2px] text-[10px] font-bold leading-none text-slate-200 tabular-nums">
                   Lv.{activeEntryBanner.level}
@@ -1283,7 +1303,17 @@ export function VoiceRoomStage({
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: -12, opacity: 0 }}
               className={`absolute inset-x-3 z-30 space-y-1.5 rounded-2xl border border-[#e5ba56]/55 bg-[#1b0c34]/95 p-2 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-md ${
-                activeEntryBanner ? 'top-[86px]' : 'top-1.5'
+                compactSeats
+                  ? activeEntryBanner
+                    ? 'top-[334px]'
+                    : room.announcement || canEditRoom
+                      ? 'top-[256px]'
+                      : 'top-[216px]'
+                  : activeEntryBanner
+                    ? 'top-[306px]'
+                    : room.announcement || canEditRoom
+                      ? 'top-[228px]'
+                      : 'top-[186px]'
               }`}
             >
               {pendingRequests.slice(0, 3).map((req) => (
@@ -1292,7 +1322,16 @@ export function VoiceRoomStage({
                   className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-2 py-1.5"
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    <Avatar src={req.avatarUrl} name={req.displayName} size="xs" />
+                    <Avatar
+                      src={req.avatarUrl}
+                      name={req.displayName}
+                      size="xs"
+                      avatarFrameId={
+                        req.uid === currentUser.uid
+                          ? currentUser.equippedAvatarFrame
+                          : room.members?.find((m) => m.uid === req.uid)?.avatarFrame
+                      }
+                    />
                     <div className="min-w-0">
                       <p className="truncate text-[11px] font-bold text-amber-100">
                         {req.displayName}
@@ -1419,7 +1458,15 @@ export function VoiceRoomStage({
           ref={chatScrollRef}
           data-testid="room-chat-feed"
           aria-hidden={isGiftShowcaseActive}
-          className={`relative z-[1] flex-1 min-h-0 space-y-2 overflow-y-auto pl-16 pr-3 py-1.5 [mask-image:linear-gradient(to_bottom,transparent_0%,black_5%,black_100%)] transition-opacity duration-200 ${
+          className={`relative z-[1] flex-1 min-h-0 space-y-2 overflow-y-auto pl-16 pr-3 pb-2 ${
+            compactSeats
+              ? room.announcement || canEditRoom
+                ? 'pt-[254px]'
+                : 'pt-[214px]'
+              : room.announcement || canEditRoom
+                ? 'pt-[228px]'
+                : 'pt-[186px]'
+          } [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)] transition-opacity duration-200 ${
             isGiftShowcaseActive ? 'pointer-events-none select-none opacity-0' : 'opacity-100'
           }`}
         >
@@ -1469,12 +1516,17 @@ export function VoiceRoomStage({
                         onClick={() => onVisitProfile?.(msg.senderId)}
                         className="flex min-w-0 shrink-0 items-center gap-1 rounded-full pr-0.5 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-amber-400"
                       >
-                        <div className="shrink-0 rounded-full p-[1.5px] bg-[linear-gradient(135deg,#fde68a_0%,#d49a2a_100%)] shadow-[0_0_8px_rgba(245,196,76,0.35)]">
+                        <div className="inline-flex aspect-square shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#d49a2a_100%)] p-[1.5px] shadow-[0_0_8px_rgba(245,196,76,0.35)]">
                           <Avatar
                             src={giftInfo.senderAvatar}
                             name={giftInfo.senderName}
                             size="xs"
                             isPrimaryOwner={giftInfo.senderIsPrimaryOwner}
+                            avatarFrameId={
+                              msg.senderId === currentUser.uid
+                                ? currentUser.equippedAvatarFrame || giftInfo.senderAvatarFrame
+                                : giftInfo.senderAvatarFrame
+                            }
                           />
                         </div>
                         <span className="max-w-[58px] truncate text-[11.5px] font-extrabold text-[#f9d778] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] sm:max-w-[76px] sm:text-[12px]">
@@ -1526,12 +1578,17 @@ export function VoiceRoomStage({
                         onClick={() => msg.recipientId && onVisitProfile?.(msg.recipientId)}
                         className="flex min-w-0 items-center gap-1 rounded-full hover:opacity-90 focus-visible:outline-2 focus-visible:outline-amber-400"
                       >
-                        <div className="shrink-0 rounded-full p-[1.5px] bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_100%)] shadow-[0_0_8px_rgba(245,196,76,0.28)]">
+                        <div className="inline-flex aspect-square shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_100%)] p-[1.5px] shadow-[0_0_8px_rgba(245,196,76,0.28)]">
                           <Avatar
                             src={giftInfo.recipientAvatar}
                             name={giftInfo.recipientName}
                             size="xs"
                             isPrimaryOwner={giftInfo.recipientIsPrimaryOwner}
+                            avatarFrameId={
+                              msg.recipientId === currentUser.uid
+                                ? currentUser.equippedAvatarFrame || giftInfo.recipientAvatarFrame
+                                : giftInfo.recipientAvatarFrame
+                            }
                           />
                         </div>
                         <span className="max-w-[66px] truncate text-[11.5px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] sm:max-w-[82px] sm:text-[12px]">
@@ -1594,14 +1651,18 @@ export function VoiceRoomStage({
                   aria-label={`زيارة ملف ${msg.senderName}`}
                   className="relative mt-0.5 shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-amber-400"
                 >
-                  <div className="rounded-full bg-[linear-gradient(135deg,#f8df94_0%,#b88a32_55%,#edd07a_100%)] p-[1.5px] shadow-[0_2px_8px_rgba(0,0,0,0.45)]">
+                  <div className="inline-flex aspect-square items-center justify-center rounded-full bg-[linear-gradient(135deg,#f8df94_0%,#b88a32_55%,#edd07a_100%)] p-[1.5px] shadow-[0_2px_8px_rgba(0,0,0,0.45)]">
                     <Avatar
                       src={msg.senderAvatar}
                       name={msg.senderName}
                       size="sm"
                       isPrimaryOwner={false}
                       showOwnerBadge={false}
-                      avatarFrameId={msg.senderAvatarFrame}
+                      avatarFrameId={
+                        msg.senderId === currentUser.uid
+                          ? currentUser.equippedAvatarFrame || msg.senderAvatarFrame
+                          : msg.senderAvatarFrame
+                      }
                     />
                   </div>
                   {isOwnerMsg && (
@@ -1770,6 +1831,11 @@ export function VoiceRoomStage({
                         name={giftInfo.senderName}
                         size="xs"
                         isPrimaryOwner={giftInfo.senderIsPrimaryOwner}
+                        avatarFrameId={
+                          latestMessage.senderId === currentUser.uid
+                            ? currentUser.equippedAvatarFrame || giftInfo.senderAvatarFrame
+                            : giftInfo.senderAvatarFrame
+                        }
                       />
                       <span className="max-w-[74px] truncate text-[11px] font-extrabold text-[#f9d778]">
                         {giftInfo.senderName}
@@ -1831,6 +1897,11 @@ export function VoiceRoomStage({
                       name={latestMessage.senderName}
                       size="xs"
                       isPrimaryOwner={Boolean(latestMessage.isPrimaryOwner)}
+                      avatarFrameId={
+                        latestMessage.senderId === currentUser.uid
+                          ? currentUser.equippedAvatarFrame || latestMessage.senderAvatarFrame
+                          : latestMessage.senderAvatarFrame
+                      }
                     />
                     {safeLatestImg && (
                       <button
@@ -1878,6 +1949,7 @@ export function VoiceRoomStage({
           </div>
         )}
       </section>
+      </div>
 
       {/* Fixed Bottom Chat Typing Bar Only */}
       <footer
@@ -2132,6 +2204,11 @@ export function VoiceRoomStage({
                 name={selectedSpeaker.displayName}
                 size="xl"
                 isPrimaryOwner={Boolean(selectedSpeaker.isPrimaryOwner)}
+                avatarFrameId={
+                  selectedSpeaker.occupiedByUid === currentUser.uid
+                    ? currentUser.equippedAvatarFrame || selectedSpeaker.avatarFrame
+                    : selectedSpeaker.avatarFrame
+                }
               />
               <h3 className="mt-3 font-display text-base font-bold text-white">
                 {selectedSpeaker.displayName}
@@ -2467,6 +2544,11 @@ export function VoiceRoomStage({
                         name={member.displayName}
                         size="sm"
                         isPrimaryOwner={Boolean(member.isPrimaryOwner)}
+                        avatarFrameId={
+                          member.uid === currentUser.uid
+                            ? currentUser.equippedAvatarFrame || member.avatarFrame
+                            : member.avatarFrame
+                        }
                       />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -2551,7 +2633,16 @@ export function VoiceRoomStage({
                       className="flex items-center justify-between gap-2 rounded-2xl border border-amber-300/20 bg-[#161230] px-3 py-2.5"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar src={req.avatarUrl} name={req.displayName} size="sm" />
+                        <Avatar
+                          src={req.avatarUrl}
+                          name={req.displayName}
+                          size="sm"
+                          avatarFrameId={
+                            req.uid === currentUser.uid
+                              ? currentUser.equippedAvatarFrame
+                              : room.members?.find((m) => m.uid === req.uid)?.avatarFrame
+                          }
+                        />
                         <div className="min-w-0">
                           <p className="truncate text-xs font-bold text-white">{req.displayName}</p>
                           <p className="text-[10px] text-amber-300">المستوى {req.level}</p>
@@ -2972,7 +3063,13 @@ export function VoiceRoomStage({
                       className="flex items-center justify-between rounded-xl border border-white/10 bg-[#161230] px-3 py-2"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar src={friend.avatarUrl} name={friend.displayName} size="sm" isOnline={friend.isOnline} />
+                        <Avatar
+                          src={friend.avatarUrl}
+                          name={friend.displayName}
+                          size="sm"
+                          isOnline={friend.isOnline}
+                          avatarFrameId={friend.equippedAvatarFrame}
+                        />
                         <div className="min-w-0">
                           <p className="truncate text-xs font-semibold text-white">{friend.displayName}</p>
                           <p className="truncate text-[11px] text-slate-400">@{friend.handle}</p>

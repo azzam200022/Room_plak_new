@@ -65,22 +65,34 @@ function findParticipantVisual(
   room: VoiceRoom,
   uid?: string,
   displayName?: string
-): { avatarUrl?: string; isPrimaryOwner?: boolean } {
+): { avatarUrl?: string; avatarFrame?: string; isPrimaryOwner?: boolean } {
   if (uid) {
     const seat = room.seats.find((s) => s.occupiedByUid === uid);
     if (seat) {
-      return { avatarUrl: seat.avatarUrl, isPrimaryOwner: Boolean(seat.isPrimaryOwner) };
+      return {
+        avatarUrl: seat.avatarUrl,
+        avatarFrame: seat.avatarFrame,
+        isPrimaryOwner: Boolean(seat.isPrimaryOwner),
+      };
     }
     const member = (room.members ?? []).find((m) => m.uid === uid);
     if (member) {
-      return { avatarUrl: member.avatarUrl, isPrimaryOwner: Boolean(member.isPrimaryOwner) };
+      return {
+        avatarUrl: member.avatarUrl,
+        avatarFrame: member.avatarFrame,
+        isPrimaryOwner: Boolean(member.isPrimaryOwner),
+      };
     }
     const listener = room.listeners.find((l) => l.uid === uid);
     if (listener) {
-      return { avatarUrl: listener.avatarUrl, isPrimaryOwner: Boolean(listener.isPrimaryOwner) };
+      return {
+        avatarUrl: listener.avatarUrl,
+        avatarFrame: listener.equippedAvatarFrame,
+        isPrimaryOwner: Boolean(listener.isPrimaryOwner),
+      };
     }
     if (room.hostId === uid) {
-      return { avatarUrl: room.hostAvatar };
+      return { avatarUrl: room.hostAvatar, avatarFrame: room.hostAvatarFrame };
     }
   }
 
@@ -88,18 +100,30 @@ function findParticipantVisual(
     const cleanName = displayName.trim();
     const seat = room.seats.find((s) => s.displayName.trim() === cleanName);
     if (seat) {
-      return { avatarUrl: seat.avatarUrl, isPrimaryOwner: Boolean(seat.isPrimaryOwner) };
+      return {
+        avatarUrl: seat.avatarUrl,
+        avatarFrame: seat.avatarFrame,
+        isPrimaryOwner: Boolean(seat.isPrimaryOwner),
+      };
     }
     const member = (room.members ?? []).find((m) => m.displayName.trim() === cleanName);
     if (member) {
-      return { avatarUrl: member.avatarUrl, isPrimaryOwner: Boolean(member.isPrimaryOwner) };
+      return {
+        avatarUrl: member.avatarUrl,
+        avatarFrame: member.avatarFrame,
+        isPrimaryOwner: Boolean(member.isPrimaryOwner),
+      };
     }
     const listener = room.listeners.find((l) => l.displayName.trim() === cleanName);
     if (listener) {
-      return { avatarUrl: listener.avatarUrl, isPrimaryOwner: Boolean(listener.isPrimaryOwner) };
+      return {
+        avatarUrl: listener.avatarUrl,
+        avatarFrame: listener.equippedAvatarFrame,
+        isPrimaryOwner: Boolean(listener.isPrimaryOwner),
+      };
     }
     if (room.hostName.trim() === cleanName) {
-      return { avatarUrl: room.hostAvatar };
+      return { avatarUrl: room.hostAvatar, avatarFrame: room.hostAvatarFrame };
     }
   }
 
@@ -109,9 +133,11 @@ function findParticipantVisual(
 export interface GiftChatMessageDisplay {
   senderName: string;
   senderAvatar?: string;
+  senderAvatarFrame?: string;
   senderIsPrimaryOwner: boolean;
   recipientName: string;
   recipientAvatar?: string;
+  recipientAvatarFrame?: string;
   recipientIsPrimaryOwner: boolean;
   giftId: string;
   giftName: string;
@@ -133,9 +159,11 @@ export function resolveGiftChatMessageDisplay(
   return {
     senderName: msg.senderName,
     senderAvatar: msg.senderAvatar || senderLookup.avatarUrl,
+    senderAvatarFrame: senderLookup.avatarFrame ?? msg.senderAvatarFrame,
     senderIsPrimaryOwner: Boolean(msg.isPrimaryOwner || senderLookup.isPrimaryOwner),
     recipientName,
     recipientAvatar: msg.recipientAvatar || recipientLookup.avatarUrl,
+    recipientAvatarFrame: recipientLookup.avatarFrame ?? msg.recipientAvatarFrame,
     recipientIsPrimaryOwner: Boolean(recipientLookup.isPrimaryOwner),
     giftId: msg.giftId || 'crown',
     giftName: msg.giftName || matchedGift?.name || 'هدية مميزة',

@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import type { GameChatMessage, RoomGameState, RoomSeat, UserProfile } from '../types';
+import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import {
   arrangePlayersAroundUnoTable,
   canPlayCardInTurn,
@@ -435,20 +436,49 @@ function OpponentPortrait({
           />
         )}
 
-        {/* الصورة الرمزية الدائرية بقياس 54px × 54px */}
-        <div className="absolute left-1/2 top-[50.5%] h-[54px] w-[54px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0d36]">
-          <FrameAvatarFill src={player.avatarUrl || ''} name={player.displayName} />
-        </div>
+        {/* الصورة الرمزية الدائرية بقياس 54px × 54px تملأ الإطار بالكامل */}
+        {(() => {
+          const equippedFrame = findCosmeticItem(player.avatarFrame);
+          const hasCustomFrame = Boolean(equippedFrame && equippedFrame.category === 'avatar_frame');
+          return (
+            <>
+              <div
+                className={`absolute left-1/2 top-[50.5%] h-[54px] w-[54px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0d36] ${
+                  hasCustomFrame && equippedFrame!.ringCss ? 'p-[2.5px]' : ''
+                }`}
+                style={
+                  hasCustomFrame && equippedFrame!.ringCss
+                    ? { background: equippedFrame!.ringCss, boxShadow: equippedFrame!.glowCss }
+                    : undefined
+                }
+              >
+                <div className="h-full w-full overflow-hidden rounded-full">
+                  <FrameAvatarFill src={player.avatarUrl || ''} name={player.displayName} />
+                </div>
+              </div>
 
-        {/* الإطار الذهبي الماسي */}
-        <img
-          src={UNO_UI_V3_ASSETS.frameNormal}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          draggable={false}
-          className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.72)]"
-        />
+              {hasCustomFrame && equippedFrame!.frameImageUrl ? (
+                <img
+                  src={equippedFrame!.frameImageUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  className="pointer-events-none absolute left-1/2 top-[50.5%] z-10 h-[72px] w-[72px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.72)]"
+                />
+              ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
+                <img
+                  src={UNO_UI_V3_ASSETS.frameNormal}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.72)]"
+                />
+              )}
+            </>
+          );
+        })()}
 
         {/* درع عدد البطاقات متصل بالإطار */}
         <div className="pointer-events-none absolute -right-1.5 -top-0.5 z-20 flex h-7 w-6 items-center justify-center">
@@ -510,6 +540,7 @@ function SelfCrownPortrait({
   unoCalled,
   timerSeconds,
   timerProgress,
+  avatarFrameId,
 }: {
   player: RoomGameState['players'][number] | null;
   isActiveTurn: boolean;
@@ -518,8 +549,11 @@ function SelfCrownPortrait({
   unoCalled: boolean;
   timerSeconds: number;
   timerProgress: number;
+  avatarFrameId?: string;
 }) {
   const name = player?.displayName || 'أنت';
+  const equippedFrame = findCosmeticItem(avatarFrameId || player?.avatarFrame);
+  const hasCustomFrame = Boolean(equippedFrame && equippedFrame.category === 'avatar_frame');
 
   return (
     <div
@@ -553,18 +587,40 @@ function SelfCrownPortrait({
         )}
 
         {/* قلب الأفاتار الدائري 54px × 54px */}
-        <div className="absolute left-1/2 top-[56%] h-[54px] w-[54px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0d36]">
-          <FrameAvatarFill src={player?.avatarUrl || ''} name={name} />
+        <div
+          className={`absolute left-1/2 top-[56%] h-[54px] w-[54px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-[#1a0d36] ${
+            hasCustomFrame && equippedFrame!.ringCss ? 'p-[2.5px]' : ''
+          }`}
+          style={
+            hasCustomFrame && equippedFrame!.ringCss
+              ? { background: equippedFrame!.ringCss, boxShadow: equippedFrame!.glowCss }
+              : undefined
+          }
+        >
+          <div className="h-full w-full overflow-hidden rounded-full">
+            <FrameAvatarFill src={player?.avatarUrl || ''} name={name} />
+          </div>
         </div>
 
-        <img
-          src={UNO_UI_V3_ASSETS.frameCrown}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          draggable={false}
-          className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
-        />
+        {hasCustomFrame && equippedFrame!.frameImageUrl ? (
+          <img
+            src={equippedFrame!.frameImageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="pointer-events-none absolute left-1/2 top-[56%] z-10 h-[74px] w-[74px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
+          />
+        ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
+          <img
+            src={UNO_UI_V3_ASSETS.frameCrown}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
+          />
+        )}
 
         <span
           aria-label={isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
@@ -1303,6 +1359,7 @@ export function UnoRoom({
                 unoCalled={Boolean(seats.bottom && unoState.unoCalledBy?.[seats.bottom.uid])}
                 timerSeconds={turnSecondsLeft}
                 timerProgress={turnProgress}
+                avatarFrameId={currentUser.equippedAvatarFrame}
               />
             </div>
           </div>
