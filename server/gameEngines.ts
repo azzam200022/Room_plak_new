@@ -84,6 +84,9 @@ export interface DominoState {
   lastEvent: string;
   pipTotals?: Record<string, number>;
   autoPlayByUid?: Record<string, boolean>;
+  phase?: 'playing' | 'round_summary';
+  roundSummaryEndsAt?: number;
+  pendingRoundWinnerUid?: string;
 }
 
 export function normalizeDominoMatchConfig(
@@ -257,6 +260,47 @@ export function applyDominoAction(
     return { ok: true, game: updated, eventText };
   }
 
+  if (action.type === 'next_round') {
+    if (st.phase !== 'round_summary') {
+      return { ok: true, game };
+    }
+    const activePlayers = getActivePlayers(game);
+    const roundParticipants = activePlayers.length >= 2 ? activePlayers : game.players;
+    const nextRoundNum = (st.roundNumber || 1) + 1;
+    const dealt = dealDominoRound(roundParticipants);
+    const starterName =
+      roundParticipants.find((p) => p.uid === dealt.starterUid)?.displayName ?? actor.displayName;
+    const eventText = `بدأت الجولة ${nextRoundNum} — يبدأ ${starterName}`;
+
+    const updated: RoomGameState = {
+      ...game,
+      status: 'playing',
+      currentTurnUid: dealt.starterUid,
+      state: {
+        ...st,
+        hands: dealt.hands,
+        boneyard: dealt.boneyard,
+        boneyardCount: dealt.boneyard.length,
+        chain: [],
+        leftEnd: null,
+        rightEnd: null,
+        consecutivePasses: 0,
+        roundNumber: nextRoundNum,
+        pipTotals: undefined,
+        phase: 'playing',
+        roundSummaryEndsAt: undefined,
+        pendingRoundWinnerUid: undefined,
+        lastEvent: eventText,
+      } satisfies DominoState as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, game: updated, eventText };
+  }
+
+  if (st.phase === 'round_summary') {
+    return { ok: false, error: 'يتم عرض نتيجة الجولة الحالية — اضغط بدء الجولة التالية.' };
+  }
+
   if (game.currentTurnUid !== actorUid) {
     return { ok: false, error: 'ليس دورك الآن.' };
   }
@@ -297,6 +341,11 @@ export function applyDominoAction(
     }
     nextScores[winner.uid] = (nextScores[winner.uid] ?? 0) + pointsAwarded;
 
+    const handsSnapshot: Record<string, DominoTile[]> = {};
+    for (const p of game.players) {
+      handsSnapshot[p.uid] = [...(handsMap[p.uid] ?? [])];
+    }
+
     const roundRec: DominoRoundRecord = {
       roundNumber: st.roundNumber || 1,
       winnerUid: winner.uid,
@@ -305,6 +354,7 @@ export function applyDominoAction(
       reason,
       scoresSnapshot: { ...nextScores },
       pipTotals: { ...pipTotals },
+      handsSnapshot,
       endedAt: Date.now(),
     };
     const nextHistory = [...(st.roundsHistory ?? []), roundRec];
@@ -336,6 +386,9 @@ export function applyDominoAction(
           roundScores: nextScores,
           roundsHistory: nextHistory,
           pipTotals,
+          phase: 'playing',
+          roundSummaryEndsAt: undefined,
+          pendingRoundWinnerUid: undefined,
           lastEvent: eventText,
         } satisfies DominoState as unknown as Record<string, unknown>,
         updatedAt: Date.now(),
@@ -343,31 +396,25 @@ export function applyDominoAction(
       return { ok: true, game: updated, eventText };
     }
 
-    // Multi-round points mode continues: deal fresh round cleanly while retaining roundScores & roundsHistory
-    const roundParticipants = activePlayers.length >= 2 ? activePlayers : game.players;
-    const nextRoundNum = (st.roundNumber || 1) + 1;
-    const dealt = dealDominoRound(roundParticipants);
-    const starterName =
-      roundParticipants.find((p) => p.uid === dealt.starterUid)?.displayName ?? winner.displayName;
-    const eventText = `فاز ${winner.displayName} بالجولة ${roundRec.roundNumber} (+${pointsAwarded} نقطة) — بدأت الجولة ${nextRoundNum} (${starterName})`;
-
+    // Multi-round points mode: pause cleanly in round_summary so every player sees remaining tiles & earned points before the next round starts
+    const eventText = `انتهت الجولة ${roundRec.roundNumber}! فاز ${winner.displayName} (+${pointsAwarded} نقطة)`;
     const updated: RoomGameState = {
       ...game,
       status: 'playing',
-      currentTurnUid: dealt.starterUid,
+      currentTurnUid: winner.uid,
       state: {
         ...st,
-        hands: dealt.hands,
-        boneyard: dealt.boneyard,
-        boneyardCount: dealt.boneyard.length,
-        chain: [],
-        leftEnd: null,
-        rightEnd: null,
-        consecutivePasses: 0,
-        roundNumber: nextRoundNum,
+        hands: handsMap,
+        chain: nextChain,
+        leftEnd: nextLeftEnd,
+        rightEnd: nextRightEnd,
+        consecutivePasses: passesCount,
         roundScores: nextScores,
         roundsHistory: nextHistory,
-        pipTotals: undefined,
+        pipTotals,
+        phase: 'round_summary',
+        roundSummaryEndsAt: Date.now() + 8500,
+        pendingRoundWinnerUid: winner.uid,
         lastEvent: eventText,
       } satisfies DominoState as unknown as Record<string, unknown>,
       updatedAt: Date.now(),
@@ -2267,7 +2314,7 @@ export function sanitizeGameForViewer(game: RoomGameState, viewerUid: string): R
     const visibleHands: Record<string, DominoTile[]> = {};
     for (const [uid, tiles] of Object.entries(st.hands ?? {})) {
       handCounts[uid] = tiles.length;
-      if (uid === viewerUid || game.status === 'finished') {
+      if (uid === viewerUid || game.status === 'finished' || st.phase === 'round_summary') {
         visibleHands[uid] = tiles;
       }
     }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
+import { AnimatedAvatarFrameOverlay } from './CosmeticVisuals';
 import { OwnerCrestSvg } from './OwnerEmblem';
 
 interface AvatarProps {
@@ -140,13 +141,8 @@ export function Avatar({
           )}
         </div>
       </div>
-      {frameItem?.category === 'avatar_frame' && frameItem.frameImageUrl && (
-        <img
-          src={frameItem.frameImageUrl}
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 top-1/2 z-[5] h-[132%] w-[132%] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
-        />
+      {frameItem?.category === 'avatar_frame' && (
+        <AnimatedAvatarFrameOverlay frameItem={frameItem} sizePercent={132} zIndexClass="z-[5]" />
       )}
       {typeof isOnline === 'boolean' && (
         <span

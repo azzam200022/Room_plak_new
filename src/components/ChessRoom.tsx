@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { GameChatMessage, RoomGamePlayer, RoomGameState, RoomSeat, UserProfile } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
+import { AnimatedAvatarFrameOverlay } from './CosmeticVisuals';
 import {
   computeExactLegalChessMoves,
   type ChessBoardSnapshot,
@@ -33,6 +34,7 @@ interface ChessRoomProps {
   contextTitle?: string;
   mySeat?: RoomSeat | null;
   matchChatMessages: GameChatMessage[];
+  latestChatPreview?: GameChatMessage | null;
   wsReady: boolean;
   isSpectating?: boolean;
   agoraHasActiveSpeaker?: boolean;
@@ -126,14 +128,12 @@ function CircularPlayerAvatar({
           )}
         </div>
       </div>
-      {hasFrame && frameItem!.frameImageUrl && (
-        <img
-          src={frameItem!.frameImageUrl}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          draggable={false}
-          className="pointer-events-none absolute left-1/2 top-1/2 z-[5] h-[132%] w-[132%] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+      {hasFrame && (
+        <AnimatedAvatarFrameOverlay
+          frameItem={frameItem}
+          sizePercent={132}
+          centerClass="left-1/2 top-1/2"
+          zIndexClass="z-[5]"
         />
       )}
 
@@ -181,6 +181,7 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
   contextTitle,
   mySeat,
   matchChatMessages,
+  latestChatPreview = null,
   wsReady,
   isSpectating = false,
   agoraHasActiveSpeaker = false,
@@ -1304,21 +1305,42 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                 {sfxMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
 
-              <button
-                type="button"
-                onClick={onOpenChat}
-                aria-label="الدردشة"
-                data-testid="chess-dock-chat-btn"
-                className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-amber-100 transition-transform active:scale-90"
-              >
-                <MessageCircle className="h-4 w-4" />
-                {matchChatMessages.length > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400 ring-1 ring-[#1b0a37]"
-                  />
+              <div className="relative">
+                {latestChatPreview && (
+                  <div
+                    key={latestChatPreview.id}
+                    data-testid="chess-latest-chat-pill"
+                    dir="rtl"
+                    className="anim-chat-pill-in pointer-events-none absolute bottom-11 left-1/2 z-40 flex max-w-[180px] -translate-x-1/2 items-center gap-1.5 rounded-xl border border-amber-300/55 bg-[#1b0b36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
+                  >
+                    <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
+                    {latestChatPreview.stickerUrl ? (
+                      <img
+                        src={latestChatPreview.stickerUrl}
+                        alt="ملصق"
+                        className="h-5 w-5 shrink-0 object-contain"
+                      />
+                    ) : (
+                      <span className="truncate">{latestChatPreview.text}</span>
+                    )}
+                  </div>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={onOpenChat}
+                  aria-label="الدردشة"
+                  data-testid="chess-dock-chat-btn"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-amber-100 transition-transform active:scale-90"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  {matchChatMessages.length > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400 ring-1 ring-[#1b0a37]"
+                    />
+                  )}
+                </button>
+              </div>
 
               <button
                 type="button"

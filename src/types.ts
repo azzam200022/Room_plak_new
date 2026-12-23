@@ -177,6 +177,7 @@ export interface RoomMessage {
   type: 'chat' | 'image' | 'gift' | 'system' | 'join' | 'leave' | 'announcement';
   imageUrl?: string;
   stickerUrl?: string;
+  smileyId?: string;
   giftId?: string;
   giftName?: string;
   giftCoins?: number;
@@ -251,6 +252,14 @@ export interface GiftPreferences {
   sfxVolume: number;
 }
 
+export type AnimatedRoomThemeVariant =
+  | 'aurora_palace'
+  | 'starlight_cosmos'
+  | 'golden_ember'
+  | 'crystal_lagoon'
+  | 'royal_sakura'
+  | 'emerald_mist';
+
 export interface RoomThemeItem {
   id: string;
   name: string;
@@ -259,6 +268,8 @@ export interface RoomThemeItem {
   gradientCss: string;
   imageUrl?: string;
   accentHex: string;
+  isAnimated?: boolean;
+  animatedVariant?: AnimatedRoomThemeVariant;
   enabled?: boolean;
   isCustom?: boolean;
 }
@@ -302,6 +313,10 @@ export interface CosmeticItem {
   ringCss?: string;
   glowCss?: string;
   frameImageUrl?: string;
+  frameVideoUrl?: string;
+  frameFit?: 'contain' | 'screen_ring';
+  frameAnimation?: 'spin' | 'flame' | 'aurora' | 'prism' | 'wings' | 'celestial' | 'imperial' | 'dragon';
+  isAnimated?: boolean;
   badgeColor?: string;
   badgeBg?: string;
   badgeImageUrl?: string;
@@ -478,6 +493,7 @@ export interface DominoRoundRecord {
   reason: 'domino' | 'blocked';
   scoresSnapshot: Record<string, number>;
   pipTotals: Record<string, number>;
+  handsSnapshot?: Record<string, Array<{ id: string; a: number; b: number }>>;
   endedAt: number;
 }
 

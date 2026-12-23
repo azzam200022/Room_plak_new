@@ -15,8 +15,11 @@ import {
   Lock,
   Mic,
   MicOff,
+  Music2,
   Palette,
+  Pause,
   Pin,
+  Play,
   Radio,
   Reply,
   Send,
@@ -80,6 +83,9 @@ import {
   resolveVipEntryBannerTier,
 } from './VipEntryBanner';
 import { isUserPrimaryOwner } from '../utils/ownerPrivileges';
+import { AnimatedRoomBackground } from './AnimatedRoomBackground';
+import { ANIMATED_SMILEYS_CATALOG, findAnimatedSmiley } from '../data/animatedSmileys';
+import { RoomMusicPlayerModal, type RoomMusicTrack } from './RoomMusicPlayerModal';
 
 interface VoiceRoomStageProps {
   room: VoiceRoom;
@@ -126,7 +132,8 @@ interface VoiceRoomStageProps {
     text: string,
     replyTo?: RoomMessageReply,
     imageUrl?: string,
-    stickerUrl?: string
+    stickerUrl?: string,
+    smileyMeta?: { smileyId: string; recipientId?: string; recipientName?: string }
   ) => void;
   onDeleteMessage: (msgId: string) => void;
   onSubmitReport: (payload: {
@@ -140,6 +147,7 @@ interface VoiceRoomStageProps {
   onSendFriendRequest: (user: UserProfile) => void;
   onInviteFriend: (friend: UserProfile) => void;
   onVisitProfile?: (uid: string) => void;
+  onMusicStreamTrackChange?: (track: MediaStreamTrack | null) => Promise<void> | void;
 }
 
 interface FloatingReaction {
@@ -327,11 +335,13 @@ export function VoiceRoomStage({
   onSendFriendRequest,
   onInviteFriend,
   onVisitProfile,
+  onMusicStreamTrackChange,
 }: VoiceRoomStageProps) {
   const [chatText, setChatText] = useState('');
   const [replyingTo, setReplyingTo] = useState<RoomMessage | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [pickerTab, setPickerTab] = useState<'emoji' | 'stickers'>('emoji');
+  const [pickerTab, setPickerTab] = useState<'emoji' | 'smileys' | 'stickers'>('emoji');
+  const [smileyTargetUid, setSmileyTargetUid] = useState<string>('');
   const [selectedSpeaker, setSelectedSpeaker] = useState<RoomSeat | null>(null);
   const [selectedEmptySeat, setSelectedEmptySeat] = useState<RoomSeat | null>(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -393,6 +403,37 @@ export function VoiceRoomStage({
   >([]);
   const seenJoinIdsRef = useRef<Set<string>>(new Set());
   const entryTimerRef = useRef<number | null>(null);
+  const [activeSeatStickers, setActiveSeatStickers] = useState<
+    Record<string, { url: string; id: string }>
+  >({});
+  const seenStickerIdsRef = useRef<Set<string>>(new Set());
+  const stickerInitDoneRef = useRef<boolean>(false);
+  const stickerTimersRef = useRef<Record<string, number>>({});
+  const [activeSeatSmileys, setActiveSeatSmileys] = useState<
+    Record<string, { id: string; emoji: string; animClass: string; glowHex: string; label: string }>
+  >({});
+  const seenSmileyIdsRef = useRef<Set<string>>(new Set());
+  const smileyInitDoneRef = useRef<boolean>(false);
+  const smileyTimersRef = useRef<Record<string, number>>({});
+
+  // Room Music Player state (available when seated on a mic)
+  const [showMusicModal, setShowMusicModal] = useState(false);
+  const [musicTracks, setMusicTracks] = useState<RoomMusicTrack[]>([]);
+  const [musicIndex, setMusicIndex] = useState(-1);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicTime, setMusicTime] = useState(0);
+  const [musicDuration, setMusicDuration] = useState(0);
+  const [musicVolume, setMusicVolume] = useState(0.75);
+  const [musicRepeat, setMusicRepeat] = useState(false);
+  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
+  const musicCtxRef = useRef<AudioContext | null>(null);
+  const musicGainRef = useRef<GainNode | null>(null);
+  const musicDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const musicSourceReadyRef = useRef(false);
+  const musicTracksRef = useRef<RoomMusicTrack[]>([]);
+  const musicStreamCbRef = useRef(onMusicStreamTrackChange);
+  musicTracksRef.current = musicTracks;
+  musicStreamCbRef.current = onMusicStreamTrackChange;
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
@@ -478,6 +519,16 @@ export function VoiceRoomStage({
       entryTimerRef.current = null;
     }
     setActiveEntryBanner(null);
+    seenStickerIdsRef.current.clear();
+    stickerInitDoneRef.current = false;
+    Object.values(stickerTimersRef.current).forEach((t) => window.clearTimeout(t));
+    stickerTimersRef.current = {};
+    setActiveSeatStickers({});
+    seenSmileyIdsRef.current.clear();
+    smileyInitDoneRef.current = false;
+    Object.values(smileyTimersRef.current).forEach((t) => window.clearTimeout(t));
+    smileyTimersRef.current = {};
+    setActiveSeatSmileys({});
   }, [room.id]);
 
   // Queue and animate luxury room entry banners for recent/incoming join messages
@@ -568,13 +619,274 @@ export function VoiceRoomStage({
   }, [messages, room.id, room.listeners, currentUser.uid, currentUser.level, currentUser.vipTier]);
 
   useEffect(() => {
+    const stickerMsgs = messages.filter((m) => Boolean(m.stickerUrl && m.senderId));
+    if (!stickerInitDoneRef.current) {
+      stickerInitDoneRef.current = true;
+      for (const m of stickerMsgs) {
+        seenStickerIdsRef.current.add(m.id);
+      }
+      return;
+    }
+
+    for (const m of stickerMsgs) {
+      if (seenStickerIdsRef.current.has(m.id)) continue;
+      seenStickerIdsRef.current.add(m.id);
+      const url = m.stickerUrl!;
+      const uid = m.senderId;
+      const msgId = m.id;
+      setActiveSeatStickers((prev) => ({
+        ...prev,
+        [uid]: { url, id: msgId },
+      }));
+      if (stickerTimersRef.current[uid]) {
+        window.clearTimeout(stickerTimersRef.current[uid]);
+      }
+      stickerTimersRef.current[uid] = window.setTimeout(() => {
+        setActiveSeatStickers((prev) =>
+          prev[uid]?.id === msgId ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== uid)) : prev
+        );
+        delete stickerTimersRef.current[uid];
+      }, 3000);
+    }
+  }, [messages, room.id]);
+
+  // Display incoming targeted animated smileys on the recipient's avatar frame for 3.5 seconds
+  useEffect(() => {
+    const smileyMsgs = messages.filter((m) => Boolean(m.smileyId));
+    if (!smileyInitDoneRef.current) {
+      smileyInitDoneRef.current = true;
+      for (const m of smileyMsgs) {
+        seenSmileyIdsRef.current.add(m.id);
+      }
+      return;
+    }
+
+    for (const m of smileyMsgs) {
+      if (seenSmileyIdsRef.current.has(m.id)) continue;
+      seenSmileyIdsRef.current.add(m.id);
+      const item = findAnimatedSmiley(m.smileyId);
+      if (!item) continue;
+      const targetUid = m.recipientId || m.senderId;
+      const msgId = m.id;
+      setActiveSeatSmileys((prev) => ({
+        ...prev,
+        [targetUid]: {
+          id: msgId,
+          emoji: item.emoji,
+          animClass: item.animClass,
+          glowHex: item.glowHex,
+          label: item.label,
+        },
+      }));
+      if (smileyTimersRef.current[targetUid]) {
+        window.clearTimeout(smileyTimersRef.current[targetUid]);
+      }
+      smileyTimersRef.current[targetUid] = window.setTimeout(() => {
+        setActiveSeatSmileys((prev) =>
+          prev[targetUid]?.id === msgId
+            ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== targetUid))
+            : prev
+        );
+        delete smileyTimersRef.current[targetUid];
+      }, 3500);
+    }
+  }, [messages, room.id]);
+
+  useEffect(() => {
     return () => {
       if (entryTimerRef.current) {
         window.clearTimeout(entryTimerRef.current);
         entryTimerRef.current = null;
       }
+      Object.values(stickerTimersRef.current).forEach((t) => window.clearTimeout(t));
+      stickerTimersRef.current = {};
+      Object.values(smileyTimersRef.current).forEach((t) => window.clearTimeout(t));
+      smileyTimersRef.current = {};
+      void musicStreamCbRef.current?.(null);
+      for (const t of musicTracksRef.current) {
+        URL.revokeObjectURL(t.url);
+      }
+      if (musicCtxRef.current) {
+        void musicCtxRef.current.close().catch(() => {});
+        musicCtxRef.current = null;
+      }
     };
   }, []);
+
+  const ensureMusicAudioGraph = () => {
+    const audioEl = musicAudioRef.current;
+    if (!audioEl) return null;
+    if (!musicCtxRef.current) {
+      const AudioCtxCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtxCtor) {
+        const ctx = new AudioCtxCtor();
+        const gain = ctx.createGain();
+        gain.gain.value = musicVolume;
+        const dest = ctx.createMediaStreamDestination();
+        const src = ctx.createMediaElementSource(audioEl);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        gain.connect(dest);
+        musicCtxRef.current = ctx;
+        musicGainRef.current = gain;
+        musicDestRef.current = dest;
+        musicSourceReadyRef.current = true;
+      }
+    }
+    if (musicCtxRef.current && musicCtxRef.current.state === 'suspended') {
+      void musicCtxRef.current.resume().catch(() => {});
+    }
+    return musicDestRef.current?.stream.getAudioTracks()[0] ?? null;
+  };
+
+  useEffect(() => {
+    if (musicGainRef.current) {
+      musicGainRef.current.gain.value = musicVolume;
+    } else if (musicAudioRef.current) {
+      musicAudioRef.current.volume = musicVolume;
+    }
+  }, [musicVolume]);
+
+  // Automatically stop & unpublish music if speaker leaves the mic
+  useEffect(() => {
+    if (!mySeat && (musicPlaying || showMusicModal)) {
+      if (musicAudioRef.current) {
+        musicAudioRef.current.pause();
+      }
+      setMusicPlaying(false);
+      setShowMusicModal(false);
+      void musicStreamCbRef.current?.(null);
+    }
+  }, [mySeat, musicPlaying, showMusicModal]);
+
+  const handleMusicAddFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const added: RoomMusicTrack[] = [];
+    for (const file of Array.from(files)) {
+      if (!file.type.startsWith('audio/') && !/\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(file.name)) {
+        continue;
+      }
+      const cleanName = file.name.replace(/\.[^.]+$/, '');
+      added.push({
+        id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: cleanName,
+        url: URL.createObjectURL(file),
+        sizeBytes: file.size,
+      });
+    }
+    if (added.length === 0) return;
+    const shouldAutoPlay = musicIndex < 0;
+    setMusicTracks((prev) => [...prev, ...added]);
+    if (shouldAutoPlay) {
+      setMusicIndex(0);
+      void playMusicTrackObject(added[0]);
+    }
+  };
+
+  const playMusicTrackObject = async (track: RoomMusicTrack) => {
+    const audioEl = musicAudioRef.current;
+    if (!audioEl) return;
+    if (audioEl.src !== track.url) {
+      audioEl.src = track.url;
+      audioEl.currentTime = 0;
+      setMusicTime(0);
+    }
+    const streamTrack = ensureMusicAudioGraph();
+    try {
+      await audioEl.play();
+      setMusicPlaying(true);
+      if (streamTrack && mySeat) {
+        void musicStreamCbRef.current?.(streamTrack);
+      }
+    } catch {
+      setMusicPlaying(false);
+    }
+  };
+
+  const handleMusicPlayIndex = (idx: number) => {
+    const track = musicTracks[idx];
+    if (!track) return;
+    if (idx === musicIndex && musicPlaying) {
+      musicAudioRef.current?.pause();
+      setMusicPlaying(false);
+      void musicStreamCbRef.current?.(null);
+      return;
+    }
+    setMusicIndex(idx);
+    void playMusicTrackObject(track);
+  };
+
+  const handleMusicTogglePlayPause = () => {
+    if (musicTracks.length === 0) return;
+    if (musicPlaying) {
+      musicAudioRef.current?.pause();
+      setMusicPlaying(false);
+      void musicStreamCbRef.current?.(null);
+      return;
+    }
+    const targetIdx = musicIndex >= 0 && musicIndex < musicTracks.length ? musicIndex : 0;
+    setMusicIndex(targetIdx);
+    void playMusicTrackObject(musicTracks[targetIdx]);
+  };
+
+  const handleMusicStop = () => {
+    const audioEl = musicAudioRef.current;
+    if (audioEl) {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+    }
+    setMusicTime(0);
+    setMusicPlaying(false);
+    void musicStreamCbRef.current?.(null);
+  };
+
+  const handleMusicPrev = () => {
+    if (musicTracks.length === 0) return;
+    const nextIdx = musicIndex <= 0 ? musicTracks.length - 1 : musicIndex - 1;
+    setMusicIndex(nextIdx);
+    void playMusicTrackObject(musicTracks[nextIdx]);
+  };
+
+  const handleMusicNext = () => {
+    if (musicTracks.length === 0) return;
+    const nextIdx = (musicIndex + 1) % musicTracks.length;
+    setMusicIndex(nextIdx);
+    void playMusicTrackObject(musicTracks[nextIdx]);
+  };
+
+  const handleMusicSeek = (timeSec: number) => {
+    if (musicAudioRef.current) {
+      musicAudioRef.current.currentTime = timeSec;
+      setMusicTime(timeSec);
+    }
+  };
+
+  const handleMusicRemoveTrack = (id: string) => {
+    setMusicTracks((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx < 0) return prev;
+      URL.revokeObjectURL(prev[idx].url);
+      const next = prev.filter((t) => t.id !== id);
+      if (idx === musicIndex) {
+        handleMusicStop();
+        setMusicIndex(next.length > 0 ? Math.min(idx, next.length - 1) : -1);
+      } else if (idx < musicIndex) {
+        setMusicIndex((m) => Math.max(0, m - 1));
+      }
+      return next;
+    });
+  };
+
+  const handleMusicClearAll = () => {
+    handleMusicStop();
+    for (const t of musicTracks) {
+      URL.revokeObjectURL(t.url);
+    }
+    setMusicTracks([]);
+    setMusicIndex(-1);
+  };
 
   useEffect(() => {
     const el = chatScrollRef.current;
@@ -727,26 +1039,41 @@ export function VoiceRoomStage({
       className="relative flex h-full w-full flex-col overflow-hidden bg-[#060410]"
       data-testid="voice-room-stage"
     >
-      {/* Dynamic Luxury Room Theme or Custom Cover Backdrop */}
-      {stageBackdropUrl && (
+      {/* Dynamic Luxury Room Theme (Static or Animated Fantasy) or Custom Cover Backdrop */}
+      {hasCustomStageCover && stageBackdropUrl ? (
         <img
           src={stageBackdropUrl}
           alt=""
           data-testid="room-stage-backdrop-img"
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${
-            hasCustomStageCover ? 'scale-[1.02] opacity-42 blur-[2px]' : 'scale-105 opacity-30 blur-xl'
-          }`}
+          className="pointer-events-none absolute inset-0 h-full w-full scale-[1.02] object-cover opacity-42 blur-[2px]"
         />
-      )}
+      ) : activeTheme.isAnimated && activeTheme.animatedVariant ? (
+        <AnimatedRoomBackground variant={activeTheme.animatedVariant} />
+      ) : stageBackdropUrl ? (
+        <img
+          src={stageBackdropUrl}
+          alt=""
+          data-testid="room-stage-backdrop-img"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover opacity-30 blur-xl"
+        />
+      ) : null}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
-        style={{ background: activeTheme.gradientCss }}
+        style={{
+          background: activeTheme.gradientCss,
+          opacity: activeTheme.isAnimated && !hasCustomStageCover ? 0.45 : 1,
+        }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(8,6,18,0.52)_0%,rgba(7,5,16,0.8)_55%,rgba(5,3,13,0.97)_100%)]"
+        className={`pointer-events-none absolute inset-0 ${
+          activeTheme.isAnimated && !hasCustomStageCover
+            ? 'bg-[linear-gradient(180deg,rgba(8,6,18,0.28)_0%,rgba(7,5,16,0.52)_55%,rgba(5,3,13,0.88)_100%)]'
+            : 'bg-[linear-gradient(180deg,rgba(8,6,18,0.52)_0%,rgba(7,5,16,0.8)_55%,rgba(5,3,13,0.97)_100%)]'
+        }`}
       />
 
       {/* Floating Reactions Layer */}
@@ -932,13 +1259,13 @@ export function VoiceRoomStage({
         </div>
       </header>
 
-      {/* Shared room body: chat & wallpaper span full height behind transparent floating mics */}
+      {/* Shared room body: opaque mic stage stacked cleanly above scrollable chat */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Transparent Mic Pedestals floating above the chat stream (chat text shows through behind empty areas) */}
+        {/* Opaque Mic Pedestals Stage (nothing from chat/wallpaper bleeds behind mics) */}
         <section
           aria-label="منصة المتحدثين"
           data-testid="isolated-mics-stage"
-          className="pointer-events-none relative z-[20] shrink-0 bg-transparent px-3 pt-1 pb-1.5"
+          className="relative z-[20] shrink-0 border-b border-[#e5ba56]/28 bg-[linear-gradient(180deg,#1a0a36_0%,#110622_100%)] px-3 pt-1.5 pb-2 shadow-[0_8px_22px_rgba(4,2,12,0.82)]"
         >
           <div
             className={`grid grid-cols-4 gap-x-2 ${
@@ -999,6 +1326,40 @@ export function VoiceRoomStage({
                             fill
                           />
                         </div>
+
+                        {activeSeatStickers[seat.occupiedByUid!] && (
+                          <img
+                            key={activeSeatStickers[seat.occupiedByUid!].id}
+                            src={activeSeatStickers[seat.occupiedByUid!].url}
+                            alt="ملصق"
+                            data-testid={`seat-sticker-overlay-${seat.seatIndex}`}
+                            decoding="async"
+                            className="anim-seat-sticker pointer-events-none absolute left-1/2 top-1/2 z-30 h-[126%] w-[126%] max-w-none object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.65)]"
+                          />
+                        )}
+
+                        {activeSeatSmileys[seat.occupiedByUid!] && (() => {
+                          const sInfo = activeSeatSmileys[seat.occupiedByUid!];
+                          return (
+                            <div
+                              key={sInfo.id}
+                              data-testid={`seat-smiley-overlay-${seat.seatIndex}`}
+                              style={{
+                                boxShadow: `0 0 22px ${sInfo.glowHex}, inset 0 0 12px ${sInfo.glowHex}88`,
+                                borderColor: sInfo.glowHex,
+                              }}
+                              className="anim-seat-smiley-wrap pointer-events-none absolute left-1/2 top-1/2 z-[32] flex h-[112%] w-[112%] items-center justify-center rounded-full border-2 bg-[#0d051f]/45 backdrop-blur-[1px]"
+                            >
+                              <span
+                                className={`${sInfo.animClass} select-none leading-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
+                                  compactSeats ? 'text-[30px]' : 'text-[38px]'
+                                }`}
+                              >
+                                {sInfo.emoji}
+                              </span>
+                            </div>
+                          );
+                        })()}
 
                         {seat.isPrimaryOwner ? (
                           <span
@@ -1124,9 +1485,9 @@ export function VoiceRoomStage({
                       className={`relative flex ${compactSeats ? 'h-[44px] w-[44px]' : 'h-[50px] w-[50px]'} items-center justify-center rounded-full transition-shadow ${
                         seat.isLocked
                           ? needsRequest && hasPendingMicRequest
-                            ? 'border border-amber-400/55 bg-[radial-gradient(circle_at_50%_35%,rgba(53,32,66,0.62)_0%,rgba(25,11,40,0.48)_78%)] shadow-[0_0_12px_rgba(251,191,36,0.28)]'
-                            : 'border border-slate-400/35 bg-[radial-gradient(circle_at_50%_35%,rgba(34,22,54,0.52)_0%,rgba(20,11,36,0.42)_78%)] group-hover:border-amber-300/50'
-                          : 'border border-[#e5ba56]/60 bg-[radial-gradient(circle_at_50%_32%,rgba(59,31,84,0.52)_0%,rgba(30,13,53,0.42)_68%,rgba(19,7,36,0.34)_100%)] shadow-[0_0_18px_rgba(235,186,78,0.24),inset_0_1px_1px_rgba(255,235,175,0.22)] group-hover:shadow-[0_0_24px_rgba(244,209,108,0.42),inset_0_1px_1px_rgba(255,240,190,0.34)]'
+                            ? 'border border-amber-400/55 bg-[radial-gradient(circle_at_50%_35%,#352042_0%,#190b28_78%)] shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                            : 'border border-slate-400/35 bg-[radial-gradient(circle_at_50%_35%,#221636_0%,#140b24_78%)] group-hover:border-amber-300/50'
+                          : 'border border-[#e5ba56]/65 bg-[radial-gradient(circle_at_50%_32%,#3b1f54_0%,#1e0d35_68%,#130724_100%)] shadow-[0_0_18px_rgba(235,186,78,0.24),inset_0_1px_1px_rgba(255,235,175,0.22)] group-hover:shadow-[0_0_24px_rgba(244,209,108,0.42),inset_0_1px_1px_rgba(255,240,190,0.34)]'
                       }`}
                     >
                       <MicSeatFiligreeFrame locked={seat.isLocked} />
@@ -1159,9 +1520,9 @@ export function VoiceRoomStage({
           </div>
         </section>
 
-        {/* Pinned Room Announcement Banner */}
+        {/* Pinned Room Announcement Banner (opaque strip below mic stage) */}
         {(room.announcement || canEditRoom) && !isGiftShowcaseActive && (
-          <div className="pointer-events-auto relative z-[20] mx-3 mb-1.5 rounded-2xl border border-[#e5ba56]/28 bg-[linear-gradient(270deg,rgba(46,20,78,0.78)_0%,rgba(28,12,54,0.78)_100%)] px-3 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.28)] backdrop-blur-sm">
+          <div className="relative z-[20] shrink-0 border-b border-[#e5ba56]/20 bg-[#170930] px-3 py-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.35)]">
             {showAnnouncementEdit ? (
               <div className="flex items-center gap-1.5">
                 <input
@@ -1210,10 +1571,10 @@ export function VoiceRoomStage({
           </div>
         )}
 
-        {/* Only Scrollable Region: spans the entire room body BEHIND the transparent mic pedestals */}
+        {/* Only Scrollable Region: cleanly sits below the opaque mic stage & announcement bar */}
         <section
           aria-label="المحادثة وسجل الهدايا المباشر"
-          className={`absolute inset-0 flex min-h-0 flex-col overflow-hidden ${
+          className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${
             isGiftShowcaseActive ? 'z-[42] pointer-events-none' : 'z-10'
           }`}
         >
@@ -1240,13 +1601,7 @@ export function VoiceRoomStage({
               activeEntryBanner.vipTier,
               activeEntryBanner.isPrimaryOwner
             );
-            const entryTopClass = compactSeats
-              ? room.announcement || canEditRoom
-                ? 'top-[252px]'
-                : 'top-[212px]'
-              : room.announcement || canEditRoom
-                ? 'top-[224px]'
-                : 'top-[182px]';
+            const entryTopClass = 'top-2';
             if (entryTier) {
               return (
                 <motion.div
@@ -1318,17 +1673,7 @@ export function VoiceRoomStage({
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: -12, opacity: 0 }}
               className={`absolute inset-x-3 z-30 space-y-1.5 rounded-2xl border border-[#e5ba56]/55 bg-[#1b0c34]/95 p-2 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-md ${
-                compactSeats
-                  ? activeEntryBanner
-                    ? 'top-[334px]'
-                    : room.announcement || canEditRoom
-                      ? 'top-[256px]'
-                      : 'top-[216px]'
-                  : activeEntryBanner
-                    ? 'top-[306px]'
-                    : room.announcement || canEditRoom
-                      ? 'top-[228px]'
-                      : 'top-[186px]'
+                activeEntryBanner ? 'top-[88px]' : 'top-2'
               }`}
             >
               {pendingRequests.slice(0, 3).map((req) => (
@@ -1457,6 +1802,29 @@ export function VoiceRoomStage({
             )}
           </button>
 
+          {mySeat && (
+            <button
+              type="button"
+              onClick={() => setShowMusicModal(true)}
+              data-testid="open-room-music-btn"
+              aria-label="تشغيل أغاني في الغرفة"
+              title="تشغيل أغاني"
+              className={`relative flex h-10 w-10 items-center justify-center rounded-full border shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all active:scale-95 ${
+                musicPlaying
+                  ? 'border-amber-300/85 bg-gradient-to-b from-[#d97706] to-[#7c2d12] text-amber-50 shadow-[0_0_16px_rgba(245,158,11,0.55)]'
+                  : 'border-[#e5ba56]/45 bg-[#20103d]/92 text-amber-200 hover:border-amber-300/75 hover:bg-[#2f1759]'
+              }`}
+            >
+              <Music2
+                className={`h-4 w-4 ${musicPlaying ? 'animate-pulse text-amber-100' : 'text-[#f4d16c]'}`}
+                aria-hidden="true"
+              />
+              {musicPlaying && (
+                <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-emerald-400" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onOpenGiftDrawer(room.hostId)}
@@ -1473,15 +1841,7 @@ export function VoiceRoomStage({
           ref={chatScrollRef}
           data-testid="room-chat-feed"
           aria-hidden={isGiftShowcaseActive}
-          className={`relative z-[1] flex-1 min-h-0 space-y-2 overflow-y-auto pl-16 pr-3 pb-2 ${
-            compactSeats
-              ? room.announcement || canEditRoom
-                ? 'pt-[254px]'
-                : 'pt-[214px]'
-              : room.announcement || canEditRoom
-                ? 'pt-[228px]'
-                : 'pt-[186px]'
-          } [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)] transition-opacity duration-200 ${
+          className={`relative z-[1] flex-1 min-h-0 space-y-2 overflow-y-auto pl-16 pr-3 pt-2 pb-2 [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)] transition-opacity duration-200 ${
             isGiftShowcaseActive ? 'pointer-events-none select-none opacity-0' : 'opacity-100'
           }`}
         >
@@ -1989,8 +2349,20 @@ export function VoiceRoomStage({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setPickerTab('smileys')}
+                  data-testid="picker-tab-smileys"
+                  className={`rounded-lg px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                    pickerTab === 'smileys'
+                      ? 'bg-amber-400/25 text-amber-200'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  سمايلات ✨
+                </button>
+                <button
+                  type="button"
                   onClick={() => setPickerTab('stickers')}
-                  className={`rounded-lg px-2.5 py-1 text-[10.5px] font-bold transition-colors ${
+                  className={`rounded-lg px-2 py-1 text-[10.5px] font-bold transition-colors ${
                     pickerTab === 'stickers'
                       ? 'bg-amber-400/25 text-amber-200'
                       : 'text-slate-300 hover:text-white'
@@ -2000,7 +2372,7 @@ export function VoiceRoomStage({
                 </button>
               </div>
               <div className="flex items-center gap-1">
-                {QUICK_REACTIONS.map((item) => (
+                {QUICK_REACTIONS.slice(0, 4).map((item) => (
                   <button
                     key={item.emoji}
                     type="button"
@@ -2027,7 +2399,85 @@ export function VoiceRoomStage({
                   </button>
                 ))}
               </div>
-            ) : ownedStickerPacks.length === 0 ? (
+            ) : pickerTab === 'smileys' ? (() => {
+              const occupiedSeats = room.seats.filter((s) => Boolean(s.occupiedByUid));
+              const resolvedTargetSeat =
+                occupiedSeats.find((s) => s.occupiedByUid === smileyTargetUid) ??
+                occupiedSeats[0] ??
+                null;
+              return (
+                <div className="space-y-2" data-testid="animated-smileys-tray">
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <span className="shrink-0 text-[10px] font-bold text-amber-200/90">
+                      إلى:
+                    </span>
+                    {occupiedSeats.length === 0 ? (
+                      <span className="text-[10px] text-purple-200/75">
+                        لا يوجد شخص على المايك حالياً (سيظهر على صورتك)
+                      </span>
+                    ) : (
+                      occupiedSeats.map((s) => {
+                        const isSel = resolvedTargetSeat?.occupiedByUid === s.occupiedByUid;
+                        return (
+                          <button
+                            key={s.occupiedByUid}
+                            type="button"
+                            onClick={() => setSmileyTargetUid(s.occupiedByUid!)}
+                            className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                              isSel
+                                ? 'border-amber-300 bg-amber-400/25 text-amber-100'
+                                : 'border-white/15 bg-white/[0.06] text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            <Avatar
+                              src={s.avatarUrl}
+                              name={s.displayName}
+                              size="xs"
+                              avatarFrameId={s.avatarFrame}
+                            />
+                            <span className="max-w-[70px] truncate">{s.displayName}</span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {ANIMATED_SMILEYS_CATALOG.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`send-smiley-${item.id}`}
+                        onClick={() => {
+                          const targetUid = resolvedTargetSeat?.occupiedByUid ?? currentUser.uid;
+                          const targetName = resolvedTargetSeat?.displayName ?? currentUser.displayName;
+                          onSendMessage(
+                            `${item.emoji} إلى ${targetName}`,
+                            replyingTo ? buildReplyTarget(replyingTo) : undefined,
+                            undefined,
+                            undefined,
+                            {
+                              smileyId: item.id,
+                              recipientId: targetUid,
+                              recipientName: targetName,
+                            }
+                          );
+                          setReplyingTo(null);
+                          setShowEmojiPicker(false);
+                        }}
+                        className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-white/10 bg-[#27104c]/75 py-2 transition-transform hover:border-amber-300/60 active:scale-95"
+                      >
+                        <span className={`text-2xl leading-none ${item.animClass}`}>
+                          {item.emoji}
+                        </span>
+                        <span className="text-[9.5px] font-bold text-purple-100/90">
+                          {item.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })() : ownedStickerPacks.length === 0 ? (
               <p className="py-4 text-center text-[11px] text-purple-200/85">
                 لا تملك حزم ملصقات بعد. اشترِ حزمة من قسم «الملصقات» في المتجر لإرسالها داخل الغرف.
               </p>
@@ -2241,6 +2691,42 @@ export function VoiceRoomStage({
                       : `المقعد رقم ${selectedSpeaker.seatIndex + 1}`}
               </p>
             </div>
+
+            {/* 1-tap Animated Smiley Strip onto this speaker's avatar frame */}
+            {selectedSpeaker.occupiedByUid && (
+              <div className="mt-3 rounded-2xl border border-amber-300/20 bg-black/25 p-2">
+                <p className="mb-1.5 text-center text-[10px] font-bold text-amber-200">
+                  إرسال سمايل متحرك على إطار {selectedSpeaker.displayName}
+                </p>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {ANIMATED_SMILEYS_CATALOG.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`speaker-send-smiley-${item.id}`}
+                      onClick={() => {
+                        onSendMessage(
+                          `${item.emoji} إلى ${selectedSpeaker.displayName}`,
+                          undefined,
+                          undefined,
+                          undefined,
+                          {
+                            smileyId: item.id,
+                            recipientId: selectedSpeaker.occupiedByUid!,
+                            recipientName: selectedSpeaker.displayName,
+                          }
+                        );
+                        setSelectedSpeaker(null);
+                      }}
+                      title={item.label}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#27104c]/80 text-xl transition-transform hover:border-amber-300/60 active:scale-90"
+                    >
+                      <span className={item.animClass}>{item.emoji}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 space-y-2">
               {selectedSpeaker.occupiedByUid === currentUser.uid ? (
@@ -3466,6 +3952,96 @@ export function VoiceRoomStage({
           />
         </div>
       )}
+
+      {/* Hidden HTML5 audio element routed through Web Audio API to Agora */}
+      <audio
+        ref={musicAudioRef}
+        preload="metadata"
+        onTimeUpdate={(e) => setMusicTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => setMusicDuration(e.currentTarget.duration || 0)}
+        onEnded={() => {
+          if (musicRepeat && musicIndex >= 0 && musicTracks[musicIndex]) {
+            const el = musicAudioRef.current;
+            if (el) {
+              el.currentTime = 0;
+              void el.play().catch(() => {});
+            }
+          } else if (musicTracks.length > 1) {
+            handleMusicNext();
+          } else {
+            handleMusicStop();
+          }
+        }}
+        className="hidden"
+      />
+
+      {/* Compact Now-Playing Bar when a song is active and modal is closed */}
+      {mySeat && musicIndex >= 0 && musicTracks[musicIndex] && !showMusicModal && (
+        <div
+          data-testid="room-music-mini-bar"
+          dir="rtl"
+          className="fixed bottom-[70px] right-3 z-[41] flex max-w-[230px] items-center gap-2 rounded-full border border-amber-300/45 bg-[#190a34]/95 py-1 pl-1.5 pr-2.5 shadow-[0_8px_20px_rgba(0,0,0,0.65)] backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={() => setShowMusicModal(true)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-right"
+          >
+            <Music2
+              className={`h-3.5 w-3.5 shrink-0 text-amber-300 ${musicPlaying ? 'animate-pulse' : ''}`}
+              aria-hidden="true"
+            />
+            <span className="truncate text-[10.5px] font-bold text-amber-50">
+              {musicTracks[musicIndex].name}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleMusicTogglePlayPause}
+            aria-label={musicPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-400 text-[#1a0b02]"
+          >
+            {musicPlaying ? (
+              <Pause className="h-3 w-3 fill-current" aria-hidden="true" />
+            ) : (
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handleMusicStop}
+            aria-label="إيقاف الأغنية"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-200 hover:bg-rose-500/30"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Device Song Picker & Room Music Player Modal */}
+      <RoomMusicPlayerModal
+        isOpen={showMusicModal}
+        onClose={() => setShowMusicModal(false)}
+        tracks={musicTracks}
+        currentIndex={musicIndex}
+        isPlaying={musicPlaying}
+        currentTime={musicTime}
+        duration={musicDuration}
+        volume={musicVolume}
+        repeat={musicRepeat}
+        audioChannelJoined={audioChannelJoined}
+        onAddFiles={handleMusicAddFiles}
+        onPlayIndex={handleMusicPlayIndex}
+        onTogglePlayPause={handleMusicTogglePlayPause}
+        onStop={handleMusicStop}
+        onPrev={handleMusicPrev}
+        onNext={handleMusicNext}
+        onSeek={handleMusicSeek}
+        onVolumeChange={setMusicVolume}
+        onToggleRepeat={() => setMusicRepeat((v) => !v)}
+        onRemoveTrack={handleMusicRemoveTrack}
+        onClearAll={handleMusicClearAll}
+      />
     </div>
   );
 }

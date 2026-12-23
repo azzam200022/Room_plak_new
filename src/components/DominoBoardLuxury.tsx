@@ -20,7 +20,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { DominoMatchMode, RoomGamePlayer } from '../types';
+import type { DominoMatchMode, GameChatMessage, RoomGamePlayer } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { Avatar } from './Avatar';
 
@@ -51,6 +51,28 @@ export interface DominoPlayerCardData {
   isSelf: boolean;
   isTurn: boolean;
   isForfeited: boolean;
+}
+
+export interface DominoRoundSummaryPlayerData {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  avatarFrame?: string;
+  remainingTiles: Array<{ id: string; a: number; b: number }>;
+  pipTotal: number;
+  totalScore: number;
+  isWinner: boolean;
+}
+
+export interface DominoRoundSummaryData {
+  roundNumber: number;
+  winnerUid: string;
+  winnerName: string;
+  pointsAwarded: number;
+  reason: 'domino' | 'blocked';
+  targetScore: number;
+  endsAt?: number;
+  players: DominoRoundSummaryPlayerData[];
 }
 
 export interface DominoBoardLuxuryProps {
@@ -86,6 +108,7 @@ export interface DominoBoardLuxuryProps {
   reactionsOpen?: boolean;
   chatOpen?: boolean;
   unreadChatCount?: number;
+  latestChatPreview?: GameChatMessage | null;
   hasChatHandler?: boolean;
   micActive?: boolean;
   micEnabled?: boolean;
@@ -106,6 +129,8 @@ export interface DominoBoardLuxuryProps {
   onToggleChat?: () => void;
   onToggleMic?: () => void;
   onOpenGift?: () => void;
+  roundSummary?: DominoRoundSummaryData | null;
+  onNextRound?: () => void;
 }
 
 const PIP_POSITIONS: Record<PipValue, Array<[number, number]>> = {
@@ -553,6 +578,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
   reactionsOpen = false,
   chatOpen = false,
   unreadChatCount = 0,
+  latestChatPreview = null,
   hasChatHandler = false,
   micActive = false,
   micEnabled = false,
@@ -573,7 +599,23 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
   onToggleChat,
   onToggleMic,
   onOpenGift,
+  roundSummary = null,
+  onNextRound,
 }) => {
+  const [summarySecLeft, setSummarySecLeft] = useState<number>(8);
+  useEffect(() => {
+    if (!roundSummary?.endsAt) {
+      setSummarySecLeft(8);
+      return;
+    }
+    const update = () => {
+      setSummarySecLeft(Math.max(0, Math.ceil((roundSummary.endsAt! - Date.now()) / 1000)));
+    };
+    update();
+    const id = window.setInterval(update, 300);
+    return () => window.clearInterval(id);
+  }, [roundSummary?.roundNumber, roundSummary?.endsAt]);
+
   const hasLeftEnd = openEnds.left !== null && openEnds.left !== undefined;
   const hasRightEnd = openEnds.right !== null && openEnds.right !== undefined;
   const isBoardEmpty = chain.length === 0;
@@ -1031,25 +1073,31 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           </div>
         ) : null}
 
-        {/* Dual-Side Prompt when Selected Tile Fits Both Ends */}
-        {selectedTile && selectedSides.length === 2 && (
+        {/* Placement Prompt when a Tile is Selected */}
+        {selectedTile && !isBoardEmpty && selectedSides.length >= 1 && (
           <div className="mt-1 flex shrink-0 items-center justify-center gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onDropSide?.('left')}
-              className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
-            >
-              اليسار ({openEnds.left})
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onDropSide?.('right')}
-              className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
-            >
-              اليمين ({openEnds.right})
-            </button>
+            {selectedSides.includes('left') && (
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="domino-place-left-btn"
+                onClick={() => onDropSide?.('left')}
+                className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
+              >
+                ضع في اليسار ({openEnds.left})
+              </button>
+            )}
+            {selectedSides.includes('right') && (
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="domino-place-right-btn"
+                onClick={() => onDropSide?.('right')}
+                className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
+              >
+                ضع في اليمين ({openEnds.right})
+              </button>
+            )}
           </div>
         )}
 
@@ -1062,19 +1110,26 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           {isBoardEmpty ? (
             <button
               type="button"
+              data-testid="domino-drop-center"
               disabled={!selectedTile || !isMyTurn || busy}
               onClick={() => onDropSide?.('right')}
               className={`flex h-20 w-56 flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed px-4 text-center transition-all ${
                 selectedTile && isMyTurn
-                  ? 'border-[#ffe28a] bg-[#f3c95b]/20 text-[#fff3cc] shadow-[0_0_22px_rgba(243,201,91,0.4)] animate-pulse cursor-pointer'
+                  ? 'border-[#ffe28a] bg-[#f3c95b]/25 text-[#fff3cc] shadow-[0_0_22px_rgba(243,201,91,0.5)] animate-pulse cursor-pointer hover:scale-105'
                   : 'border-[#f3c95b]/65 bg-[#f3c95b]/10 text-[#ffe394]'
               }`}
             >
-              <span className="text-xs font-black">طاولة فارغة · إسقاط أول قطعة</span>
+              <span className="text-xs font-black">
+                {selectedTile && isMyTurn
+                  ? `اضغط هنا لوضع [${selectedTile.left} | ${selectedTile.right}]`
+                  : 'طاولة فارغة · إسقاط أول قطعة'}
+              </span>
               <span className="text-[10.5px] font-semibold text-[#e2d5f5]">
-                {isMyTurn
-                  ? 'اضغط على أي قطعة مضيئة بالأسفل لبدء السلسلة'
-                  : 'بانتظار اللاعب الأول لإنزال أول قطعة'}
+                {selectedTile && isMyTurn
+                  ? 'تم تحديد القطعة — اختر مكانها على الطاولة'
+                  : isMyTurn
+                    ? 'اضغط على قطعة بالأسفل ثم حدد مكانها هنا'
+                    : 'بانتظار اللاعب الأول لإنزال أول قطعة'}
               </span>
             </button>
           ) : (
@@ -1253,24 +1308,45 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
             )}
 
             {hasChatHandler && onToggleChat && (
-              <button
-                type="button"
-                onClick={onToggleChat}
-                data-testid="toggle-match-chat-btn"
-                aria-label="المحادثة"
-                className={`relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all active:scale-95 ${
-                  chatOpen
-                    ? 'border-amber-200 bg-amber-400/25 text-amber-200'
-                    : 'border-[#e3b94b]/60 bg-gradient-to-b from-[#2f145c] to-[#170834] text-slate-100'
-                }`}
-              >
-                <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                {unreadChatCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white">
-                    {unreadChatCount}
-                  </span>
+              <div className="relative">
+                {latestChatPreview && !chatOpen && (
+                  <div
+                    key={latestChatPreview.id}
+                    data-testid="domino-latest-chat-pill"
+                    dir="rtl"
+                    className="anim-chat-pill-in pointer-events-none absolute bottom-11 right-0 z-40 flex max-w-[190px] items-center gap-1.5 rounded-xl border border-amber-300/55 bg-[#1b0b36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
+                  >
+                    <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
+                    {latestChatPreview.stickerUrl ? (
+                      <img
+                        src={latestChatPreview.stickerUrl}
+                        alt="ملصق"
+                        className="h-5 w-5 shrink-0 object-contain"
+                      />
+                    ) : (
+                      <span className="truncate">{latestChatPreview.text}</span>
+                    )}
+                  </div>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={onToggleChat}
+                  data-testid="toggle-match-chat-btn"
+                  aria-label="المحادثة"
+                  className={`relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all active:scale-95 ${
+                    chatOpen
+                      ? 'border-amber-200 bg-amber-400/25 text-amber-200'
+                      : 'border-[#e3b94b]/60 bg-gradient-to-b from-[#2f145c] to-[#170834] text-slate-100'
+                  }`}
+                >
+                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                  {unreadChatCount > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white">
+                      {unreadChatCount}
+                    </span>
+                  )}
+                </button>
+              </div>
             )}
 
             <button
@@ -1329,6 +1405,152 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           </button>
         </div>
       </footer>
+
+      {/* Domino Round-End Summary Overlay (shows remaining tiles + earned points before next round toward 101) */}
+      {roundSummary && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="domino-round-summary-overlay"
+          dir="rtl"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#090314]/82 p-3 backdrop-blur-sm"
+        >
+          <div className="relative flex max-h-[88dvh] w-full max-w-[390px] flex-col overflow-hidden rounded-[26px] border-2 border-[#f2c95f]/75 bg-[linear-gradient(170deg,#2d1254_0%,#190935_55%,#100422_100%)] p-4 text-right shadow-[0_24px_60px_rgba(0,0,0,0.88),0_0_32px_rgba(242,201,95,0.22)]">
+            <div className="flex items-start justify-between gap-2 border-b border-[#f2c95f]/25 pb-2.5">
+              <div>
+                <p className="flex items-center gap-1.5 font-display text-base font-black text-[#ffe49c]">
+                  <Trophy className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  <span>نهاية الجولة {roundSummary.roundNumber}</span>
+                </p>
+                <p className="mt-0.5 text-[11px] font-semibold text-purple-200/90">
+                  {roundSummary.reason === 'domino'
+                    ? 'إنهاء جميع القطع (دومينو)'
+                    : 'إغلاق السلسلة — أقل مجموع نقاط'}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full border border-amber-300/45 bg-amber-500/20 px-2.5 py-1 font-mono-num text-[11px] font-black text-amber-200">
+                الهدف {roundSummary.targetScore}
+              </span>
+            </div>
+
+            {/* Round Winner Banner */}
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/50 bg-[linear-gradient(90deg,rgba(245,158,11,0.22)_0%,rgba(124,58,237,0.22)_100%)] px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Crown className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                <span className="truncate text-xs font-extrabold text-white">
+                  فاز بالجولة: {roundSummary.winnerName}
+                </span>
+              </div>
+              <span className="shrink-0 rounded-full bg-amber-400 px-2.5 py-0.5 font-mono-num text-xs font-black text-[#1c0c02] shadow">
+                +{roundSummary.pointsAwarded} نقطة
+              </span>
+            </div>
+
+            {/* Per-player remaining tiles & score progress */}
+            <div className="mt-3 space-y-2.5 overflow-y-auto pr-0.5">
+              {roundSummary.players.map((p) => {
+                const progressPct = Math.min(
+                  100,
+                  roundSummary.targetScore > 0
+                    ? Math.round((p.totalScore / roundSummary.targetScore) * 100)
+                    : 0
+                );
+                return (
+                  <div
+                    key={p.uid}
+                    data-testid={`domino-round-player-${p.uid}`}
+                    className={`rounded-2xl border p-2.5 ${
+                      p.isWinner
+                        ? 'border-amber-300/60 bg-amber-500/10'
+                        : 'border-white/12 bg-black/28'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Avatar
+                          src={p.avatarUrl}
+                          name={p.displayName}
+                          size="xs"
+                          avatarFrameId={p.avatarFrame}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-extrabold text-white">
+                            {p.displayName}
+                            {p.isWinner ? ' 👑' : ''}
+                          </p>
+                          <p className="text-[10px] text-purple-200/80">
+                            المتبقي: <span className="font-mono-num font-bold text-amber-200">{p.pipTotal}</span> نقطة ({p.remainingTiles.length} قطعة)
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-left">
+                        <span className="font-mono-num text-sm font-black text-amber-300">
+                          {p.totalScore}
+                        </span>
+                        <span className="font-mono-num text-[10px] text-purple-200/75">
+                          {' '}
+                          / {roundSummary.targetScore}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Progress bar toward target score (e.g., 101) */}
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          p.isWinner
+                            ? 'bg-gradient-to-l from-amber-300 to-yellow-500'
+                            : 'bg-gradient-to-l from-violet-400 to-purple-500'
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+
+                    {/* Remaining Ivory Domino Tiles */}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {p.remainingTiles.length === 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                          <Sparkles className="h-3 w-3" aria-hidden="true" />
+                          أنهى جميع قطعه!
+                        </span>
+                      ) : (
+                        p.remainingTiles.map((tile) => (
+                          <div
+                            key={tile.id}
+                            aria-label={`قطعة ${tile.a} و ${tile.b}`}
+                            className="flex h-[26px] w-[46px] shrink-0 items-center justify-between overflow-hidden rounded-[6px] border border-[#fffaf0]/90 bg-[linear-gradient(155deg,#fffdf8_0%,#f1e4cb_75%,#dccaa7_100%)] shadow-[0_2px_0_#9b8255,0_4px_8px_rgba(0,0,0,0.45)]"
+                          >
+                            <div className="h-full w-1/2 p-[2px]">
+                              <PipFace value={clampPip(tile.a)} small />
+                            </div>
+                            <span className="h-[76%] w-px bg-[#8f7443]/60" />
+                            <div className="h-full w-1/2 p-[2px]">
+                              <PipFace value={clampPip(tile.b)} small />
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              data-testid="domino-next-round-btn"
+              disabled={busy}
+              onClick={onNextRound}
+              className="mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-[#fff2b8]/80 bg-[linear-gradient(180deg,#fce694_0%,#e4ab38_60%,#bd8017_100%)] text-sm font-black text-[#1f1002] shadow-[0_0_20px_rgba(245,180,50,0.4)] transition-all hover:brightness-105 active:scale-95 disabled:opacity-60"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>
+                بدء الجولة التالية {summarySecLeft > 0 ? `(${summarySecLeft}ث)` : ''}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

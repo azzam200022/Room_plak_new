@@ -200,6 +200,40 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
     return;
   }
 
+  if (raw.gameType === 'domino') {
+    const dst = raw.state as {
+      phase?: 'playing' | 'round_summary';
+      roundSummaryEndsAt?: number;
+      roundNumber?: number;
+      autoPlayByUid?: Record<string, boolean>;
+    };
+    if (dst.phase === 'round_summary') {
+      const now = Date.now();
+      const waitMs = Math.max(400, (dst.roundSummaryEndsAt ?? now + 8500) - now);
+      const scheduledRound = dst.roundNumber ?? 1;
+      const scheduledUpdatedAt = raw.updatedAt;
+      const timer = setTimeout(() => {
+        botTimersByGameId.delete(gameId);
+        const latest = sawtnaStore.getRawGame(gameId);
+        if (!latest || latest.status !== 'playing' || latest.updatedAt !== scheduledUpdatedAt) {
+          return;
+        }
+        const lst = latest.state as { phase?: string; roundNumber?: number };
+        if (lst.phase !== 'round_summary' || (lst.roundNumber ?? 1) !== scheduledRound) {
+          return;
+        }
+        const actor = latest.currentTurnUid || latest.players[0]?.uid;
+        if (!actor) return;
+        const res = sawtnaStore.performGameAction(gameId, actor, { type: 'next_round' });
+        if (res.ok && res.game) {
+          broadcastGameUpdate(gameId);
+        }
+      }, waitMs);
+      botTimersByGameId.set(gameId, timer);
+      return;
+    }
+  }
+
   const isDominoAuto =
     raw.gameType === 'domino' &&
     Boolean((raw.state as { autoPlayByUid?: Record<string, boolean> }).autoPlayByUid?.[raw.currentTurnUid]);
@@ -2405,19 +2439,25 @@ async function startServer(): Promise<void> {
           const rawText = String(msg.text || '').trim().slice(0, 400);
           const rawImageUrl = typeof msg.imageUrl === 'string' ? msg.imageUrl.trim() : '';
           const rawStickerUrl = typeof msg.stickerUrl === 'string' ? msg.stickerUrl.trim() : '';
-          if (!roomId || (!rawText && !rawImageUrl && !rawStickerUrl)) return;
+          const rawSmileyId = typeof msg.smileyId === 'string' ? msg.smileyId.trim().slice(0, 48) : '';
+          const rawRecipientId = typeof msg.recipientId === 'string' ? msg.recipientId.trim().slice(0, 80) : '';
+          const rawRecipientName = typeof msg.recipientName === 'string' ? msg.recipientName.trim().slice(0, 60) : '';
+          if (!roomId || (!rawText && !rawImageUrl && !rawStickerUrl && !rawSmileyId)) return;
           const saved = sawtnaStore.appendRoomMessage(roomId, {
             id: msg.id ? String(msg.id) : undefined,
             senderId: peer.user.uid,
             senderName: peer.user.displayName,
             senderAvatar: peer.user.avatarUrl,
-            text: rawText || (rawStickerUrl ? 'ملصق' : 'صورة'),
+            text: rawText || (rawSmileyId ? 'سمايل متحرك' : rawStickerUrl ? 'ملصق' : 'صورة'),
             type: rawImageUrl || rawStickerUrl ? 'image' : 'chat',
             imageUrl: rawImageUrl || undefined,
             stickerUrl: rawStickerUrl || undefined,
+            smileyId: rawSmileyId || undefined,
+            recipientId: rawRecipientId || undefined,
+            recipientName: rawRecipientName || undefined,
             replyTo: msg.replyTo as never,
           });
-          if ((rawImageUrl || rawStickerUrl) && !saved.imageUrl && !saved.stickerUrl && !rawText) return;
+          if ((rawImageUrl || rawStickerUrl) && !saved.imageUrl && !saved.stickerUrl && !rawText && !rawSmileyId) return;
           broadcastToRoom(roomId, {
             type: 'chat:message',
             roomId,

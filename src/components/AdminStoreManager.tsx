@@ -25,6 +25,7 @@ import {
 } from '../services/apiClient';
 import { setLiveCosmeticsCatalog } from '../data/cosmeticsRegistry';
 import { setLiveRoomThemesCatalog } from '../data/themesRegistry';
+import { AnimatedAvatarFrameOverlay, isVideoAssetUrl } from './CosmeticVisuals';
 
 type StoreManageCategory = CosmeticCategory | 'room_theme';
 
@@ -58,6 +59,21 @@ const BADGE_KINDS: Array<{ id: NonNullable<CosmeticItem['badgeKind']>; label: st
   { id: 'star', label: 'نجمة' },
 ];
 
+const FRAME_ANIMATIONS: Array<{
+  id: '' | NonNullable<CosmeticItem['frameAnimation']>;
+  label: string;
+}> = [
+  { id: '', label: 'بدون حركة إضافية' },
+  { id: 'wings', label: 'أجنحة ملكية' },
+  { id: 'flame', label: 'لهب متحرك' },
+  { id: 'prism', label: 'منشور ماسي' },
+  { id: 'celestial', label: 'شمس سيادية' },
+  { id: 'aurora', label: 'دوامة السديم' },
+  { id: 'spin', label: 'طوق دوّار' },
+  { id: 'imperial', label: 'العرش الإمبراطوري' },
+  { id: 'dragon', label: 'التنين الذهبي' },
+];
+
 export function AdminStoreManager({
   actorUid,
   adminToken,
@@ -74,6 +90,9 @@ export function AdminStoreManager({
   const [price, setPrice] = useState('1000');
   const [accentHex, setAccentHex] = useState('#F5C451');
   const [imageUrl, setImageUrl] = useState('');
+  const [frameVideoUrl, setFrameVideoUrl] = useState('');
+  const [frameFit, setFrameFit] = useState<'contain' | 'screen_ring'>('screen_ring');
+  const [frameAnimation, setFrameAnimation] = useState<'' | NonNullable<CosmeticItem['frameAnimation']>>('');
   const [badgeKind, setBadgeKind] = useState<NonNullable<CosmeticItem['badgeKind']>>('check');
   const [themeTier, setThemeTier] = useState<'gallery' | 'premium' | 'customize'>('premium');
   const [stickers, setStickers] = useState<string[]>([]);
@@ -91,6 +110,9 @@ export function AdminStoreManager({
     setPrice('1000');
     setAccentHex('#F5C451');
     setImageUrl('');
+    setFrameVideoUrl('');
+    setFrameFit('screen_ring');
+    setFrameAnimation('');
     setBadgeKind('check');
     setThemeTier('premium');
     setStickers([]);
@@ -111,13 +133,22 @@ export function AdminStoreManager({
     setDescription(item.description || '');
     setPrice(String(item.price));
     setAccentHex(item.accentHex || '#F5C451');
-    setImageUrl(
-      item.category === 'avatar_frame'
-        ? item.frameImageUrl || item.imageUrl || ''
-        : item.category === 'verify_badge'
+    const rawFrameUrl = item.frameImageUrl || item.imageUrl || '';
+    if (item.category === 'avatar_frame') {
+      setImageUrl(isVideoAssetUrl(rawFrameUrl) ? '' : rawFrameUrl);
+      setFrameVideoUrl(item.frameVideoUrl || (isVideoAssetUrl(rawFrameUrl) ? rawFrameUrl : ''));
+      setFrameFit(item.frameFit || 'screen_ring');
+      setFrameAnimation(item.frameAnimation || '');
+    } else {
+      setImageUrl(
+        item.category === 'verify_badge'
           ? item.badgeImageUrl || item.imageUrl || ''
           : item.imageUrl || ''
-    );
+      );
+      setFrameVideoUrl('');
+      setFrameFit('screen_ring');
+      setFrameAnimation('');
+    }
     setBadgeKind(item.badgeKind || 'check');
     setStickers(item.stickers ?? []);
     setEnabled(item.enabled !== false);
@@ -148,11 +179,16 @@ export function AdminStoreManager({
       if (category === 'sticker_pack') {
         setStickers((prev) => (prev.includes(res.url) ? prev : [...prev, res.url]));
         if (!imageUrl) setImageUrl(res.url);
+      } else if (category === 'avatar_frame' && (file.type.startsWith('video/') || isVideoAssetUrl(res.url))) {
+        setFrameVideoUrl(res.url);
+        setImageUrl('');
+        setFrameFit(file.type === 'video/webm' ? 'contain' : 'screen_ring');
       } else {
         setImageUrl(res.url);
+        if (category === 'avatar_frame') setFrameVideoUrl('');
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'تعذر رفع الصورة.');
+      setFormError(err instanceof Error ? err.message : 'تعذر رفع الملف.');
     } finally {
       setUploading(false);
     }
@@ -192,6 +228,14 @@ export function AdminStoreManager({
           editingId ? `تم تحديث الخلفية "${trimmedName}"` : `تمت إضافة الخلفية "${trimmedName}" للمتجر`
         );
       } else {
+        const trimmedImg = imageUrl.trim();
+        const trimmedVideo = frameVideoUrl.trim();
+        const isImgVideo = category === 'avatar_frame' && isVideoAssetUrl(trimmedImg);
+        const finalFrameVideo =
+          category === 'avatar_frame' ? (trimmedVideo || (isImgVideo ? trimmedImg : '')) : undefined;
+        const finalFrameImg =
+          category === 'avatar_frame' ? (isImgVideo ? '' : trimmedImg) : undefined;
+
         const res = await upsertAdminCosmeticApi(actorUid, adminToken, {
           id: editingId || undefined,
           category,
@@ -200,9 +244,17 @@ export function AdminStoreManager({
           price: parsedPrice,
           accentHex,
           enabled,
-          imageUrl: imageUrl.trim() || undefined,
-          frameImageUrl: category === 'avatar_frame' ? imageUrl.trim() || '' : undefined,
-          badgeImageUrl: category === 'verify_badge' ? imageUrl.trim() || '' : undefined,
+          imageUrl: trimmedImg || undefined,
+          frameImageUrl: finalFrameImg,
+          frameVideoUrl: finalFrameVideo,
+          frameFit: category === 'avatar_frame' ? frameFit : undefined,
+          frameAnimation:
+            category === 'avatar_frame' ? (frameAnimation || undefined) : undefined,
+          isAnimated:
+            category === 'avatar_frame'
+              ? Boolean(finalFrameVideo || frameAnimation)
+              : undefined,
+          badgeImageUrl: category === 'verify_badge' ? trimmedImg || '' : undefined,
           badgeKind: category === 'verify_badge' ? badgeKind : undefined,
           stickers: category === 'sticker_pack' ? stickers : undefined,
         });
@@ -459,17 +511,118 @@ export function AdminStoreManager({
             </div>
           )}
 
-          {/* Image Upload & URL */}
+          {category === 'avatar_frame' && (
+            <div className="space-y-2 rounded-xl border border-amber-300/20 bg-[#0d0720] p-2.5">
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-300">
+                  شكل الحركة الإضافي (للإطارات المتحركة بدون فيديو)
+                </label>
+                <div className="flex flex-wrap gap-1">
+                  {FRAME_ANIMATIONS.map((anim) => (
+                    <button
+                      key={anim.id || 'none'}
+                      type="button"
+                      onClick={() => setFrameAnimation(anim.id)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                        frameAnimation === anim.id
+                          ? 'border-amber-300 bg-amber-400/25 text-amber-100'
+                          : 'border-white/10 bg-[#0A0817] text-slate-300'
+                      }`}
+                    >
+                      {anim.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(frameVideoUrl || isVideoAssetUrl(imageUrl)) && (
+                <div>
+                  <label className="mb-1 block text-[10px] text-slate-300">
+                    طريقة ملائمة فيديو الإطار حول الصورة
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFrameFit('screen_ring')}
+                      className={`rounded-lg border py-1.5 text-[10px] font-bold ${
+                        frameFit === 'screen_ring'
+                          ? 'border-amber-300 bg-amber-400/25 text-amber-100'
+                          : 'border-white/10 bg-[#0A0817] text-slate-300'
+                      }`}
+                    >
+                      حلقة مضيئة (إزالة الأسود)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFrameFit('contain')}
+                      className={`rounded-lg border py-1.5 text-[10px] font-bold ${
+                        frameFit === 'contain'
+                          ? 'border-amber-300 bg-amber-400/25 text-amber-100'
+                          : 'border-white/10 bg-[#0A0817] text-slate-300'
+                      }`}
+                    >
+                      احتواء شفاف كامل (WebM)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Live circular avatar preview to confirm exact fit */}
+              <div className="flex items-center justify-center gap-4 pt-2 pb-1">
+                <div className="relative flex h-16 w-16 items-center justify-center rounded-full">
+                  <div
+                    className="h-full w-full overflow-hidden rounded-full p-[2px]"
+                    style={{
+                      background: `linear-gradient(135deg, #fff3b0 0%, ${accentHex} 50%, #4c1d95 100%)`,
+                    }}
+                  >
+                    <div className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-[#3b1c6d] to-[#170931] text-sm font-black text-amber-200">
+                      ص
+                    </div>
+                  </div>
+                  <AnimatedAvatarFrameOverlay
+                    frameItem={{
+                      id: editingId || 'preview_frame',
+                      category: 'avatar_frame',
+                      name: name || 'معاينة',
+                      description: '',
+                      price: 0,
+                      accentHex,
+                      frameImageUrl: isVideoAssetUrl(imageUrl) ? undefined : imageUrl.trim() || undefined,
+                      frameVideoUrl:
+                        frameVideoUrl.trim() || (isVideoAssetUrl(imageUrl) ? imageUrl.trim() : undefined),
+                      frameFit,
+                      frameAnimation: frameAnimation || undefined,
+                    }}
+                    sizePercent={132}
+                    zIndexClass="z-[5]"
+                  />
+                </div>
+                <div className="text-[10px] leading-relaxed text-slate-300">
+                  <p className="font-bold text-amber-200">معاينة حية حول الصورة</p>
+                  <p>تم ضبط الإطار والفيديو ليجلس بدقة في المنتصف الدائري.</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Image / Video Upload & URL */}
           <div>
             <label className="mb-1 block text-[10px] text-slate-300">
               {category === 'sticker_pack'
                 ? 'رفع صور الملصقات (يمكنك رفع أكثر من صورة)'
-                : 'صورة المنتج (اختياري للإطارات/التوثيق، وموصى به للخلفيات)'}
+                : category === 'avatar_frame'
+                  ? 'صورة إطار (PNG/WebP/GIF) أو فيديو إطار متحرك (MP4/WebM)'
+                  : 'صورة المنتج (اختياري للإطارات/التوثيق، وموصى به للخلفيات)'}
             </label>
             <input
               ref={fileRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
+              accept={
+                category === 'avatar_frame'
+                  ? 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime'
+                  : 'image/png,image/jpeg,image/webp,image/gif'
+              }
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -480,10 +633,23 @@ export function AdminStoreManager({
             <div className="flex items-center gap-2">
               <input
                 type="text"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
+                value={category === 'avatar_frame' ? frameVideoUrl || imageUrl : imageUrl}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (category === 'avatar_frame' && isVideoAssetUrl(v)) {
+                    setFrameVideoUrl(v);
+                    setImageUrl('');
+                  } else {
+                    setImageUrl(v);
+                    if (category === 'avatar_frame') setFrameVideoUrl('');
+                  }
+                }}
                 dir="ltr"
-                placeholder="/uploads/gifts/... أو رابط صورة مباشر"
+                placeholder={
+                  category === 'avatar_frame'
+                    ? '/uploads/gifts/... (صورة أو فيديو MP4/WebM)'
+                    : '/uploads/gifts/... أو رابط صورة مباشر'
+                }
                 className="min-h-[36px] flex-1 rounded-xl border border-white/12 bg-[#0A0817] px-2.5 text-[11px] text-white"
               />
               <button
@@ -497,10 +663,10 @@ export function AdminStoreManager({
                 ) : (
                   <Upload className="h-3.5 w-3.5" />
                 )}
-                <span>رفع صورة</span>
+                <span>{category === 'avatar_frame' ? 'رفع صورة/فيديو' : 'رفع صورة'}</span>
               </button>
             </div>
-            {imageUrl && category !== 'sticker_pack' && (
+            {(imageUrl || frameVideoUrl) && category !== 'sticker_pack' && category !== 'avatar_frame' && (
               <div className="mt-2 flex items-center gap-2 rounded-xl border border-white/10 bg-[#0A0817] p-1.5">
                 <img
                   src={imageUrl}
@@ -513,6 +679,23 @@ export function AdminStoreManager({
                   className="text-[10.5px] font-bold text-rose-300 hover:underline"
                 >
                   إزالة الصورة
+                </button>
+              </div>
+            )}
+            {(imageUrl || frameVideoUrl) && category === 'avatar_frame' && (
+              <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                <span className="truncate text-emerald-300">
+                  {frameVideoUrl ? 'تم إرفاق فيديو إطار متحرك' : 'تم إرفاق صورة إطار'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageUrl('');
+                    setFrameVideoUrl('');
+                  }}
+                  className="font-bold text-rose-300 hover:underline"
+                >
+                  إزالة الملف
                 </button>
               </div>
             )}
@@ -585,7 +768,16 @@ export function AdminStoreManager({
                     background: item.ringCss || item.badgeBg || item.wallpaperCss || item.accentHex,
                   }}
                 >
-                  {previewImg ? (
+                  {item.frameVideoUrl ? (
+                    <video
+                      src={item.frameVideoUrl}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="h-full w-full object-cover"
+                    />
+                  ) : previewImg ? (
                     <img
                       src={previewImg}
                       alt={item.name}
@@ -596,7 +788,14 @@ export function AdminStoreManager({
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-bold text-white">{item.name}</p>
+                  <p className="truncate text-xs font-bold text-white">
+                    {item.name}
+                    {(item.isAnimated || item.frameVideoUrl || item.frameAnimation) && (
+                      <span className="mr-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-200">
+                        متحرك
+                      </span>
+                    )}
+                  </p>
                   <p className="text-[10px] text-slate-400">
                     {catLabel} ·{' '}
                     <span className="font-mono-num font-bold text-amber-300">

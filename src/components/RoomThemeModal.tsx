@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Check, Coins, Sparkles, X } from 'lucide-react';
 import type { RoomThemeItem } from '../types';
-import { ROOM_THEMES_CATALOG } from '../data/themesRegistry';
+import { ROOM_THEMES_CATALOG, getLiveRoomThemesCatalog } from '../data/themesRegistry';
+import { AnimatedRoomBackground } from './AnimatedRoomBackground';
 
 interface RoomThemeModalProps {
   isOpen: boolean;
@@ -34,7 +35,7 @@ export function RoomThemeModal({
 
   if (!isOpen) return null;
 
-  const list = ROOM_THEMES_CATALOG.filter((t) => t.category === activeCat);
+  const list = getLiveRoomThemesCatalog().filter((t) => t.category === activeCat);
 
   const handleApply = async (theme: RoomThemeItem) => {
     setErrorMsg('');
@@ -142,13 +143,24 @@ export function RoomThemeModal({
                     : 'border-violet-300/15 hover:border-violet-400/50'
                 }`}
               >
-                <div className="relative h-24 w-full overflow-hidden">
-                  <img
-                    src={theme.imageUrl}
-                    alt={theme.name}
-                    className="h-full w-full object-cover"
-                  />
+                <div className="relative h-24 w-full overflow-hidden bg-[#0b0419]">
+                  {theme.isAnimated && theme.animatedVariant ? (
+                    <AnimatedRoomBackground variant={theme.animatedVariant} compact />
+                  ) : theme.imageUrl ? (
+                    <img
+                      src={theme.imageUrl}
+                      alt={theme.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="h-full w-full" style={{ background: theme.gradientCss }} />
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#0D071D] via-transparent to-transparent" />
+                  {theme.isAnimated && (
+                    <span className="absolute top-1.5 left-1.5 rounded-md border border-amber-300/45 bg-black/65 px-1.5 py-0.5 text-[8.5px] font-extrabold text-amber-200">
+                      متحرك ✨
+                    </span>
+                  )}
                   {isSelected && (
                     <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[#090612] shadow">
                       <Check className="h-3 w-3" aria-hidden="true" />

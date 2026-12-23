@@ -17,6 +17,7 @@ import { Avatar } from './Avatar';
 import { UserVerifyBadge } from './CosmeticVisuals';
 import { OwnerEmblem } from './OwnerEmblem';
 import { VipEntryBanner } from './VipEntryBanner';
+import { AnimatedRoomBackground } from './AnimatedRoomBackground';
 
 interface StoreViewProps {
   currentUser: UserProfile;
@@ -360,24 +361,32 @@ export function StoreView({
       {/* 2. Avatar Frames */}
       {subTab === 'frames' && (
         <div className="grid grid-cols-2 gap-3" data-testid="store-frames-grid">
-          {liveFrames.map((item) => (
-            <div key={item.id} className="studio-card flex flex-col rounded-2xl p-3">
-              <div className="flex flex-col items-center py-2">
-                <Avatar
-                  src={currentUser.avatarUrl}
-                  name={currentUser.displayName}
-                  size="lg"
-                  avatarFrameId={item.id}
-                  showOwnerBadge={false}
-                />
-                <p className="mt-2.5 text-center text-xs font-bold text-white">{item.name}</p>
-                <p className="mt-0.5 text-center text-[10px] leading-snug text-slate-400">
-                  {item.description}
-                </p>
+          {liveFrames.map((item) => {
+            const isAnimatedFrame = Boolean(item.isAnimated || item.frameAnimation || item.frameVideoUrl);
+            return (
+              <div key={item.id} className="studio-card relative flex flex-col rounded-2xl p-3">
+                {isAnimatedFrame && (
+                  <span className="absolute top-2 left-2 z-10 rounded-md border border-amber-300/45 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200">
+                    متحرك ✨
+                  </span>
+                )}
+                <div className="flex flex-col items-center py-4">
+                  <Avatar
+                    src={currentUser.avatarUrl}
+                    name={currentUser.displayName}
+                    size="lg"
+                    avatarFrameId={item.id}
+                    showOwnerBadge={false}
+                  />
+                  <p className="mt-4 text-center text-xs font-bold text-white">{item.name}</p>
+                  <p className="mt-0.5 text-center text-[10px] leading-snug text-slate-400">
+                    {item.description}
+                  </p>
+                </div>
+                {renderCosmeticFooter(item)}
               </div>
-              {renderCosmeticFooter(item)}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -512,10 +521,17 @@ export function StoreView({
                 className="studio-card flex flex-col overflow-hidden rounded-2xl p-2"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#0D0A1C]">
-                  {theme.imageUrl ? (
+                  {theme.isAnimated && theme.animatedVariant ? (
+                    <AnimatedRoomBackground variant={theme.animatedVariant} compact />
+                  ) : theme.imageUrl ? (
                     <img src={theme.imageUrl} alt={theme.name} className="h-full w-full object-cover" />
                   ) : (
                     <div className="h-full w-full" style={{ background: theme.gradientCss }} />
+                  )}
+                  {theme.isAnimated && (
+                    <span className="absolute top-1.5 left-1.5 rounded-md border border-amber-300/45 bg-black/65 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-200">
+                      متحرك ✨
+                    </span>
                   )}
                   <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                     <Palette className="h-3 w-3" />

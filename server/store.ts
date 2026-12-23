@@ -1132,6 +1132,10 @@ class SawtnaStore {
       type: resolvedType,
       imageUrl: safeImageUrl,
       stickerUrl: safeStickerUrl,
+      smileyId:
+        typeof msg.smileyId === 'string' && /^[a-z0-9_]{2,40}$/i.test(msg.smileyId.trim())
+          ? msg.smileyId.trim()
+          : undefined,
       senderAvatarFrame: msg.senderAvatarFrame ?? senderRecord?.equippedAvatarFrame,
       recipientAvatarFrame:
         msg.recipientAvatarFrame ??
@@ -4454,6 +4458,10 @@ class SawtnaStore {
       ringCss?: string;
       glowCss?: string;
       frameImageUrl?: string;
+      frameVideoUrl?: string;
+      frameFit?: 'contain' | 'screen_ring';
+      frameAnimation?: 'spin' | 'flame' | 'aurora' | 'prism' | 'wings' | 'celestial' | 'imperial' | 'dragon';
+      isAnimated?: boolean;
       badgeColor?: string;
       badgeBg?: string;
       badgeImageUrl?: string;
@@ -4488,6 +4496,17 @@ class SawtnaStore {
     if (!safeImg.valid) return { ok: false, error: 'رابط الصورة غير صالح.' };
     const safeFrameImg = validateMediaUrlInput(payload.frameImageUrl);
     if (!safeFrameImg.valid) return { ok: false, error: 'رابط صورة الإطار غير صالح.' };
+    const safeFrameVideo = validateMediaUrlInput(payload.frameVideoUrl);
+    if (!safeFrameVideo.valid) return { ok: false, error: 'رابط فيديو الإطار غير صالح.' };
+    const validFrameAnims = new Set(['spin', 'flame', 'aurora', 'prism', 'wings', 'celestial', 'imperial', 'dragon']);
+    const frameAnimation =
+      payload.frameAnimation && validFrameAnims.has(payload.frameAnimation)
+        ? payload.frameAnimation
+        : undefined;
+    const frameFit: 'contain' | 'screen_ring' | undefined =
+      payload.frameFit === 'contain' || payload.frameFit === 'screen_ring'
+        ? payload.frameFit
+        : undefined;
     const safeBadgeImg = validateMediaUrlInput(payload.badgeImageUrl);
     if (!safeBadgeImg.valid) return { ok: false, error: 'رابط صورة الشارة غير صالح.' };
 
@@ -4536,6 +4555,20 @@ class SawtnaStore {
             (payload.category === 'avatar_frame' ? `0 0 14px ${accentHex}99` : undefined),
       frameImageUrl:
         payload.frameImageUrl !== undefined ? safeFrameImg.value || undefined : existing?.frameImageUrl,
+      frameVideoUrl:
+        payload.frameVideoUrl !== undefined ? safeFrameVideo.value || undefined : existing?.frameVideoUrl,
+      frameFit:
+        payload.frameFit !== undefined ? frameFit : existing?.frameFit,
+      frameAnimation:
+        payload.frameAnimation !== undefined ? frameAnimation : existing?.frameAnimation,
+      isAnimated:
+        payload.isAnimated !== undefined
+          ? Boolean(payload.isAnimated)
+          : Boolean(
+              (payload.frameVideoUrl !== undefined ? safeFrameVideo.value : existing?.frameVideoUrl) ||
+                (payload.frameAnimation !== undefined ? frameAnimation : existing?.frameAnimation) ||
+                existing?.isAnimated
+            ) || undefined,
       badgeColor:
         payload.badgeColor !== undefined
           ? String(payload.badgeColor).trim().slice(0, 40) || undefined

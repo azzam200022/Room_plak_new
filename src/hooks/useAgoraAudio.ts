@@ -3,6 +3,7 @@ import type {
   IAgoraRTC,
   IAgoraRTCClient,
   IAgoraRTCRemoteUser,
+  ILocalAudioTrack,
   IMicrophoneAudioTrack,
 } from 'agora-rtc-sdk-ng';
 import type { AudioConnectionStatus } from '../types';
@@ -46,6 +47,9 @@ export function useAgoraAudio({
   const agoraSdkRef = useRef<IAgoraRTC | null>(null);
   const localTrackRef = useRef<IMicrophoneAudioTrack | null>(null);
   const isPublishedRef = useRef(false);
+  const musicTrackRef = useRef<ILocalAudioTrack | null>(null);
+  const isMusicPublishedRef = useRef(false);
+  const desiredMusicMediaTrackRef = useRef<MediaStreamTrack | null>(null);
   const micSyncPromiseRef = useRef<Promise<void> | null>(null);
   const pendingMicSyncRef = useRef(false);
   const remoteUidsRef = useRef<Set<string>>(new Set());
@@ -122,6 +126,72 @@ export function useAgoraAudio({
       }
     },
     [resetSpeakingIndicator]
+  );
+
+  const stopAndReleaseMusicTrack = useCallback(async (client: IAgoraRTCClient | null) => {
+    const track = musicTrackRef.current;
+    musicTrackRef.current = null;
+    const wasPublished = isMusicPublishedRef.current;
+    isMusicPublishedRef.current = false;
+    if (!track) return;
+    if (client && wasPublished) {
+      try {
+        await client.unpublish(track);
+      } catch {
+        // Ignore unpublish errors during teardown
+      }
+    }
+    try {
+      track.stop();
+      track.close();
+    } catch {
+      // Ignore close errors
+    }
+  }, []);
+
+  const syncMusicTrack = useCallback(async () => {
+    const client = clientRef.current;
+    const desired = desiredMusicMediaTrackRef.current;
+    if (!client || !activeRoomRef.current || !isSeatedRef.current || !desired || desired.readyState !== 'live') {
+      await stopAndReleaseMusicTrack(client);
+      return;
+    }
+    const existing = musicTrackRef.current;
+    if (existing && isMusicPublishedRef.current && existing.getMediaStreamTrack?.() === desired) {
+      return;
+    }
+    await stopAndReleaseMusicTrack(client);
+    try {
+      const AgoraRTC = agoraSdkRef.current ?? (await import('agora-rtc-sdk-ng')).default;
+      agoraSdkRef.current = AgoraRTC;
+      const customTrack = AgoraRTC.createCustomAudioTrack({
+        mediaStreamTrack: desired,
+        encoderConfig: 'high_quality_stereo',
+      });
+      if (
+        clientRef.current !== client ||
+        !isSeatedRef.current ||
+        desiredMusicMediaTrackRef.current !== desired ||
+        desired.readyState !== 'live'
+      ) {
+        customTrack.stop();
+        customTrack.close();
+        return;
+      }
+      musicTrackRef.current = customTrack;
+      await client.publish(customTrack);
+      isMusicPublishedRef.current = true;
+    } catch {
+      onAudioErrorRef.current?.('تعذر بث الأغنية عبر القناة الصوتية؛ يستمر التشغيل محلياً.');
+    }
+  }, [stopAndReleaseMusicTrack]);
+
+  const setMusicStreamTrack = useCallback(
+    async (mediaStreamTrack: MediaStreamTrack | null) => {
+      desiredMusicMediaTrackRef.current = mediaStreamTrack;
+      await syncMusicTrack();
+    },
+    [syncMusicTrack]
   );
 
   const startSpeakingMeter = useCallback(() => {
@@ -270,6 +340,7 @@ export function useAgoraAudio({
     }
 
     void (async () => {
+      await stopAndReleaseMusicTrack(client);
       await stopAndReleaseLocalMic(client);
       if (client) {
         try {
@@ -280,7 +351,7 @@ export function useAgoraAudio({
         }
       }
     })();
-  }, [sendAudioStatus, stopAndReleaseLocalMic]);
+  }, [sendAudioStatus, stopAndReleaseLocalMic, stopAndReleaseMusicTrack]);
 
   const joinAudioChannel = useCallback(
     async (overrideRoomId?: string) => {
@@ -482,7 +553,8 @@ export function useAgoraAudio({
   useEffect(() => {
     if (!channelJoined || !clientRef.current) return;
     void syncMicrophoneTrack();
-  }, [allowMicCapture, channelJoined, isMuted, isSeated, syncMicrophoneTrack]);
+    void syncMusicTrack();
+  }, [allowMicCapture, channelJoined, isMuted, isSeated, syncMicrophoneTrack, syncMusicTrack]);
 
   // Re-sync lightweight WS status badge if WebSocket reconnects while Agora stays live
   useEffect(() => {
@@ -515,5 +587,6 @@ export function useAgoraAudio({
     micPermission,
     joinAudioChannel,
     leaveAudioChannel,
+    setMusicStreamTrack,
   };
 }

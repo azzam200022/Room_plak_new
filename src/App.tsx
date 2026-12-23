@@ -1106,6 +1106,7 @@ function AppShell() {
     micPermission,
     joinAudioChannel,
     leaveAudioChannel,
+    setMusicStreamTrack,
   } = useAgoraAudio({
     roomId: activeRoomId,
     selfUid: currentUser.uid,
@@ -1559,7 +1560,8 @@ function AppShell() {
     text: string,
     replyTo?: RoomMessageReply,
     imageUrl?: string,
-    stickerUrl?: string
+    stickerUrl?: string,
+    smileyMeta?: { smileyId: string; recipientId?: string; recipientName?: string }
   ) => {
     if (!activeRoomId) return;
     const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1572,6 +1574,9 @@ function AppShell() {
           text,
           imageUrl,
           stickerUrl,
+          smileyId: smileyMeta?.smileyId,
+          recipientId: smileyMeta?.recipientId,
+          recipientName: smileyMeta?.recipientName,
           replyTo,
         })
       );
@@ -1590,6 +1595,9 @@ function AppShell() {
         type: imageUrl ? 'image' : 'chat',
         imageUrl,
         stickerUrl,
+        smileyId: smileyMeta?.smileyId,
+        recipientId: smileyMeta?.recipientId,
+        recipientName: smileyMeta?.recipientName,
         replyTo,
         createdAt: Date.now(),
       };
@@ -1660,14 +1668,7 @@ function AppShell() {
             : Math.max(0, gift.price * quantity);
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.sender.coins;
-      showToast(
-        formatGiftActionSummary({
-          actionLabel: `تم إرسال ${gift.name} إلى ${recipientName}`,
-          deductedAmount,
-          remainingCoins,
-          hasUnlimitedCoins: hasUserUnlimitedCoins(res.sender),
-        })
-      );
+      showToast(`تم إرسال ${gift.name} إلى ${recipientName}`);
       return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الهدية.' };
@@ -1704,14 +1705,7 @@ function AppShell() {
             : Math.max(0, frame.price);
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.sender.coins;
-      showToast(
-        formatGiftActionSummary({
-          actionLabel: `تم إهداء إطار ${frame.name} (3 دقائق) إلى ${recipientName}`,
-          deductedAmount,
-          remainingCoins,
-          hasUnlimitedCoins: hasUserUnlimitedCoins(res.sender),
-        })
-      );
+      showToast(`تم إهداء إطار ${frame.name} (3 دقائق) إلى ${recipientName}`);
       return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إهداء الإطار.' };
@@ -1803,14 +1797,7 @@ function AppShell() {
             : Math.max(0, gift.price * quantity);
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.sender.coins;
-      showToast(
-        formatGiftActionSummary({
-          actionLabel: `تم إرسال ${gift.name} إلى ${recipientName}`,
-          deductedAmount,
-          remainingCoins,
-          hasUnlimitedCoins: hasUserUnlimitedCoins(res.sender),
-        })
-      );
+      showToast(`تم إرسال ${gift.name} إلى ${recipientName}`);
       return { ok: true, deductedAmount, remainingCoins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إرسال الهدية.' };
@@ -2617,6 +2604,7 @@ function AppShell() {
               showToast(`تم إرسال دعوة إلى ${friend.displayName}`);
             }}
             onVisitProfile={(uid) => setViewingProfileUid(uid)}
+            onMusicStreamTrackChange={setMusicStreamTrack}
           />
         ) : isFullPageFriendChat && activeChatFriend ? (
           <FriendChatView

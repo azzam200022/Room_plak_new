@@ -80,6 +80,73 @@ export const ROOM_THEMES_CATALOG: RoomThemeItem[] = [
       'radial-gradient(ellipse 85% 55% at 50% 0%, rgba(16,185,129,0.32), rgba(124,58,237,0.26) 50%, #050811 96%)',
     accentHex: '#10B981',
   },
+  // Animated Fantasy Room Backgrounds
+  {
+    id: 'theme_anim_aurora_palace',
+    name: 'قصر الشفق الخيالي ✨',
+    category: 'gallery',
+    price: 0,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 50% 0%, rgba(168,85,247,0.36), rgba(250,204,21,0.18) 45%, #070316 96%)',
+    accentHex: '#FDE047',
+    isAnimated: true,
+    animatedVariant: 'aurora_palace',
+  },
+  {
+    id: 'theme_anim_starlight_cosmos',
+    name: 'مجرة النجوم والشهب',
+    category: 'premium',
+    price: 3800,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 50% 10%, rgba(99,102,241,0.38), rgba(236,72,153,0.22) 52%, #040312 96%)',
+    accentHex: '#818CF8',
+    isAnimated: true,
+    animatedVariant: 'starlight_cosmos',
+  },
+  {
+    id: 'theme_anim_golden_ember',
+    name: 'لهب الذهب الملكي',
+    category: 'premium',
+    price: 5200,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 50% 80%, rgba(245,158,11,0.42), rgba(190,18,60,0.22) 52%, #0d050b 96%)',
+    accentHex: '#F59E0B',
+    isAnimated: true,
+    animatedVariant: 'golden_ember',
+  },
+  {
+    id: 'theme_anim_crystal_lagoon',
+    name: 'بحيرة الكريستال الساحرة',
+    category: 'premium',
+    price: 4200,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 40% 20%, rgba(56,189,248,0.36), rgba(45,212,191,0.24) 55%, #041022 96%)',
+    accentHex: '#38BDF8',
+    isAnimated: true,
+    animatedVariant: 'crystal_lagoon',
+  },
+  {
+    id: 'theme_anim_royal_sakura',
+    name: 'بستان الساكورا الملكي',
+    category: 'customize',
+    price: 6800,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 30% 18%, rgba(244,114,182,0.36), rgba(192,132,252,0.24) 52%, #13051e 96%)',
+    accentHex: '#F472B6',
+    isAnimated: true,
+    animatedVariant: 'royal_sakura',
+  },
+  {
+    id: 'theme_anim_emerald_mist',
+    name: 'غابة الزمرد المضيئة',
+    category: 'customize',
+    price: 7500,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 35% 24%, rgba(16,185,129,0.38), rgba(250,204,21,0.2) 54%, #041414 96%)',
+    accentHex: '#34D399',
+    isAnimated: true,
+    animatedVariant: 'emerald_mist',
+  },
 ];
 
 export const VIP_PACKAGES: VipPackage[] = [

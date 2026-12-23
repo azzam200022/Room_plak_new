@@ -53,6 +53,7 @@ import { gameSoundFx } from '../three/soundFx';
 import { UnoRoom } from './UnoRoom';
 import { ChessRoom } from './ChessRoom';
 import { GameStickerPicker } from './GameStickerPicker';
+import { isEmojiOnlyReaction } from './CosmeticVisuals';
 import { getChessPieceAsset } from '../utils/chessAssets';
 import {
   computeExactLegalChessMoves,
@@ -628,7 +629,12 @@ export function GamePlayArenaOverlay({
   const [chatSending, setChatSending] = useState(false);
   const [chatError, setChatError] = useState('');
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [latestChatPreview, setLatestChatPreview] = useState<GameChatMessage | null>(null);
   const prevChatCountRef = useRef(matchChatMessages.length);
+  const seenChatIdsRef = useRef<Set<string>>(new Set());
+  const chatInitGameRef = useRef<string | null>(null);
+  const latestChatTimerRef = useRef<number | null>(null);
+  const localReactionEchoRef = useRef<Array<{ key: string; at: number }>>([]);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Friend quick-invite dropdown & Snakes & Ladders luxury HUD popovers
@@ -681,7 +687,15 @@ export function GamePlayArenaOverlay({
 
   useEffect(() => {
     setUnreadChatCount(0);
+    setLatestChatPreview(null);
+    if (latestChatTimerRef.current) {
+      window.clearTimeout(latestChatTimerRef.current);
+      latestChatTimerRef.current = null;
+    }
     prevChatCountRef.current = matchChatMessages.length;
+    chatInitGameRef.current = null;
+    seenChatIdsRef.current.clear();
+    localReactionEchoRef.current = [];
     setChatOpen(false);
     setSnlPopover('none');
     setSnlReactionsOpen(false);
@@ -690,26 +704,86 @@ export function GamePlayArenaOverlay({
   }, [game.id]);
 
   useEffect(() => {
-    const nextLen = matchChatMessages.length;
-    if (nextLen > prevChatCountRef.current) {
-      const added = matchChatMessages.slice(prevChatCountRef.current);
-      const incomingCount = added.filter((m) => m.senderUid !== currentUser.uid).length;
-      if (incomingCount > 0) {
-        gameSoundFx.playChatPing();
-        if (!chatOpen) {
-          setUnreadChatCount((c) => Math.min(99, c + incomingCount));
+    if (chatInitGameRef.current !== game.id) {
+      chatInitGameRef.current = game.id;
+      seenChatIdsRef.current.clear();
+      for (const m of matchChatMessages) seenChatIdsRef.current.add(m.id);
+      prevChatCountRef.current = matchChatMessages.length;
+      return;
+    }
+
+    const now = Date.now();
+    localReactionEchoRef.current = localReactionEchoRef.current.filter((e) => now - e.at < 8000);
+
+    let incomingCount = 0;
+    let newestMsg: GameChatMessage | null = null;
+    for (const msg of matchChatMessages) {
+      if (seenChatIdsRef.current.has(msg.id)) continue;
+      seenChatIdsRef.current.add(msg.id);
+      newestMsg = msg;
+      if (msg.senderUid !== currentUser.uid) {
+        incomingCount += 1;
+      }
+
+      const isSticker = Boolean(msg.stickerUrl);
+      const isEmoji = !isSticker && isEmojiOnlyReaction(msg.text);
+      if (isSticker || isEmoji) {
+        const echoKey = isSticker ? `s:${msg.stickerUrl}` : `e:${msg.text.trim()}`;
+        const echoIdx =
+          msg.senderUid === currentUser.uid
+            ? localReactionEchoRef.current.findIndex((e) => e.key === echoKey)
+            : -1;
+        if (echoIdx >= 0) {
+          localReactionEchoRef.current.splice(echoIdx, 1);
+        } else {
+          const rxId = ++reactionIdRef.current;
+          const leftPct = 18 + ((rxId * 19) % 64);
+          setFloatingReactions((prev) => [
+            ...prev.slice(-8),
+            {
+              id: rxId,
+              emoji: isSticker ? 'ملصق' : msg.text.trim(),
+              stickerUrl: msg.stickerUrl,
+              senderName: msg.senderName,
+              leftPct,
+            },
+          ]);
+          window.setTimeout(() => {
+            setFloatingReactions((prev) => prev.filter((item) => item.id !== rxId));
+          }, isSticker ? 2400 : 1900);
         }
       }
     }
-    prevChatCountRef.current = nextLen;
+
+    if (incomingCount > 0) {
+      gameSoundFx.playChatPing();
+      if (!chatOpen) {
+        setUnreadChatCount((c) => Math.min(99, c + incomingCount));
+      }
+    }
+    if (newestMsg && !chatOpen) {
+      setLatestChatPreview(newestMsg);
+      if (latestChatTimerRef.current) window.clearTimeout(latestChatTimerRef.current);
+      latestChatTimerRef.current = window.setTimeout(() => {
+        setLatestChatPreview(null);
+        latestChatTimerRef.current = null;
+      }, 5000);
+    }
+
+    prevChatCountRef.current = matchChatMessages.length;
     if (chatOpen && chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [matchChatMessages, chatOpen, currentUser.uid]);
+  }, [matchChatMessages, chatOpen, currentUser.uid, game.id]);
 
   useEffect(() => {
     if (chatOpen) {
       setUnreadChatCount(0);
+      setLatestChatPreview(null);
+      if (latestChatTimerRef.current) {
+        window.clearTimeout(latestChatTimerRef.current);
+        latestChatTimerRef.current = null;
+      }
       window.setTimeout(() => {
         if (chatScrollRef.current) {
           chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
@@ -717,6 +791,15 @@ export function GamePlayArenaOverlay({
       }, 40);
     }
   }, [chatOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (latestChatTimerRef.current) {
+        window.clearTimeout(latestChatTimerRef.current);
+        latestChatTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const measure = () => {
@@ -756,19 +839,27 @@ export function GamePlayArenaOverlay({
   const [showInvitePicker, setShowInvitePicker] = useState(false);
   const [invitedSet, setInvitedSet] = useState<Record<string, boolean>>({});
   const [floatingReactions, setFloatingReactions] = useState<
-    Array<{ id: number; emoji: string; leftPct: number }>
+    Array<{ id: number; emoji: string; stickerUrl?: string; senderName?: string; leftPct: number }>
   >([]);
   const reactionIdRef = useRef(0);
 
-  const triggerReaction = (emoji: string) => {
+  const triggerReaction = (emoji: string, stickerUrl?: string) => {
     gameSoundFx.unlock();
     gameSoundFx.playReactionPop();
     const id = ++reactionIdRef.current;
     const leftPct = 18 + ((id * 19) % 64);
-    setFloatingReactions((prev) => [...prev.slice(-8), { id, emoji, leftPct }]);
+    const echoKey = stickerUrl ? `s:${stickerUrl}` : `e:${emoji.trim()}`;
+    localReactionEchoRef.current.push({ key: echoKey, at: Date.now() });
+    setFloatingReactions((prev) => [
+      ...prev.slice(-8),
+      { id, emoji, stickerUrl, senderName: currentUser.displayName, leftPct },
+    ]);
     window.setTimeout(() => {
       setFloatingReactions((prev) => prev.filter((item) => item.id !== id));
-    }, 1800);
+    }, stickerUrl ? 2400 : 1900);
+    if (onSendMatchChat) {
+      void onSendMatchChat(game.id, stickerUrl ? '' : emoji, stickerUrl);
+    }
   };
 
   const openPlayerProfile = (player: RoomGamePlayer) => {
@@ -1096,6 +1187,9 @@ export function GamePlayArenaOverlay({
     lastEvent?: string;
     pipTotals?: Record<string, number>;
     autoPlayByUid?: Record<string, boolean>;
+    phase?: 'playing' | 'round_summary';
+    roundSummaryEndsAt?: number;
+    pendingRoundWinnerUid?: string;
   };
   const myDominoHand = dominoSt.hands?.[currentUser.uid] ?? [];
   const isMyDominoAuto = Boolean(dominoSt.autoPlayByUid?.[currentUser.uid]);
@@ -1296,14 +1390,9 @@ export function GamePlayArenaOverlay({
     }
     setErrorMsg('');
     setRejectedDominoTileId(null);
-    if (sides.length === 1 || (dominoSt.leftEnd === null && dominoSt.rightEnd === null)) {
-      void runAction({ type: 'play_tile', tileId: tile.id, side: sides[0] });
-      setSelectedDominoTile(null);
-    } else {
-      // Fits both left and right ends — highlight both drop pads and show left/right quick buttons
-      gameSoundFx.playPieceSelect();
-      setSelectedDominoTile((prev) => (prev?.id === tile.id ? null : tile));
-    }
+    // Always select the tapped tile first so the player explicitly chooses where to place it on the board
+    gameSoundFx.playPieceSelect();
+    setSelectedDominoTile((prev) => (prev?.id === tile.id ? null : tile));
   };
 
   const handleUnoCardTap = (card: UnoCardItem) => {
@@ -1513,12 +1602,6 @@ export function GamePlayArenaOverlay({
                           {chosenGift && (
                             <span className="font-mono-num text-[11px] font-extrabold text-amber-200">
                               {(chosenGift.price * giftQty).toLocaleString('en-US')}
-                              {!currentUser.hasUnlimitedCoins && (
-                                <span className="mr-1.5 text-[10px] font-semibold text-slate-300">
-                                  · المتبقي:{' '}
-                                  {Math.max(0, currentUser.coins - chosenGift.price * giftQty).toLocaleString('en-US')}
-                                </span>
-                              )}
                             </span>
                           )}
                         </div>
@@ -1529,7 +1612,6 @@ export function GamePlayArenaOverlay({
                           onClick={() =>
                             void (async () => {
                               if (!chosenGift || !onSendMatchGift) return;
-                              const giftTotal = chosenGift.price * giftQty;
                               setProfileActionBusy(true);
                               const res = await onSendMatchGift(
                                 game.id,
@@ -1540,16 +1622,11 @@ export function GamePlayArenaOverlay({
                               );
                               setProfileActionBusy(false);
                               if (res.ok) {
-                                const remCoins =
-                                  typeof res.remainingCoins === 'number'
-                                    ? res.remainingCoins
-                                    : Math.max(0, currentUser.coins - giftTotal);
                                 setProfileFeedback({
                                   type: 'ok',
-                                  text: currentUser.hasUnlimitedCoins
-                                    ? `تم إرسال ${chosenGift.name} ×${giftQty} بنجاح! · الرصيد: ∞ بلا حدود`
-                                    : `تم إرسال ${chosenGift.name} ×${giftQty} (خُصم ${(res.deductedAmount ?? giftTotal).toLocaleString('en-US')}) · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`,
+                                  text: `تم إرسال ${chosenGift.name} بنجاح!`,
                                 });
+                                setSelectedProfilePlayer(null);
                               } else {
                                 setProfileFeedback({
                                   type: 'err',
@@ -1663,6 +1740,7 @@ export function GamePlayArenaOverlay({
           contextTitle={contextTitle}
           mySeat={mySeat}
           matchChatMessages={matchChatMessages}
+          latestChatPreview={chatOpen ? null : latestChatPreview}
           wsReady={wsReady}
           isSpectating={spectatorMode}
           agoraHasActiveSpeaker={agoraHasActiveSpeaker}
@@ -1687,6 +1765,35 @@ export function GamePlayArenaOverlay({
           }}
           onRequestExitOrForfeit={handleRequestExitOrForfeit}
         />
+
+        {/* Floating Reactions & Stickers Layer for Chess (synced across all players) */}
+        {floatingReactions.length > 0 && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-28 z-[84] h-48 overflow-hidden">
+            {floatingReactions.map((r) => (
+              <div
+                key={r.id}
+                style={{ left: `${r.leftPct}%` }}
+                className="animate-float-reaction absolute bottom-0 flex -translate-x-1/2 flex-col items-center"
+              >
+                {r.stickerUrl ? (
+                  <img
+                    src={r.stickerUrl}
+                    alt="ملصق"
+                    decoding="async"
+                    className="h-20 w-20 object-contain drop-shadow-[0_8px_18px_rgba(0,0,0,0.7)]"
+                  />
+                ) : (
+                  <span className="text-4xl drop-shadow-lg">{r.emoji}</span>
+                )}
+                {r.senderName && (
+                  <span className="rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap">
+                    {r.senderName}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Chess Promotion Chooser Modal (using carved gold/ivory or black/gold sprites) */}
         {pendingPromotionMove && (
@@ -2001,7 +2108,6 @@ export function GamePlayArenaOverlay({
                           onClick={() =>
                             void (async () => {
                               if (!chosenGift || !onSendMatchGift) return;
-                              const giftTotal = chosenGift.price * giftQty;
                               setProfileActionBusy(true);
                               const res = await onSendMatchGift(
                                 game.id,
@@ -2012,16 +2118,11 @@ export function GamePlayArenaOverlay({
                               );
                               setProfileActionBusy(false);
                               if (res.ok) {
-                                const remCoins =
-                                  typeof res.remainingCoins === 'number'
-                                    ? res.remainingCoins
-                                    : Math.max(0, currentUser.coins - giftTotal);
                                 setProfileFeedback({
                                   type: 'ok',
-                                  text: currentUser.hasUnlimitedCoins
-                                    ? `تم إرسال ${chosenGift.name} بنجاح! · الرصيد: ∞ بلا حدود`
-                                    : `تم إرسال ${chosenGift.name} (خُصم ${(res.deductedAmount ?? giftTotal).toLocaleString('en-US')}) · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`,
+                                  text: `تم إرسال ${chosenGift.name} بنجاح!`,
                                 });
+                                setSelectedProfilePlayer(null);
                               } else {
                                 setProfileFeedback({
                                   type: 'err',
@@ -2255,6 +2356,55 @@ export function GamePlayArenaOverlay({
                 ? `1 ضد 1 • ${subModeSuffix}`
                 : `${maxPlayers} لاعبين • ${subModeSuffix}`;
 
+          const isRoundSummary = dominoSt.phase === 'round_summary';
+          const latestRoundRec =
+            dominoSt.roundsHistory && dominoSt.roundsHistory.length > 0
+              ? dominoSt.roundsHistory[dominoSt.roundsHistory.length - 1]
+              : null;
+          const dominoRoundSummary =
+            isRoundSummary && latestRoundRec
+              ? {
+                  roundNumber: latestRoundRec.roundNumber,
+                  winnerUid: latestRoundRec.winnerUid,
+                  winnerName: latestRoundRec.winnerName,
+                  pointsAwarded: latestRoundRec.pointsAwarded,
+                  reason: latestRoundRec.reason,
+                  targetScore: activeTargetPoints,
+                  endsAt: dominoSt.roundSummaryEndsAt,
+                  players: orderedPlayers.map((p) => {
+                    const matchedProfile =
+                      p.uid === currentUser.uid
+                        ? currentUser
+                        : communityUsers.find((u) => u.uid === p.uid) ??
+                          friends.find((f) => f.uid === p.uid);
+                    const tiles =
+                      dominoSt.hands?.[p.uid] ??
+                      latestRoundRec.handsSnapshot?.[p.uid] ??
+                      [];
+                    const pipTotal =
+                      dominoSt.pipTotals?.[p.uid] ??
+                      latestRoundRec.pipTotals?.[p.uid] ??
+                      tiles.reduce((sum, t) => sum + t.a + t.b, 0);
+                    return {
+                      uid: p.uid,
+                      displayName: p.displayName,
+                      avatarUrl: p.avatarUrl,
+                      avatarFrame:
+                        p.uid === currentUser.uid
+                          ? currentUser.equippedAvatarFrame
+                          : matchedProfile?.equippedAvatarFrame ?? p.avatarFrame,
+                      remainingTiles: tiles,
+                      pipTotal,
+                      totalScore:
+                        roundScoresMap[p.uid] ??
+                        latestRoundRec.scoresSnapshot?.[p.uid] ??
+                        0,
+                      isWinner: p.uid === latestRoundRec.winnerUid,
+                    };
+                  }),
+                }
+              : null;
+
           return (
             <DominoBoardLuxury
               roomTitle="لعبة الدومنة"
@@ -2263,13 +2413,15 @@ export function GamePlayArenaOverlay({
               roundNumber={activeRoundNumber}
               targetScore={activeTargetPoints}
               scoreText={scoreSummaryText}
-              isMyTurn={isMyTurn}
+              isMyTurn={isMyTurn && !isRoundSummary}
               currentTurnLabel={
-                game.status === 'playing'
-                  ? isMyTurn
-                    ? 'دورك الآن'
-                    : `دور ${currentTurnPlayer?.displayName ?? 'المنافس'}`
-                  : 'بانتظار البدء'
+                isRoundSummary
+                  ? `نهاية الجولة ${activeRoundNumber}`
+                  : game.status === 'playing'
+                    ? isMyTurn
+                      ? 'دورك الآن'
+                      : `دور ${currentTurnPlayer?.displayName ?? 'المنافس'}`
+                    : 'بانتظار البدء'
               }
               hand={handTiles}
               chain={chainData}
@@ -2278,8 +2430,8 @@ export function GamePlayArenaOverlay({
                 right: (dominoSt.rightEnd ?? null) as PipValue | null,
               }}
               boneyardCount={dominoSt.boneyardCount ?? 0}
-              canDraw={isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) > 0}
-              canPass={isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) === 0}
+              canDraw={!isRoundSummary && isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) > 0}
+              canPass={!isRoundSummary && isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) === 0}
               busy={busy}
               amInGame={amInGame}
               isViewerForfeited={isViewerForfeited}
@@ -2298,6 +2450,7 @@ export function GamePlayArenaOverlay({
               reactionsOpen={snlReactionsOpen}
               chatOpen={chatOpen}
               unreadChatCount={unreadChatCount}
+              latestChatPreview={chatOpen ? null : latestChatPreview}
               hasChatHandler={Boolean(onSendMatchChat)}
               micActive={Boolean(mySeat && !mySeat.isMuted)}
               micEnabled={Boolean(onToggleMic)}
@@ -2342,6 +2495,8 @@ export function GamePlayArenaOverlay({
                   openPlayerGiftPicker(primaryDominoOpponent);
                 }
               }}
+              roundSummary={dominoRoundSummary}
+              onNextRound={() => void runAction({ type: 'next_round' })}
             />
           );
         })() : (
@@ -2375,17 +2530,31 @@ export function GamePlayArenaOverlay({
           </WebGLSafeBoundary>
         )}
 
-        {/* Floating Quick Reactions */}
+        {/* Floating Quick Reactions & Stickers (synced across all players) */}
         {floatingReactions.length > 0 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-36 z-30 h-44 overflow-hidden">
+          <div className="pointer-events-none absolute inset-x-0 bottom-36 z-40 h-48 overflow-hidden">
             {floatingReactions.map((r) => (
-              <span
+              <div
                 key={r.id}
                 style={{ left: `${r.leftPct}%` }}
-                className="animate-float-reaction absolute bottom-0 text-3xl drop-shadow-lg"
+                className="animate-float-reaction absolute bottom-0 flex -translate-x-1/2 flex-col items-center"
               >
-                {r.emoji}
-              </span>
+                {r.stickerUrl ? (
+                  <img
+                    src={r.stickerUrl}
+                    alt="ملصق"
+                    decoding="async"
+                    className="h-20 w-20 object-contain drop-shadow-[0_8px_18px_rgba(0,0,0,0.7)]"
+                  />
+                ) : (
+                  <span className="text-4xl drop-shadow-lg">{r.emoji}</span>
+                )}
+                {r.senderName && (
+                  <span className="rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap">
+                    {r.senderName}
+                  </span>
+                )}
+              </div>
             ))}
           </div>
         )}
@@ -2892,24 +3061,44 @@ export function GamePlayArenaOverlay({
                   )}
 
                   {onSendMatchChat && (
-                    <button
-                      type="button"
-                      onClick={() => setChatOpen((v) => !v)}
-                      data-testid="toggle-match-chat-btn"
-                      aria-label="دردشة المباراة"
-                      className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
-                        chatOpen
-                          ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
-                          : 'border-white/15 bg-white/10 text-slate-200 hover:bg-white/20'
-                      }`}
-                    >
-                      <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                      {unreadChatCount > 0 && (
-                        <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white">
-                          {unreadChatCount}
-                        </span>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setChatOpen((v) => !v)}
+                        data-testid="toggle-match-chat-btn"
+                        aria-label="دردشة المباراة"
+                        className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+                          chatOpen
+                            ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
+                            : 'border-white/15 bg-white/10 text-slate-200 hover:bg-white/20'
+                        }`}
+                      >
+                        <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                        {unreadChatCount > 0 && (
+                          <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white">
+                            {unreadChatCount}
+                          </span>
+                        )}
+                      </button>
+                      {latestChatPreview && !chatOpen && (
+                        <div
+                          key={latestChatPreview.id}
+                          dir="rtl"
+                          className="anim-chat-pill-in pointer-events-none absolute top-11 left-1/2 z-40 flex max-w-[180px] -translate-x-1/2 items-center gap-1.5 rounded-xl border border-amber-300/55 bg-[#1b0b36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
+                        >
+                          <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
+                          {latestChatPreview.stickerUrl ? (
+                            <img
+                              src={latestChatPreview.stickerUrl}
+                              alt="ملصق"
+                              className="h-5 w-5 shrink-0 object-contain"
+                            />
+                          ) : (
+                            <span className="truncate">{latestChatPreview.text}</span>
+                          )}
+                        </div>
                       )}
-                    </button>
+                    </div>
                   )}
 
                   <button
@@ -3828,23 +4017,34 @@ export function GamePlayArenaOverlay({
                             <p className="text-center text-[10px] font-extrabold text-amber-300">
                               تفصيل الجولات ({dominoSt.roundsHistory.length})
                             </p>
-                            {dominoSt.roundsHistory.map((r) => (
-                              <div
-                                key={r.roundNumber}
-                                className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px]"
-                              >
-                                <span className="font-bold text-purple-200">
-                                  جولة {r.roundNumber} ·{' '}
-                                  {r.reason === 'domino' ? 'إنهاء القطع' : 'إغلاق'}
-                                </span>
-                                <span className="truncate font-extrabold text-white">
-                                  {r.winnerName}
-                                </span>
-                                <span className="shrink-0 font-mono-num font-black text-amber-300">
-                                  +{r.pointsAwarded} ن
-                                </span>
-                              </div>
-                            ))}
+                            {dominoSt.roundsHistory.map((r) => {
+                              const remText = Object.entries(r.pipTotals ?? {})
+                                .filter(([uid]) => uid !== r.winnerUid)
+                                .map(([, pts]) => `${pts}`)
+                                .join(' + ');
+                              return (
+                                <div
+                                  key={r.roundNumber}
+                                  className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px]"
+                                >
+                                  <span className="font-bold text-purple-200">
+                                    جولة {r.roundNumber} ·{' '}
+                                    {r.reason === 'domino' ? 'إنهاء القطع' : 'إغلاق'}
+                                  </span>
+                                  <span className="truncate font-extrabold text-white">
+                                    {r.winnerName}
+                                    {remText ? (
+                                      <span className="mr-1 font-normal text-purple-200/75">
+                                        ({remText})
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <span className="shrink-0 font-mono-num font-black text-amber-300">
+                                    +{r.pointsAwarded} ن
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -3981,24 +4181,45 @@ export function GamePlayArenaOverlay({
                     </button>
 
                     {onSendMatchChat && (
-                      <button
-                        type="button"
-                        onClick={() => setChatOpen((v) => !v)}
-                        data-testid="toggle-match-chat-btn"
-                        aria-label="دردشة المباراة"
-                        className={`relative inline-flex h-11 w-11 items-center justify-center rounded-full border transition-all active:scale-95 ${
-                          chatOpen
-                            ? 'border-amber-200 bg-amber-400/25 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
-                            : 'border-amber-300/65 bg-gradient-to-b from-[#2f145c] to-[#170834] text-slate-100 shadow-[0_6px_16px_rgba(5,2,14,0.65)] hover:border-amber-200'
-                        }`}
-                      >
-                        <MessageCircle className="h-4.5 w-4.5" aria-hidden="true" />
-                        {unreadChatCount > 0 && (
-                          <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white">
-                            {unreadChatCount}
-                          </span>
+                      <div className="relative">
+                        {latestChatPreview && !chatOpen && (
+                          <div
+                            key={latestChatPreview.id}
+                            data-testid="snl-latest-chat-pill"
+                            dir="rtl"
+                            className="anim-chat-pill-in pointer-events-none absolute bottom-12 right-0 z-40 flex max-w-[190px] items-center gap-1.5 rounded-xl border border-amber-300/55 bg-[#1b0b36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
+                          >
+                            <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
+                            {latestChatPreview.stickerUrl ? (
+                              <img
+                                src={latestChatPreview.stickerUrl}
+                                alt="ملصق"
+                                className="h-5 w-5 shrink-0 object-contain"
+                              />
+                            ) : (
+                              <span className="truncate">{latestChatPreview.text}</span>
+                            )}
+                          </div>
                         )}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setChatOpen((v) => !v)}
+                          data-testid="toggle-match-chat-btn"
+                          aria-label="دردشة المباراة"
+                          className={`relative inline-flex h-11 w-11 items-center justify-center rounded-full border transition-all active:scale-95 ${
+                            chatOpen
+                              ? 'border-amber-200 bg-amber-400/25 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                              : 'border-amber-300/65 bg-gradient-to-b from-[#2f145c] to-[#170834] text-slate-100 shadow-[0_6px_16px_rgba(5,2,14,0.65)] hover:border-amber-200'
+                          }`}
+                        >
+                          <MessageCircle className="h-4.5 w-4.5" aria-hidden="true" />
+                          {unreadChatCount > 0 && (
+                            <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white">
+                              {unreadChatCount}
+                            </span>
+                          )}
+                        </button>
+                      </div>
                     )}
 
                     <button
@@ -4859,12 +5080,6 @@ export function GamePlayArenaOverlay({
                       {chosenGift && (
                         <span className="font-mono-num text-[11px] font-extrabold text-amber-200">
                           الإجمالي: {(chosenGift.price * giftQty).toLocaleString('en-US')}
-                          {!currentUser.hasUnlimitedCoins && (
-                            <span className="mr-1.5 text-[10px] font-semibold text-slate-300">
-                              · المتبقي:{' '}
-                              {Math.max(0, currentUser.coins - chosenGift.price * giftQty).toLocaleString('en-US')}
-                            </span>
-                          )}
                         </span>
                       )}
                     </div>
@@ -4876,7 +5091,6 @@ export function GamePlayArenaOverlay({
                         onClick={() =>
                           void (async () => {
                             if (!chosenGift || !onSendMatchGift) return;
-                            const giftTotal = chosenGift.price * giftQty;
                             setProfileActionBusy(true);
                             const res = await onSendMatchGift(
                               game.id,
@@ -4887,17 +5101,12 @@ export function GamePlayArenaOverlay({
                             );
                             setProfileActionBusy(false);
                             if (res.ok) {
-                              const remCoins =
-                                typeof res.remainingCoins === 'number'
-                                  ? res.remainingCoins
-                                  : Math.max(0, currentUser.coins - giftTotal);
                               setProfileFeedback({
                                 type: 'ok',
-                                text: currentUser.hasUnlimitedCoins
-                                  ? `تم إرسال ${chosenGift.name} ×${giftQty} بنجاح! · الرصيد: ∞ بلا حدود`
-                                  : `تم إرسال ${chosenGift.name} ×${giftQty} (خُصم ${(res.deductedAmount ?? giftTotal).toLocaleString('en-US')}) · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`,
+                                text: `تم إرسال ${chosenGift.name} بنجاح!`,
                               });
                               setProfileViewMode('profile');
+                              setSelectedProfilePlayer(null);
                             } else {
                               setProfileFeedback({
                                 type: 'err',

@@ -297,16 +297,8 @@ export function GiftDrawerModal({
           setErrorMsg(res.error || 'تعذر إرسال الإطار.');
           return;
         }
-        const remValue =
-          typeof res.remainingCoins === 'number'
-            ? res.remainingCoins
-            : Math.max(0, currentUserCoins - totalCost);
-        const deductedValue =
-          typeof res.deductedAmount === 'number' ? res.deductedAmount : totalCost;
         setSuccessMsg(
-          currentUserHasUnlimitedCoins
-            ? `تم إهداء إطار ${selectedFrame.name} لمدة 3 دقائق · رصيد المالك: ∞ بلا حدود`
-            : `تم إهداء إطار ${selectedFrame.name} (3 د) · خصم ${deductedValue.toLocaleString('en-US')} · المتبقي: ${remValue.toLocaleString('en-US')}`
+          `تم إهداء إطار ${selectedFrame.name} لمدة 3 دقائق`
         );
         onClose();
         return;
@@ -323,22 +315,8 @@ export function GiftDrawerModal({
         setErrorMsg(res.error || 'تعذر إرسال الهدية.');
         return;
       }
-      const remValue =
-        typeof res.remainingCoins === 'number'
-          ? res.remainingCoins
-          : Math.max(0, currentUserCoins - totalCost);
-      const deductedValue =
-        typeof res.deductedAmount === 'number' ? res.deductedAmount : totalCost;
-      setSuccessMsg(
-        currentUserHasUnlimitedCoins
-          ? `تم إرسال ${selectedGift.name} ×${quantity} · رصيد المالك: ∞ بلا حدود`
-          : `تم خصم ${deductedValue.toLocaleString('en-US')} عملة · المتبقي: ${remValue.toLocaleString('en-US')} عملة`
-      );
-      if (resolvedConfig.displayMode === 'combo_banner' && !isAllSpeakers) {
-        setComboBurstCount((c) => c + quantity);
-        return;
-      }
       setComboBurstCount(0);
+      setSuccessMsg(`تم إرسال ${selectedGift.name}`);
       onClose();
     } finally {
       setSending(false);
@@ -781,23 +759,19 @@ export function GiftDrawerModal({
           </p>
         )}
 
-        {/* Live post-deduction balance preview & equal 3-way split note */}
+        {/* Equal 3-way split note (no deduction breakdown preview) */}
         <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-amber-300/15 bg-[#150a2c]/85 px-2.5 py-1.5 text-[10px]">
           <span className="truncate text-slate-300">
             تقسيم متساوٍ ÷3: المستلم · صاحب الغرفة · الإدارة
           </span>
-          <span
-            data-testid="gift-remaining-preview"
-            className={`shrink-0 font-mono-num font-extrabold ${
-              canAfford ? 'text-amber-200' : 'text-rose-300'
-            }`}
-          >
-            {currentUserHasUnlimitedCoins
-              ? 'المتبقي: ∞ بلا حدود'
-              : canAfford
-                ? `المتبقي بعد الإرسال: ${(remainingAfterSend ?? 0).toLocaleString('en-US')}`
-                : 'الرصيد غير كافٍ'}
-          </span>
+          {!canAfford && (
+            <span
+              data-testid="gift-remaining-preview"
+              className="shrink-0 font-extrabold text-rose-300"
+            >
+              الرصيد غير كافٍ
+            </span>
+          )}
         </div>
 
         {/* Row 4: Sleek 3-Button Footer */}

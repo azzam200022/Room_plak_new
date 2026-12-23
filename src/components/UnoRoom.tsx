@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import type { GameChatMessage, RoomGameState, RoomSeat, UserProfile } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
+import { AnimatedAvatarFrameOverlay, isEmojiOnlyReaction } from './CosmeticVisuals';
 import {
   arrangePlayersAroundUnoTable,
   canPlayCardInTurn,
@@ -584,15 +585,18 @@ function OpponentPortrait({
           </div>
         </div>
 
-        {hasCustomFrame && equippedFrame!.frameImageUrl ? (
-          <img
-            src={equippedFrame!.frameImageUrl}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            draggable={false}
-            className="pointer-events-none absolute left-1/2 top-[54%] z-10 h-[68px] w-[68px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
-          />
+        {hasCustomFrame &&
+        (equippedFrame!.frameImageUrl ||
+          equippedFrame!.frameVideoUrl ||
+          equippedFrame!.frameAnimation) ? (
+          <div className="pointer-events-none absolute left-1/2 top-[54%] z-10 h-[50px] w-[50px] -translate-x-1/2 -translate-y-1/2">
+            <AnimatedAvatarFrameOverlay
+              frameItem={equippedFrame}
+              sizePercent={136}
+              centerClass="left-1/2 top-1/2"
+              zIndexClass="z-10"
+            />
+          </div>
         ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
           <img
             src={UNO_UI_V3_ASSETS.frameCrown}
@@ -741,15 +745,18 @@ function SelfCrownPortrait({
           </div>
         </div>
 
-        {hasCustomFrame && equippedFrame!.frameImageUrl ? (
-          <img
-            src={equippedFrame!.frameImageUrl}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            draggable={false}
-            className="pointer-events-none absolute left-1/2 top-[56%] z-10 h-[76px] w-[76px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
-          />
+        {hasCustomFrame &&
+        (equippedFrame!.frameImageUrl ||
+          equippedFrame!.frameVideoUrl ||
+          equippedFrame!.frameAnimation) ? (
+          <div className="pointer-events-none absolute left-1/2 top-[56%] z-10 h-[56px] w-[56px] -translate-x-1/2 -translate-y-1/2">
+            <AnimatedAvatarFrameOverlay
+              frameItem={equippedFrame}
+              sizePercent={136}
+              centerClass="left-1/2 top-1/2"
+              zIndexClass="z-10"
+            />
+          </div>
         ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
           <img
             src={UNO_UI_V3_ASSETS.frameCrown}
@@ -854,6 +861,7 @@ export function UnoRoom({
   const [showChatStickers, setShowChatStickers] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [latestChatPreview, setLatestChatPreview] = useState<GameChatMessage | null>(null);
   const [flyingCards, setFlyingCards] = useState<FlyingDrawnCard[]>([]);
   const [newlyDrawnCardIds, setNewlyDrawnCardIds] = useState<Record<string, true>>({});
   const [drawPilePulse, setDrawPilePulse] = useState(false);
@@ -869,6 +877,10 @@ export function UnoRoom({
   const prevHandIdsRef = useRef<Set<string> | null>(null);
   const prevOpponentCountsRef = useRef<Record<string, number> | null>(null);
   const drawAnimTimersRef = useRef<number[]>([]);
+  const seenChatIdsRef = useRef<Set<string>>(new Set());
+  const chatInitGameRef = useRef<string | null>(null);
+  const latestChatTimerRef = useRef<number | null>(null);
+  const localEchoQueueRef = useRef<Array<{ key: string; at: number }>>([]);
 
   const shuffledForGameIdRef = useRef<string | null>(null);
   const timerTickPlayedRef = useRef<boolean>(false);
@@ -901,8 +913,85 @@ export function UnoRoom({
       reactionTimersRef.current = [];
       drawAnimTimersRef.current.forEach((t) => window.clearTimeout(t));
       drawAnimTimersRef.current = [];
+      if (latestChatTimerRef.current) {
+        window.clearTimeout(latestChatTimerRef.current);
+        latestChatTimerRef.current = null;
+      }
     };
   }, []);
+
+  // مزامنة الملصقات والإيموجي على شاشة جميع اللاعبين + عرض آخر رسالة فقط فوق زر الدردشة
+  useEffect(() => {
+    if (chatInitGameRef.current !== game.id) {
+      chatInitGameRef.current = game.id;
+      seenChatIdsRef.current.clear();
+      localEchoQueueRef.current = [];
+      for (const m of matchChatMessages) {
+        seenChatIdsRef.current.add(m.id);
+      }
+      setLatestChatPreview(null);
+      return;
+    }
+
+    const now = Date.now();
+    localEchoQueueRef.current = localEchoQueueRef.current.filter((e) => now - e.at < 8000);
+
+    let newestMsg: GameChatMessage | null = null;
+    for (const msg of matchChatMessages) {
+      if (seenChatIdsRef.current.has(msg.id)) continue;
+      seenChatIdsRef.current.add(msg.id);
+      newestMsg = msg;
+
+      const isSticker = Boolean(msg.stickerUrl);
+      const isEmoji = !isSticker && isEmojiOnlyReaction(msg.text);
+      if (isSticker || isEmoji) {
+        const echoKey = isSticker ? `s:${msg.stickerUrl}` : `e:${msg.text.trim()}`;
+        const echoIdx =
+          msg.senderUid === currentUser.uid
+            ? localEchoQueueRef.current.findIndex((e) => e.key === echoKey)
+            : -1;
+        if (echoIdx >= 0) {
+          localEchoQueueRef.current.splice(echoIdx, 1);
+        } else {
+          const id = `rx_srv_${msg.id}`;
+          const offsetX = Math.round((Math.random() - 0.5) * 140);
+          setReactions((prev) => [
+            ...prev.slice(-8),
+            {
+              id,
+              emoji: isSticker ? 'ملصق' : msg.text.trim(),
+              stickerUrl: msg.stickerUrl,
+              senderName: msg.senderName,
+              offsetX,
+            },
+          ]);
+          const timer = window.setTimeout(() => {
+            setReactions((prev) => prev.filter((r) => r.id !== id));
+          }, isSticker ? 2400 : 1900);
+          reactionTimersRef.current.push(timer);
+        }
+      }
+    }
+
+    if (newestMsg && !showChat) {
+      setLatestChatPreview(newestMsg);
+      if (latestChatTimerRef.current) window.clearTimeout(latestChatTimerRef.current);
+      latestChatTimerRef.current = window.setTimeout(() => {
+        setLatestChatPreview(null);
+        latestChatTimerRef.current = null;
+      }, 5000);
+    }
+  }, [matchChatMessages, game.id, currentUser.uid, showChat]);
+
+  useEffect(() => {
+    if (showChat) {
+      setLatestChatPreview(null);
+      if (latestChatTimerRef.current) {
+        window.clearTimeout(latestChatTimerRef.current);
+        latestChatTimerRef.current = null;
+      }
+    }
+  }, [showChat]);
 
   // تشغيل صوت خلط الأوراق مرة واحدة فقط لكل جولة جديدة (بدون إزعاج المايك)
   useEffect(() => {
@@ -1053,6 +1142,7 @@ export function UnoRoom({
 
   const handleSendReaction = (emoji: string) => {
     setShowEmojis(false);
+    localEchoQueueRef.current.push({ key: `e:${emoji.trim()}`, at: Date.now() });
     const id = `rx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     const offsetX = Math.round((Math.random() - 0.5) * 140);
     setReactions((prev) => [
@@ -1061,7 +1151,7 @@ export function UnoRoom({
     ]);
     const timer = window.setTimeout(() => {
       setReactions((prev) => prev.filter((r) => r.id !== id));
-    }, 1800);
+    }, 1900);
     reactionTimersRef.current.push(timer);
     if (onSendMatchChat) {
       void onSendMatchChat(game.id, emoji);
@@ -1071,6 +1161,7 @@ export function UnoRoom({
   const handleSendSticker = (stickerUrl: string) => {
     setShowEmojis(false);
     setShowChatStickers(false);
+    localEchoQueueRef.current.push({ key: `s:${stickerUrl}`, at: Date.now() });
     const id = `rx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     const offsetX = Math.round((Math.random() - 0.5) * 120);
     setReactions((prev) => [
@@ -1079,7 +1170,7 @@ export function UnoRoom({
     ]);
     const timer = window.setTimeout(() => {
       setReactions((prev) => prev.filter((r) => r.id !== id));
-    }, 2200);
+    }, 2400);
     reactionTimersRef.current.push(timer);
     if (onSendMatchChat) {
       void onSendMatchChat(game.id, '', stickerUrl);
@@ -1871,26 +1962,47 @@ export function UnoRoom({
           dir="ltr"
           className="absolute right-2.5 bottom-[max(0.45rem,env(safe-area-inset-bottom))] z-30 flex items-center gap-1.5"
         >
-          {/* زر الدردشة */}
-          <button
-            type="button"
-            data-testid="uno-dock-chat-btn"
-            onClick={() => {
-              setShowEmojis(false);
-              setShowChat((v) => !v);
-            }}
-            aria-label="فتح الدردشة والهدايا"
-            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
-          >
-            <img
-              src={UNO_UI_V4_DOCK.chat}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              draggable={false}
-              className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
-            />
-          </button>
+          {/* زر الدردشة مع عرض آخر رسالة فقط فوق الزر */}
+          <div className="relative">
+            {latestChatPreview && !showChat && (
+              <div
+                key={latestChatPreview.id}
+                data-testid="uno-latest-chat-pill"
+                dir="rtl"
+                className="anim-chat-pill-in pointer-events-none absolute bottom-[52px] right-0 z-40 flex max-w-[195px] items-center gap-1.5 rounded-xl border border-amber-300/60 bg-[#1a0a36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.78)]"
+              >
+                <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
+                {latestChatPreview.stickerUrl ? (
+                  <img
+                    src={latestChatPreview.stickerUrl}
+                    alt="ملصق"
+                    className="h-5 w-5 shrink-0 object-contain"
+                  />
+                ) : (
+                  <span className="truncate">{latestChatPreview.text}</span>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              data-testid="uno-dock-chat-btn"
+              onClick={() => {
+                setShowEmojis(false);
+                setShowChat((v) => !v);
+              }}
+              aria-label="فتح الدردشة والهدايا"
+              className="flex h-[46px] w-[46px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
+            >
+              <img
+                src={UNO_UI_V4_DOCK.chat}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+              />
+            </button>
+          </div>
 
           {/* زر المايك (دائري مطابق تماماً للتصميم المرفق) */}
           <button

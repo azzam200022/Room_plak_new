@@ -217,8 +217,11 @@ export function pickBotAction(
   switch (game.gameType) {
     case 'chess':
       return pickChessBotMove(game.state as unknown as ChessState);
-    case 'domino':
-      return pickDominoBotMove(game.state as unknown as DominoState, botUid);
+    case 'domino': {
+      const dst = game.state as unknown as DominoState;
+      if (dst.phase === 'round_summary') return null;
+      return pickDominoBotMove(dst, botUid);
+    }
     case 'snakes_ladders':
       return { type: 'roll' };
     case 'uno':

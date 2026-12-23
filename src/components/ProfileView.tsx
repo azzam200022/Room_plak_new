@@ -35,7 +35,7 @@ import type {
 } from '../types';
 import { GIFT_CATALOG } from '../data/seedData';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
-import { UserVerifyBadge } from './CosmeticVisuals';
+import { AnimatedAvatarFrameOverlay, UserVerifyBadge } from './CosmeticVisuals';
 import { GiftSvg } from './GiftArtwork';
 import {
   hasUserUnlimitedCoins,
@@ -305,17 +305,12 @@ export function ProfileView({
 
   return (
     <div className="space-y-3.5 pb-4" data-testid="profile-view">
-      {/* 1. Royal Purple & Gold Identity Card (matching reference design) */}
+      {/* 1. Royal Purple & Gold Identity Card (single clean border, no nested square) */}
       <section className="royal-room-sheen relative overflow-hidden rounded-[26px] border border-[#e3b857]/75 bg-[linear-gradient(155deg,#351464_0%,#210a44_55%,#14062b_100%)] p-4 shadow-[0_18px_40px_-14px_rgba(4,1,12,0.92),0_0_24px_-8px_rgba(245,196,81,0.35),inset_0_1px_0_rgba(255,235,175,0.28)]">
-        {/* Ornate Double Filigree Gold Border & Corners */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-[6px] rounded-[20px] border border-[#d7a948]/35"
-        />
-        <FiligreeCorner className="top-1 right-1 scale-x-[-1]" />
-        <FiligreeCorner className="top-1 left-1" />
-        <FiligreeCorner className="bottom-1 right-1 scale-[-1]" />
-        <FiligreeCorner className="bottom-1 left-1 scale-y-[-1]" />
+        <FiligreeCorner className="top-1.5 right-1.5 scale-x-[-1]" />
+        <FiligreeCorner className="top-1.5 left-1.5" />
+        <FiligreeCorner className="bottom-1.5 right-1.5 scale-[-1]" />
+        <FiligreeCorner className="bottom-1.5 left-1.5 scale-y-[-1]" />
 
         {/* Subtle royal top-left edit button */}
         <button
@@ -393,15 +388,18 @@ export function ProfileView({
                   )}
                 </div>
               </div>
-              {equippedFrame?.category === 'avatar_frame' && equippedFrame.frameImageUrl ? (
-                <img
-                  src={equippedFrame.frameImageUrl}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  decoding="async"
-                  className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-[82px] w-[82px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
-                />
+              {equippedFrame?.category === 'avatar_frame' &&
+              (equippedFrame.frameImageUrl ||
+                equippedFrame.frameVideoUrl ||
+                equippedFrame.frameAnimation) ? (
+                <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2">
+                  <AnimatedAvatarFrameOverlay
+                    frameItem={equippedFrame}
+                    sizePercent={132}
+                    centerClass="left-1/2 top-1/2"
+                    zIndexClass="z-10"
+                  />
+                </div>
               ) : equippedFrame?.category === 'avatar_frame' && equippedFrame.ringCss ? null : (
                 <img
                   src="/assets/uno/ui_v3/frame_crown_v3.png"
