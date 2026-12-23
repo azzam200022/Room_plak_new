@@ -580,3 +580,83 @@ export interface GameChatMessage {
   type: 'chat' | 'gift' | 'system';
   createdAt: number;
 }
+
+export type RoomEventType = 'wheel' | 'boxes';
+
+export type RoomWheelMode = 'elimination_4' | 'free_draw';
+
+export interface WheelParticipant {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  avatarFrame?: string;
+  eliminated: boolean;
+  eliminatedOrder?: number;
+  joinedAt: number;
+}
+
+export interface RoomWheelEvent {
+  type: 'wheel';
+  wheelMode: RoomWheelMode;
+  id: string;
+  roomId: string;
+  hostUid: string;
+  hostName: string;
+  status: 'waiting' | 'playing' | 'finished';
+  maxPlayers: number;
+  fundingMode: 'host_prize' | 'entry_fee' | 'free';
+  amountPerUnit: number;
+  prizePool: number;
+  appCommissionRate?: number;
+  hostShareRate?: number;
+  appFee?: number;
+  hostFee?: number;
+  winnerPrize?: number;
+  isAutoSpinning?: boolean;
+  participants: WheelParticipant[];
+  round: number;
+  spinSeq: number;
+  lastEliminatedUid?: string;
+  lastEliminatedName?: string;
+  runnerUpUid?: string;
+  runnerUpName?: string;
+  runnerUpAvatar?: string;
+  winnerUid?: string;
+  winnerName?: string;
+  winnerAvatar?: string;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt?: number;
+}
+
+export interface MysteryBoxItem {
+  index: number;
+  opened: boolean;
+  hasGift?: boolean;
+  openedAt?: number;
+}
+
+export interface RoomBoxesEvent {
+  type: 'boxes';
+  id: string;
+  roomId: string;
+  hostUid: string;
+  hostName: string;
+  status: 'playing' | 'finished';
+  totalBoxes: number;
+  giftId: string;
+  giftName: string;
+  giftPrice: number;
+  giftImageUrl?: string;
+  recipientUid?: string;
+  recipientName?: string;
+  boxes: MysteryBoxItem[];
+  winningBoxIndex?: number;
+  giftDelivered: boolean;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt?: number;
+}
+
+export type RoomEventState = RoomWheelEvent | RoomBoxesEvent;
+

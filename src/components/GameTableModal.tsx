@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Gamepad2, Loader2, Users, X } from 'lucide-react';
+import { Eye, Gamepad2, Loader2, Play, Users, X } from 'lucide-react';
 import { gameSoundFx } from '../three/soundFx';
 import type {
   DominoMatchMode,
@@ -14,6 +14,13 @@ import type {
 import { GameEmblemSvg } from './GameEmblemSvg';
 import { GamePlayArenaOverlay } from './GamePlayArenaOverlay';
 
+export interface OngoingRoomMatchItem {
+  game: RoomGameState;
+  roomId: string;
+  roomTitle: string;
+  spectatorCount: number;
+}
+
 interface GameTableModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -23,6 +30,10 @@ interface GameTableModalProps {
   mySeat: RoomSeat | null;
   onToggleMute: () => void;
   activeGame: RoomGameState | null;
+  viewMode?: 'arena' | 'lobby';
+  ongoingRoomGames?: OngoingRoomMatchItem[];
+  onWatchActiveGame?: () => void;
+  onSpectateRoomGame?: (gameId: string) => void;
   communityUsers?: UserProfile[];
   friendships?: FriendshipRecord[];
   giftCatalog?: GiftItem[];
@@ -106,11 +117,16 @@ const ROOM_3D_GAMES: Array<{
 export function GameTableModal({
   isOpen,
   onClose,
+  roomId,
   roomTitle,
   currentUser,
   mySeat,
   onToggleMute,
   activeGame,
+  viewMode = 'arena',
+  ongoingRoomGames = [],
+  onWatchActiveGame,
+  onSpectateRoomGame,
   communityUsers = [],
   friendships = [],
   giftCatalog = [],
@@ -140,7 +156,7 @@ export function GameTableModal({
 
   if (!isOpen) return null;
 
-  if (activeGame) {
+  if (activeGame && viewMode === 'arena') {
     return (
       <GamePlayArenaOverlay
         game={activeGame}
@@ -209,6 +225,109 @@ export function GameTableModal({
           <p className="mt-3 rounded-2xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
             {errorMsg}
           </p>
+        )}
+
+        {/* Ongoing Matches Section (return to watch current room game or other live room matches) */}
+        {((activeGame && activeGame.status !== 'finished') || ongoingRoomGames.length > 0) && (
+          <section
+            data-testid="room-modal-ongoing-matches"
+            className="mt-3 space-y-2 rounded-2xl border border-sky-400/30 bg-[#140a2b]/92 p-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-black text-sky-200">
+                <Eye className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                <span>مباريات جارية</span>
+              </h3>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
+                <span>مباشر</span>
+              </span>
+            </div>
+
+            {activeGame && activeGame.status !== 'finished' && (() => {
+              const title =
+                ROOM_3D_GAMES.find((g) => g.type === activeGame.gameType)?.title ?? 'لعبة 3D';
+              const amInGame = activeGame.players.some((p) => p.uid === currentUser.uid);
+              const maxSeats = activeGame.gameType === 'chess' ? 2 : (activeGame.maxPlayers ?? 4);
+              return (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300/35 bg-gradient-to-l from-[#26114d]/95 to-[#1a0b38]/95 p-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <GameEmblemSvg type={activeGame.gameType} className="h-9 w-9 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-black text-amber-100">{title}</p>
+                      <p className="mt-0.5 text-[10.5px] text-purple-200/85">
+                        داخل هذه الغرفة ·{' '}
+                        <span className="font-mono-num">
+                          {activeGame.players.length}/{maxSeats}
+                        </span>{' '}
+                        لاعبين
+                        {spectatorCount > 0 ? ` · ${spectatorCount} مشاهد` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="room-modal-watch-active-btn"
+                    onClick={() => {
+                      gameSoundFx.unlock();
+                      gameSoundFx.playUiTap();
+                      onWatchActiveGame?.();
+                    }}
+                    className="luxe-gold-btn inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl px-3 text-[11px] font-black"
+                  >
+                    {amInGame ? (
+                      <>
+                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>عودة للعب</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>مشاهدة الآن</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })()}
+
+            {ongoingRoomGames
+              .filter((item) => item.roomId !== roomId && item.game.id !== activeGame?.id)
+              .slice(0, 3)
+              .map((item) => {
+                const title =
+                  ROOM_3D_GAMES.find((g) => g.type === item.game.gameType)?.title ?? 'لعبة 3D';
+                return (
+                  <div
+                    key={item.game.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <GameEmblemSvg type={item.game.gameType} className="h-8 w-8 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="truncate text-[11.5px] font-extrabold text-white">{title}</p>
+                        <p className="truncate text-[10px] text-slate-300">
+                          {item.roomTitle} · {item.game.players.length} لاعبين
+                          {item.spectatorCount > 0 ? ` · ${item.spectatorCount} مشاهد` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameSoundFx.unlock();
+                        gameSoundFx.playUiTap();
+                        onSpectateRoomGame?.(item.game.id);
+                      }}
+                      className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg border border-sky-300/40 bg-sky-500/20 px-2.5 text-[10.5px] font-extrabold text-sky-100 hover:bg-sky-500/35"
+                    >
+                      <Eye className="h-3 w-3 text-sky-300" aria-hidden="true" />
+                      <span>مشاهدة</span>
+                    </button>
+                  </div>
+                );
+              })}
+          </section>
         )}
 
         <div className="mt-3.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/25 bg-[#150d2d]/90 px-3 py-2">
@@ -297,11 +416,12 @@ export function GameTableModal({
         <div className="mt-3 grid grid-cols-1 gap-2.5">
           {ROOM_3D_GAMES.map((card) => {
             const effectiveMax: 2 | 4 = card.type === 'chess' ? 2 : selectedMaxPlayers;
+            const roomTableLocked = Boolean(activeGame && activeGame.status !== 'finished');
             return (
               <button
                 key={card.type}
                 type="button"
-                disabled={busy}
+                disabled={busy || roomTableLocked}
                 data-testid={`room-launch-game-${card.type}`}
                 onClick={() =>
                   void (async () => {
@@ -337,7 +457,13 @@ export function GameTableModal({
                     {card.type === 'chess' ? 'لاعبان (2)' : effectiveMax === 4 ? '4 لاعبين' : 'لاعبان (2)'}
                   </span>
                   <span className="whitespace-nowrap text-[11px] font-extrabold text-violet-300">
-                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'فتح الطاولة'}
+                    {busy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : roomTableLocked ? (
+                      'طاولة جارية'
+                    ) : (
+                      'فتح الطاولة'
+                    )}
                   </span>
                 </div>
               </button>

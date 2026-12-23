@@ -23,12 +23,20 @@ import {
   type HubGameMeta,
 } from './GameDetailsModal';
 
+interface GamesHubOngoingRoomMatch {
+  game: RoomGameState;
+  roomId: string;
+  roomTitle: string;
+  spectatorCount: number;
+}
+
 interface GamesHubViewProps {
   currentUser: UserProfile;
   friends: UserProfile[];
   myOnlineGames: RoomGameState[];
   openOnlineGames: RoomGameState[];
   friendGames?: RoomGameState[];
+  ongoingRoomGames?: GamesHubOngoingRoomMatch[];
   onlineInvites: OnlineGameInvite[];
   onMatchmake: (
     gameType: RoomGameType,
@@ -146,6 +154,7 @@ export function GamesHubView({
   myOnlineGames,
   openOnlineGames,
   friendGames = [],
+  ongoingRoomGames = [],
   onlineInvites,
   onMatchmake,
   onStartPractice,
@@ -178,7 +187,12 @@ export function GamesHubView({
       uno: 0,
     };
     const seen = new Set<string>();
-    for (const g of [...myOnlineGames, ...openOnlineGames, ...friendGames]) {
+    for (const g of [
+      ...myOnlineGames,
+      ...openOnlineGames,
+      ...friendGames,
+      ...ongoingRoomGames.map((r) => r.game),
+    ]) {
       if (seen.has(g.id)) continue;
       seen.add(g.id);
       if (g.gameType in counts) {
@@ -186,7 +200,7 @@ export function GamesHubView({
       }
     }
     return counts;
-  }, [myOnlineGames, openOnlineGames, friendGames]);
+  }, [myOnlineGames, openOnlineGames, friendGames, ongoingRoomGames]);
 
   const selectedGame = useMemo(
     () => HUB_GAMES.find((g) => g.type === selectedGameType) ?? null,
@@ -223,6 +237,7 @@ export function GamesHubView({
   const hasSecondarySections =
     incomingInvites.length > 0 ||
     myOnlineGames.length > 0 ||
+    ongoingRoomGames.length > 0 ||
     openOnlineGames.length > 0 ||
     (friendGames.length > 0 && Boolean(onSpectateGame));
 
@@ -470,6 +485,86 @@ export function GamesHubView({
               </button>
             </div>
           ))}
+        </section>
+      )}
+
+      {/* Ongoing Room Matches (مباريات جارية) */}
+      {ongoingRoomGames.length > 0 && onSpectateGame && (
+        <section className="space-y-2" data-testid="ongoing-room-matches-section">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+              <Eye className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+              <span>مباريات جارية ({ongoingRoomGames.length})</span>
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
+              <span>مباشر</span>
+            </span>
+          </div>
+          {ongoingRoomGames.map(({ game, roomTitle, spectatorCount }) => {
+            const amInGame = game.players.some((p) => p.uid === currentUser.uid);
+            return (
+              <div
+                key={game.id}
+                data-testid={`ongoing-room-match-${game.id}`}
+                className="studio-card flex items-center justify-between gap-3 rounded-2xl border border-amber-300/35 p-3"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex -space-x-2 space-x-reverse shrink-0">
+                    {game.players.slice(0, 3).map((p) => (
+                      <span
+                        key={p.uid}
+                        className="inline-flex rounded-full ring-1 ring-amber-300/45"
+                      >
+                        <Avatar
+                          src={p.avatarUrl}
+                          name={p.displayName}
+                          size="xs"
+                          avatarFrameId={p.avatarFrame}
+                        />
+                      </span>
+                    ))}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-extrabold text-white">
+                      {getGameTitle(game.gameType)} · {roomTitle}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-300">
+                      <span className="font-mono-num">{game.players.length}</span> لاعبين ·{' '}
+                      {game.status === 'playing' ? 'مباشرة الآن' : 'في الانتظار'}
+                      {spectatorCount > 0 ? ` · ${spectatorCount} مشاهد` : ''}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyKey === `watch_room_${game.id}`}
+                  data-testid={`watch-ongoing-room-game-${game.id}`}
+                  onClick={() =>
+                    void (async () => {
+                      setBusyKey(`watch_room_${game.id}`);
+                      await onSpectateGame(game.id);
+                      setBusyKey(null);
+                    })()
+                  }
+                  className={
+                    amInGame
+                      ? 'luxe-gold-btn inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-extrabold'
+                      : 'inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-amber-300/45 bg-amber-500/20 px-3 text-xs font-extrabold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50'
+                  }
+                >
+                  {busyKey === `watch_room_${game.id}` ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : amInGame ? (
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  )}
+                  <span>{amInGame ? 'عودة للعب' : 'مشاهدة'}</span>
+                </button>
+              </div>
+            );
+          })}
         </section>
       )}
 

@@ -1664,6 +1664,177 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
   });
 
+  // ==================== In-Room Events (Wheel & Mystery Boxes) ====================
+  const wheelAutoTimersByRoom = new Map<string, NodeJS.Timeout>();
+  const clearWheelAutoTimer = (roomId: string) => {
+    const existing = wheelAutoTimersByRoom.get(roomId);
+    if (existing) {
+      clearTimeout(existing);
+      wheelAutoTimersByRoom.delete(roomId);
+    }
+  };
+
+  const syncEventWallets = (uids?: string[]) => {
+    for (const targetUid of new Set(uids ?? [])) {
+      const boot = sawtnaStore.getBootstrap(targetUid);
+      sendToUid(targetUid, {
+        type: 'wallet:sync',
+        coins: boot.currentUser.coins,
+        transactions: boot.walletTransactions.slice(0, 60),
+      });
+    }
+  };
+
+  const scheduleNextAutoWheelSpin = (roomId: string, delayMs = 5200) => {
+    clearWheelAutoTimer(roomId);
+    const timer = setTimeout(() => {
+      wheelAutoTimersByRoom.delete(roomId);
+      const current = sawtnaStore.getActiveEventForRoom(roomId);
+      if (!current || current.type !== 'wheel' || current.wheelMode !== 'elimination_4') return;
+      if (current.status === 'finished') return;
+      const alive = current.participants.filter((p) => !p.eliminated);
+      if (alive.length < 2) return;
+      const res = sawtnaStore.spinWheelEvent(roomId, current.hostUid, { systemAuto: true });
+      if (!res.ok || !res.event) return;
+      broadcastToRoom(roomId, { type: 'event:state', roomId, event: res.event });
+      if (res.roomMessage) {
+        broadcastToRoom(roomId, { type: 'chat:message', roomId, message: res.roomMessage });
+      }
+      syncEventWallets(res.syncedUids);
+      if (res.shouldScheduleNext) {
+        scheduleNextAutoWheelSpin(roomId, 5200);
+      }
+    }, delayMs);
+    wheelAutoTimersByRoom.set(roomId, timer);
+  };
+
+  app.post('/api/rooms/:id/events/create', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    clearWheelAutoTimer(roomId);
+    const result = sawtnaStore.createRoomEvent(roomId, uid, {
+      type: req.body?.type,
+      wheelMode: req.body?.wheelMode,
+      fundingMode: req.body?.fundingMode,
+      amount: req.body?.amount,
+      freeEntries: req.body?.freeEntries,
+      totalBoxes: req.body?.totalBoxes,
+      giftId: req.body?.giftId,
+      recipientUid: req.body?.recipientUid,
+    });
+    if (!result.ok || !result.event) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastToRoom(roomId, { type: 'event:state', roomId, event: result.event });
+    if (result.roomMessage) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: result.roomMessage });
+    }
+    syncEventWallets(result.syncedUids);
+    res.json({ ok: true, event: result.event });
+  });
+
+  app.post('/api/rooms/:id/events/join', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    const result = sawtnaStore.joinWheelEvent(roomId, uid);
+    if (!result.ok || !result.event) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastToRoom(roomId, { type: 'event:state', roomId, event: result.event });
+    if (result.roomMessage) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: result.roomMessage });
+    }
+    syncEventWallets(result.syncedUids);
+    // When 4th player joins elimination_4, automatically begin the 3-spin elimination sequence!
+    if (
+      result.event.type === 'wheel' &&
+      result.event.wheelMode === 'elimination_4' &&
+      result.event.status === 'playing' &&
+      result.event.participants.length === 4 &&
+      result.event.round === 0
+    ) {
+      scheduleNextAutoWheelSpin(roomId, 1100);
+    }
+    res.json({ ok: true, event: result.event });
+  });
+
+  app.post('/api/rooms/:id/events/spin', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    clearWheelAutoTimer(roomId);
+    const result = sawtnaStore.spinWheelEvent(roomId, uid);
+    if (!result.ok || !result.event) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastToRoom(roomId, { type: 'event:state', roomId, event: result.event });
+    if (result.roomMessage) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: result.roomMessage });
+    }
+    syncEventWallets(result.syncedUids);
+    if (result.shouldScheduleNext) {
+      scheduleNextAutoWheelSpin(roomId, 5200);
+    }
+    res.json({ ok: true, event: result.event });
+  });
+
+  app.post('/api/rooms/:id/events/open-box', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    const result = sawtnaStore.openMysteryBox(roomId, uid, Number(req.body?.boxIndex));
+    if (!result.ok || !result.event) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastToRoom(roomId, { type: 'event:state', roomId, event: result.event });
+    if (result.roomMessage) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: result.roomMessage });
+    }
+    if (result.giftEvent) {
+      broadcastToRoom(roomId, { type: 'gift:received', giftEvent: result.giftEvent });
+      emitRoomState(roomId);
+    }
+    res.json({ ok: true, event: result.event, foundGift: Boolean(result.foundGift) });
+  });
+
+  app.post('/api/rooms/:id/events/award-gift', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    const result = sawtnaStore.awardMysteryBoxGift(roomId, uid, String(req.body?.recipientUid || ''));
+    if (!result.ok || !result.event) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastToRoom(roomId, { type: 'event:state', roomId, event: result.event });
+    if (result.roomMessage) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: result.roomMessage });
+    }
+    if (result.giftEvent) {
+      broadcastToRoom(roomId, { type: 'gift:received', giftEvent: result.giftEvent });
+      emitRoomState(roomId);
+    }
+    res.json({ ok: true, event: result.event });
+  });
+
+  app.delete('/api/rooms/:id/events', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    clearWheelAutoTimer(roomId);
+    const result = sawtnaStore.clearRoomEvent(roomId, uid);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastToRoom(roomId, { type: 'event:cleared', roomId });
+    if (result.roomMessage) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: result.roomMessage });
+    }
+    syncEventWallets(result.syncedUids);
+    res.json({ ok: true });
+  });
+
   app.post('/api/games/:gameId/join', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const result = sawtnaStore.joinGame(req.params.gameId, uid);
@@ -2360,6 +2531,12 @@ async function startServer(): Promise<void> {
             ws.send(JSON.stringify({ type: 'game:state', roomId, game: activeGame }));
           } else {
             ws.send(JSON.stringify({ type: 'game:closed', roomId }));
+          }
+          const activeEvent = sawtnaStore.getActiveEventForRoom(roomId);
+          if (activeEvent) {
+            ws.send(JSON.stringify({ type: 'event:state', roomId, event: activeEvent }));
+          } else {
+            ws.send(JSON.stringify({ type: 'event:cleared', roomId }));
           }
           if (res.joinMessage) {
             broadcastToRoom(roomId, { type: 'chat:message', roomId, message: res.joinMessage });

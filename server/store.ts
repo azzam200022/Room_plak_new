@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import type {
   AppNotification,
   AuditLogEntry,
@@ -22,6 +22,8 @@ import type {
   PublicUserProfile,
   RecentOpponent,
   RoomCategory,
+  RoomEventState,
+  RoomEventType,
   RoomGamePlayer,
   RoomGameState,
   RoomGameType,
@@ -30,6 +32,8 @@ import type {
   RoomMessage,
   RoomPrivacy,
   RoomThemeItem,
+  RoomWheelEvent,
+  RoomBoxesEvent,
   UserProfile,
   VoiceRoom,
   WalletTransaction,
@@ -154,6 +158,8 @@ export interface PersistedStore {
   auditLogs: AuditLogEntry[];
   gamesById: Record<string, RoomGameState>;
   activeGameIdByRoom: Record<string, string>;
+  activeEventByRoom?: Record<string, RoomEventState>;
+  secretWinningBoxByEventId?: Record<string, number>;
   gameChatByGameId?: Record<string, GameChatMessage[]>;
   onlineInvites?: OnlineGameInvite[];
   idempotencyKeys: string[];
@@ -296,6 +302,8 @@ function createSeedStore(): PersistedStore {
     ],
     gamesById: {},
     activeGameIdByRoom: {},
+    activeEventByRoom: {},
+    secretWinningBoxByEventId: {},
     gameChatByGameId: {},
     onlineInvites: [],
     idempotencyKeys: [],
@@ -1373,6 +1381,13 @@ class SawtnaStore {
       }
     }
 
+    const activeEventsByRoom: Record<string, RoomEventState> = {};
+    for (const [roomId, ev] of Object.entries(this.data.activeEventByRoom ?? {})) {
+      if (ev) {
+        activeEventsByRoom[roomId] = this.sanitizeRoomEvent(ev);
+      }
+    }
+
     const onlineSnap = this.getOnlineGamesSnapshot(uid);
 
     return {
@@ -1394,6 +1409,7 @@ class SawtnaStore {
       ),
       notifications: this.data.notificationsByUser[uid] ?? [],
       activeGamesByRoom,
+      activeEventsByRoom,
       onlineGames: onlineSnap.myGames,
       openOnlineGames: onlineSnap.openTables,
       friendOnlineGames: onlineSnap.friendGames,
@@ -5285,6 +5301,777 @@ class SawtnaStore {
       allGiftCatalog: this.data.giftCatalog,
       missingMediaUrls,
     };
+  }
+
+  // ==================== In-Room Events (Wheel & Mystery Boxes) ====================
+
+  private ensureRoomEventsMaps(): {
+    events: Record<string, RoomEventState>;
+    secrets: Record<string, number>;
+  } {
+    if (!this.data.activeEventByRoom) {
+      this.data.activeEventByRoom = {};
+    }
+    if (!this.data.secretWinningBoxByEventId) {
+      this.data.secretWinningBoxByEventId = {};
+    }
+    return {
+      events: this.data.activeEventByRoom,
+      secrets: this.data.secretWinningBoxByEventId,
+    };
+  }
+
+  private sanitizeRoomEvent(ev: RoomEventState): RoomEventState {
+    if (ev.type === 'boxes') {
+      const safeBoxes = ev.boxes.map((b) =>
+        b.opened
+          ? { index: b.index, opened: true, hasGift: Boolean(b.hasGift), openedAt: b.openedAt }
+          : { index: b.index, opened: false }
+      );
+      return {
+        ...ev,
+        boxes: safeBoxes,
+        ...(ev.status === 'finished' && typeof ev.winningBoxIndex === 'number'
+          ? { winningBoxIndex: ev.winningBoxIndex }
+          : { winningBoxIndex: undefined }),
+      };
+    }
+    return {
+      ...ev,
+      participants: ev.participants.map((p) => ({
+        ...p,
+        avatarFrame: this.data.users[p.uid]?.equippedAvatarFrame ?? p.avatarFrame,
+      })),
+    };
+  }
+
+  private canManageRoomEvent(room: VoiceRoom, uid: string): boolean {
+    if (room.hostId === uid) return true;
+    if (this.isPrimaryAdmin(uid)) return true;
+    const member = room.members?.find((m) => m.uid === uid);
+    if (!member) return false;
+    return member.role === 'owner' || member.role === 'moderator';
+  }
+
+  getActiveEventForRoom(roomId: string): RoomEventState | null {
+    const ev = this.data.activeEventByRoom?.[roomId];
+    return ev ? this.sanitizeRoomEvent(ev) : null;
+  }
+
+  createRoomEvent(
+    roomId: string,
+    actorUid: string,
+    payload: {
+      type: RoomEventType;
+      wheelMode?: 'elimination_4' | 'free_draw';
+      fundingMode?: 'host_prize' | 'entry_fee' | 'free';
+      amount?: number;
+      freeEntries?: Array<{ uid?: string; displayName: string; avatarUrl?: string }>;
+      totalBoxes?: number;
+      giftId?: string;
+      recipientUid?: string;
+    }
+  ): {
+    ok: boolean;
+    event?: RoomEventState;
+    roomMessage?: RoomMessage;
+    syncedUids?: string[];
+    error?: string;
+  } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!this.canManageRoomEvent(room, actorUid)) {
+      return {
+        ok: false,
+        error: 'تنظيم وإدارة الفعالية متاحة فقط لمالك الغرفة والمشرفين المعينين.',
+      };
+    }
+    const actor = this.data.users[actorUid];
+    if (!actor) return { ok: false, error: 'المستخدم غير موجود.' };
+
+    const { events, secrets } = this.ensureRoomEventsMaps();
+    const existing = events[roomId];
+    if (existing && existing.status !== 'finished') {
+      return {
+        ok: false,
+        error: 'توجد فعالية جارية حالياً، قم بتنظيفها وإنهائها أولاً قبل بدء فعالية جديدة.',
+      };
+    }
+
+    const now = Date.now();
+    const syncedUids: string[] = [];
+
+    if (payload.type === 'wheel') {
+      const wheelMode: 'elimination_4' | 'free_draw' =
+        payload.wheelMode === 'free_draw' ? 'free_draw' : 'elimination_4';
+
+      if (wheelMode === 'free_draw') {
+        const rawEntries = Array.isArray(payload.freeEntries) ? payload.freeEntries : [];
+        const cleanEntries = rawEntries
+          .map((e, idx) => {
+            const name = String(e?.displayName || '').trim().slice(0, 24);
+            if (!name) return null;
+            const liveUser = e?.uid ? this.data.users[e.uid] : undefined;
+            return {
+              uid: liveUser ? liveUser.uid : `free_entry_${now}_${idx}`,
+              displayName: liveUser ? liveUser.displayName : name,
+              avatarUrl: liveUser ? liveUser.avatarUrl : String(e?.avatarUrl || ''),
+              avatarFrame: liveUser?.equippedAvatarFrame,
+              eliminated: false,
+              joinedAt: now,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+          .slice(0, 24);
+
+        if (cleanEntries.length < 2) {
+          return { ok: false, error: 'أضف مشاركين اثنين على الأقل لبدء الروليت الحر.' };
+        }
+
+        const ev: RoomWheelEvent = {
+          type: 'wheel',
+          wheelMode: 'free_draw',
+          id: `ev_wheel_${now}_${randomBytes(3).toString('hex')}`,
+          roomId,
+          hostUid: actor.uid,
+          hostName: actor.displayName,
+          status: 'playing',
+          maxPlayers: cleanEntries.length,
+          fundingMode: 'free',
+          amountPerUnit: 0,
+          prizePool: 0,
+          appCommissionRate: 0,
+          hostShareRate: 0,
+          appFee: 0,
+          hostFee: 0,
+          winnerPrize: 0,
+          isAutoSpinning: false,
+          participants: cleanEntries,
+          round: 0,
+          spinSeq: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        events[roomId] = ev;
+        const roomMessage = this.appendRoomMessage(roomId, {
+          senderId: 'system',
+          senderName: 'روليت الغرفة',
+          text: `أطلق ${actor.displayName} روليت السحب الحر بمشاركة ${cleanEntries.length} متسابقين (لفة واحدة بدون جائزة مالية).`,
+          type: 'system',
+        });
+        this.scheduleSave();
+        return { ok: true, event: this.sanitizeRoomEvent(ev), roomMessage, syncedUids };
+      }
+
+      // Paid 4-player elimination roulette: players pay entryFee -> 10% app commission + 5% room host share + 85% winner
+      const fundingMode: 'entry_fee' | 'host_prize' =
+        payload.fundingMode === 'host_prize' ? 'host_prize' : 'entry_fee';
+      const rawAmount = Math.floor(Number(payload.amount ?? 0));
+      if (!Number.isFinite(rawAmount) || rawAmount < 10 || rawAmount > 100000) {
+        return { ok: false, error: 'قيمة الاشتراك يجب أن تكون بين 10 و 100,000 عملة.' };
+      }
+
+      if (fundingMode === 'host_prize' && !(actor.hasUnlimitedCoins || this.isPrimaryAdmin(actor.uid))) {
+        if (actor.coins < rawAmount) {
+          return { ok: false, error: 'رصيدك غير كافٍ لتمويل جائزة الروليت.' };
+        }
+        actor.coins -= rawAmount;
+        this.appendWalletTx(actor.uid, {
+          kind: 'game_reward',
+          amount: -rawAmount,
+          title: `تمويل جائزة روليت الإقصاء في «${room.title}»`,
+        });
+        syncedUids.push(actor.uid);
+      }
+
+      const estimatedPot = fundingMode === 'entry_fee' ? rawAmount * 4 : rawAmount;
+      const appFeePreview = fundingMode === 'entry_fee' ? Math.floor(estimatedPot * 0.1) : 0;
+      const hostFeePreview = fundingMode === 'entry_fee' ? Math.floor(estimatedPot * 0.05) : 0;
+      const winnerPrizePreview = estimatedPot - appFeePreview - hostFeePreview;
+
+      const ev: RoomWheelEvent = {
+        type: 'wheel',
+        wheelMode: 'elimination_4',
+        id: `ev_wheel_${now}_${randomBytes(3).toString('hex')}`,
+        roomId,
+        hostUid: actor.uid,
+        hostName: actor.displayName,
+        status: 'waiting',
+        maxPlayers: 4,
+        fundingMode,
+        amountPerUnit: rawAmount,
+        prizePool: fundingMode === 'host_prize' ? rawAmount : 0,
+        appCommissionRate: fundingMode === 'entry_fee' ? 0.1 : 0,
+        hostShareRate: fundingMode === 'entry_fee' ? 0.05 : 0,
+        appFee: appFeePreview,
+        hostFee: hostFeePreview,
+        winnerPrize: winnerPrizePreview,
+        isAutoSpinning: false,
+        participants: [],
+        round: 0,
+        spinSeq: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      events[roomId] = ev;
+      const roomMessage = this.appendRoomMessage(roomId, {
+        senderId: 'system',
+        senderName: 'روليت الإقصاء',
+        text:
+          fundingMode === 'entry_fee'
+            ? `بدأ ${actor.displayName} روليت الإقصاء (4 لاعبين) — اشتراك ${rawAmount.toLocaleString()} عملة! تدور العجلة 3 مرات حتى يبقى الفائز الأخير (5% لمدير الروم بعد عمولة التطبيق).`
+            : `بدأ ${actor.displayName} روليت الإقصاء (4 لاعبين) — الجائزة ${rawAmount.toLocaleString()} عملة!`,
+        type: 'system',
+      });
+      this.scheduleSave();
+      return { ok: true, event: this.sanitizeRoomEvent(ev), roomMessage, syncedUids };
+    }
+
+    if (payload.type === 'boxes') {
+      const allowedCounts = [6, 9, 12, 16];
+      const requestedBoxes = Math.floor(Number(payload.totalBoxes ?? 12));
+      const totalBoxes = allowedCounts.includes(requestedBoxes) ? requestedBoxes : 12;
+      const gift = this.data.giftCatalog.find(
+        (g) => g.id === payload.giftId && g.enabled !== false
+      );
+      if (!gift) {
+        return { ok: false, error: 'يرجى اختيار هدية صالحة لإخفائها داخل أحد الصناديق.' };
+      }
+
+      if (!(actor.hasUnlimitedCoins || this.isPrimaryAdmin(actor.uid))) {
+        if (actor.coins < gift.price) {
+          return { ok: false, error: 'رصيدك غير كافٍ لشراء هدية فعالية الصناديق.' };
+        }
+        actor.coins -= gift.price;
+        this.appendWalletTx(actor.uid, {
+          kind: 'gift_sent',
+          amount: -gift.price,
+          title: `هدية فعالية الصناديق (${gift.name}) في «${room.title}»`,
+        });
+        syncedUids.push(actor.uid);
+      }
+
+      let recipientUid: string | undefined;
+      let recipientName: string | undefined;
+      if (payload.recipientUid && this.data.users[payload.recipientUid]) {
+        recipientUid = payload.recipientUid;
+        recipientName = this.data.users[payload.recipientUid].displayName;
+      }
+
+      const evId = `ev_boxes_${now}_${randomBytes(3).toString('hex')}`;
+      const winningBoxIndex = randomInt(0, totalBoxes);
+      secrets[evId] = winningBoxIndex;
+
+      const ev: RoomBoxesEvent = {
+        type: 'boxes',
+        id: evId,
+        roomId,
+        hostUid: actor.uid,
+        hostName: actor.displayName,
+        status: 'playing',
+        totalBoxes,
+        giftId: gift.id,
+        giftName: gift.name,
+        giftPrice: gift.price,
+        giftImageUrl: gift.imageUrl,
+        recipientUid,
+        recipientName,
+        boxes: Array.from({ length: totalBoxes }, (_, index) => ({ index, opened: false })),
+        giftDelivered: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      events[roomId] = ev;
+      const roomMessage = this.appendRoomMessage(roomId, {
+        senderId: 'system',
+        senderName: 'فعالية الغرفة',
+        text: `بدأ ${actor.displayName} فعالية الصناديق (${totalBoxes} صندوقاً) وتخفي داخل أحدها هدية «${gift.name}»!`,
+        type: 'system',
+      });
+      this.scheduleSave();
+      return { ok: true, event: this.sanitizeRoomEvent(ev), roomMessage, syncedUids };
+    }
+
+    return { ok: false, error: 'نوع الفعالية غير معروف.' };
+  }
+
+  joinWheelEvent(
+    roomId: string,
+    uid: string
+  ): {
+    ok: boolean;
+    event?: RoomEventState;
+    roomMessage?: RoomMessage;
+    syncedUids?: string[];
+    error?: string;
+  } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    const { events } = this.ensureRoomEventsMaps();
+    const ev = events[roomId];
+    if (!ev || ev.type !== 'wheel') {
+      return { ok: false, error: 'لا توجد فعالية عجلة نشطة حالياً.' };
+    }
+    if (ev.status !== 'waiting') {
+      return { ok: false, error: 'اكتمل العدد أو بدأت الفعالية بالفعل.' };
+    }
+    if (ev.participants.some((p) => p.uid === uid)) {
+      return { ok: false, error: 'أنت منضم بالفعل إلى العجلة.' };
+    }
+    if (ev.participants.length >= ev.maxPlayers) {
+      return { ok: false, error: 'اكتمل عدد اللاعبين (4/4).' };
+    }
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+
+    const syncedUids: string[] = [];
+    if (ev.fundingMode === 'entry_fee') {
+      if (!(user.hasUnlimitedCoins || this.isPrimaryAdmin(user.uid))) {
+        if (user.coins < ev.amountPerUnit) {
+          return { ok: false, error: 'رصيدك غير كافٍ لدفع رسوم دخول العجلة.' };
+        }
+        user.coins -= ev.amountPerUnit;
+        this.appendWalletTx(user.uid, {
+          kind: 'game_reward',
+          amount: -ev.amountPerUnit,
+          title: `دخول عجلة الإقصاء في «${room.title}»`,
+        });
+        syncedUids.push(user.uid);
+      }
+      ev.prizePool += ev.amountPerUnit;
+    }
+
+    ev.participants.push({
+      uid: user.uid,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      avatarFrame: user.equippedAvatarFrame,
+      eliminated: false,
+      joinedAt: Date.now(),
+    });
+    if (ev.participants.length >= ev.maxPlayers) {
+      ev.status = 'playing';
+    }
+    ev.updatedAt = Date.now();
+
+    const roomMessage = this.appendRoomMessage(roomId, {
+      senderId: 'system',
+      senderName: 'روليت الإقصاء',
+      text: `انضم ${user.displayName} إلى الروليت (${ev.participants.length}/${ev.maxPlayers}).`,
+      type: 'system',
+    });
+    this.scheduleSave();
+    return {
+      ok: true,
+      event: this.sanitizeRoomEvent(ev),
+      roomMessage,
+      syncedUids,
+    };
+  }
+
+  spinWheelEvent(
+    roomId: string,
+    actorUid: string,
+    options?: { systemAuto?: boolean }
+  ): {
+    ok: boolean;
+    event?: RoomEventState;
+    roomMessage?: RoomMessage;
+    syncedUids?: string[];
+    shouldScheduleNext?: boolean;
+    error?: string;
+  } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!options?.systemAuto && !this.canManageRoomEvent(room, actorUid)) {
+      return {
+        ok: false,
+        error: 'فقط مالك الغرفة أو المشرفون المعينون يمكنهم تدوير العجلة.',
+      };
+    }
+    const { events } = this.ensureRoomEventsMaps();
+    const ev = events[roomId];
+    if (!ev || ev.type !== 'wheel') {
+      return { ok: false, error: 'لا توجد فعالية عجلة نشطة حالياً.' };
+    }
+    if (ev.status === 'finished') {
+      return { ok: false, error: 'انتهت هذه الفعالية بالفعل.' };
+    }
+
+    // ---- Free Single-Spin Draw Mode (any count, 1 winner, NO prize coins) ----
+    if (ev.wheelMode === 'free_draw') {
+      if (ev.participants.length < 2) {
+        return { ok: false, error: 'يجب إضافة مشاركين اثنين على الأقل.' };
+      }
+      const pick = randomInt(0, ev.participants.length);
+      const winner = ev.participants[pick];
+      ev.round = 1;
+      ev.spinSeq += 1;
+      ev.status = 'finished';
+      ev.isAutoSpinning = false;
+      ev.finishedAt = Date.now();
+      ev.updatedAt = Date.now();
+      ev.winnerUid = winner.uid;
+      ev.winnerName = winner.displayName;
+      ev.winnerAvatar = winner.avatarUrl;
+      ev.lastEliminatedUid = undefined;
+      ev.lastEliminatedName = undefined;
+
+      const roomMessage = this.appendRoomMessage(roomId, {
+        senderId: 'system',
+        senderName: 'روليت الغرفة',
+        text: `توقفت العجلة على الفائز: ${winner.displayName}!`,
+        type: 'system',
+      });
+      this.scheduleSave();
+      return {
+        ok: true,
+        event: this.sanitizeRoomEvent(ev),
+        roomMessage,
+        syncedUids: [],
+        shouldScheduleNext: false,
+      };
+    }
+
+    // ---- 4-Player Elimination Roulette Mode (3 spins, skull on losers, 10% app + 5% host + 85% winner) ----
+    const alive = ev.participants.filter((p) => !p.eliminated);
+    if (alive.length < 2) {
+      return { ok: false, error: 'يجب انضمام لاعبين على الأقل قبل تدوير العجلة.' };
+    }
+
+    ev.status = 'playing';
+    const elimPick = randomInt(0, alive.length);
+    const eliminated = alive[elimPick];
+    const alreadyEliminatedCount = ev.participants.filter((p) => p.eliminated).length;
+    eliminated.eliminated = true;
+    eliminated.eliminatedOrder = alreadyEliminatedCount + 1;
+
+    ev.round += 1;
+    ev.spinSeq += 1;
+    ev.lastEliminatedUid = eliminated.uid;
+    ev.lastEliminatedName = eliminated.displayName;
+    ev.updatedAt = Date.now();
+
+    const remaining = ev.participants.filter((p) => !p.eliminated);
+    const syncedUids: string[] = [];
+    let roomMessage: RoomMessage;
+    let shouldScheduleNext = false;
+
+    if (remaining.length === 1) {
+      const winner = remaining[0];
+      ev.status = 'finished';
+      ev.isAutoSpinning = false;
+      ev.finishedAt = Date.now();
+      ev.winnerUid = winner.uid;
+      ev.winnerName = winner.displayName;
+      ev.winnerAvatar = winner.avatarUrl;
+      ev.runnerUpUid = eliminated.uid;
+      ev.runnerUpName = eliminated.displayName;
+      ev.runnerUpAvatar = eliminated.avatarUrl;
+
+      const totalPot = ev.prizePool;
+      const appFee = ev.fundingMode === 'entry_fee' ? Math.floor(totalPot * 0.1) : 0;
+      const hostFee = ev.fundingMode === 'entry_fee' ? Math.floor(totalPot * 0.05) : 0;
+      const winnerPrize = Math.max(0, totalPot - appFee - hostFee);
+
+      ev.appFee = appFee;
+      ev.hostFee = hostFee;
+      ev.winnerPrize = winnerPrize;
+
+      const winnerRecord = this.data.users[winner.uid];
+      if (winnerRecord && winnerPrize > 0) {
+        winnerRecord.coins += winnerPrize;
+        this.appendWalletTx(winner.uid, {
+          kind: 'game_reward',
+          amount: winnerPrize,
+          title: `جائزة الفوز بروليت الإقصاء في «${room.title}»`,
+        });
+        syncedUids.push(winner.uid);
+      }
+
+      const hostRecord = this.data.users[room.hostId];
+      if (hostRecord && hostFee > 0) {
+        hostRecord.coins += hostFee;
+        this.appendWalletTx(room.hostId, {
+          kind: 'game_reward',
+          amount: hostFee,
+          title: `نسبة مدير الروم (5%) من روليت الإقصاء في «${room.title}»`,
+        });
+        syncedUids.push(room.hostId);
+      }
+
+      roomMessage = this.appendRoomMessage(roomId, {
+        senderId: 'system',
+        senderName: 'روليت الإقصاء',
+        text:
+          ev.fundingMode === 'entry_fee'
+            ? `خسر ${eliminated.displayName}! مبروك للفائز ${winner.displayName} بجائزة ${winnerPrize.toLocaleString()} عملة (حصة مدير الروم 5%: ${hostFee.toLocaleString()} · عمولة التطبيق: ${appFee.toLocaleString()}).`
+            : `خسر ${eliminated.displayName}! مبروك للفائز ${winner.displayName} بجائزة ${winnerPrize.toLocaleString()} عملة!`,
+        type: 'system',
+      });
+    } else {
+      ev.isAutoSpinning = true;
+      shouldScheduleNext = true;
+      roomMessage = this.appendRoomMessage(roomId, {
+        senderId: 'system',
+        senderName: 'روليت الإقصاء',
+        text: `الجولة ${ev.round}: خسر ${eliminated.displayName} 💀 — تدور العجلة مجدداً للمتبقين (${remaining.length})!`,
+        type: 'system',
+      });
+    }
+
+    this.scheduleSave();
+    return {
+      ok: true,
+      event: this.sanitizeRoomEvent(ev),
+      roomMessage,
+      syncedUids,
+      shouldScheduleNext,
+    };
+  }
+
+  openMysteryBox(
+    roomId: string,
+    actorUid: string,
+    boxIndex: number
+  ): {
+    ok: boolean;
+    event?: RoomEventState;
+    foundGift?: boolean;
+    roomMessage?: RoomMessage;
+    giftEvent?: GiftEvent;
+    error?: string;
+  } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    const { events, secrets } = this.ensureRoomEventsMaps();
+    const ev = events[roomId];
+    if (!ev || ev.type !== 'boxes') {
+      return { ok: false, error: 'لا توجد فعالية صناديق نشطة حالياً.' };
+    }
+    if (actorUid !== ev.hostUid && !this.canManageRoomEvent(room, actorUid)) {
+      return {
+        ok: false,
+        error: 'فقط من بدأ الفعالية أو مالك الغرفة والمشرفون يمكنهم فتح الصناديق.',
+      };
+    }
+    if (ev.status === 'finished') {
+      return { ok: false, error: 'تم العثور على الهدية وانتهت الفعالية.' };
+    }
+    const idx = Math.floor(Number(boxIndex));
+    if (!Number.isInteger(idx) || idx < 0 || idx >= ev.totalBoxes) {
+      return { ok: false, error: 'رقم الصندوق غير صالح.' };
+    }
+    const box = ev.boxes[idx];
+    if (!box || box.opened) {
+      return { ok: false, error: 'هذا الصندوق مفتوح بالفعل.' };
+    }
+
+    const secretIdx = secrets[ev.id];
+    const isHit = idx === secretIdx;
+    box.opened = true;
+    box.hasGift = isHit;
+    box.openedAt = Date.now();
+    ev.updatedAt = Date.now();
+
+    let roomMessage: RoomMessage | undefined;
+    let giftEvent: GiftEvent | undefined;
+
+    if (isHit) {
+      ev.status = 'finished';
+      ev.finishedAt = Date.now();
+      ev.winningBoxIndex = idx;
+      delete secrets[ev.id];
+
+      if (ev.recipientUid && this.data.users[ev.recipientUid]) {
+        const awarded = this.deliverMysteryGiftInternal(ev, ev.recipientUid);
+        giftEvent = awarded.giftEvent;
+        ev.giftDelivered = true;
+        roomMessage = this.appendRoomMessage(roomId, {
+          senderId: 'system',
+          senderName: 'فعالية الصناديق',
+          text: `ظهر الصندوق الذهبي رقم ${idx + 1} وبداخله هدية «${ev.giftName}» وتم إرسالها إلى ${ev.recipientName}!`,
+          type: 'system',
+        });
+      } else {
+        roomMessage = this.appendRoomMessage(roomId, {
+          senderId: 'system',
+          senderName: 'فعالية الصناديق',
+          text: `ظهر الصندوق رقم ${idx + 1} وبداخله هدية «${ev.giftName}»!`,
+          type: 'system',
+        });
+      }
+    }
+
+    this.scheduleSave();
+    return {
+      ok: true,
+      event: this.sanitizeRoomEvent(ev),
+      foundGift: isHit,
+      roomMessage,
+      giftEvent,
+    };
+  }
+
+  awardMysteryBoxGift(
+    roomId: string,
+    actorUid: string,
+    recipientUid: string
+  ): {
+    ok: boolean;
+    event?: RoomEventState;
+    giftEvent?: GiftEvent;
+    roomMessage?: RoomMessage;
+    error?: string;
+  } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!this.canManageRoomEvent(room, actorUid)) {
+      return { ok: false, error: 'فقط مالك الغرفة أو المشرفون يمكنهم تسليم الهدية.' };
+    }
+    const { events } = this.ensureRoomEventsMaps();
+    const ev = events[roomId];
+    if (!ev || ev.type !== 'boxes' || ev.status !== 'finished') {
+      return { ok: false, error: 'لم يتم العثور على الصندوق الفائز بعد.' };
+    }
+    if (ev.giftDelivered) {
+      return { ok: false, error: 'تم تسليم الهدية مسبقاً.' };
+    }
+    const recipient = this.data.users[recipientUid];
+    if (!recipient) {
+      return { ok: false, error: 'المستلم غير موجود.' };
+    }
+    ev.recipientUid = recipient.uid;
+    ev.recipientName = recipient.displayName;
+    ev.giftDelivered = true;
+    ev.updatedAt = Date.now();
+    const awarded = this.deliverMysteryGiftInternal(ev, recipient.uid);
+    const roomMessage = this.appendRoomMessage(roomId, {
+      senderId: 'system',
+      senderName: 'فعالية الصناديق',
+      text: `تم تسليم هدية «${ev.giftName}» من فعالية الصناديق إلى ${recipient.displayName}!`,
+      type: 'system',
+    });
+    this.scheduleSave();
+    return {
+      ok: true,
+      event: this.sanitizeRoomEvent(ev),
+      giftEvent: awarded.giftEvent,
+      roomMessage,
+    };
+  }
+
+  private deliverMysteryGiftInternal(
+    ev: RoomBoxesEvent,
+    recipientUid: string
+  ): { giftEvent?: GiftEvent } {
+    const recipient = this.data.users[recipientUid];
+    const sender = this.data.users[ev.hostUid];
+    const room = this.data.rooms[ev.roomId];
+    const gift = this.data.giftCatalog.find((g) => g.id === ev.giftId);
+    if (!recipient || !sender || !room || !gift) return {};
+
+    recipient.totalGiftsReceived += ev.giftPrice;
+    sender.totalGiftsSent += ev.giftPrice;
+    room.giftCoinsTotal += ev.giftPrice;
+    this.awardRoomXp(room.id, Math.max(25, Math.floor(ev.giftPrice / 4)));
+
+    const giftEvent: GiftEvent = {
+      id: `gev_box_${Date.now()}_${randomBytes(3).toString('hex')}`,
+      roomId: room.id,
+      senderId: sender.uid,
+      senderName: sender.displayName,
+      senderAvatar: sender.avatarUrl,
+      recipientId: recipient.uid,
+      recipientName: recipient.displayName,
+      recipientAvatar: recipient.avatarUrl,
+      gift,
+      quantity: 1,
+      totalCoins: gift.price,
+      createdAt: Date.now(),
+    };
+    this.data.giftEvents = [giftEvent, ...this.data.giftEvents].slice(0, 300);
+    return { giftEvent };
+  }
+
+  clearRoomEvent(
+    roomId: string,
+    actorUid: string
+  ): {
+    ok: boolean;
+    roomMessage?: RoomMessage;
+    syncedUids?: string[];
+    error?: string;
+  } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!this.canManageRoomEvent(room, actorUid)) {
+      return {
+        ok: false,
+        error: 'تنظيف وإنهاء الفعالية متاح فقط لمالك الغرفة والمشرفين المعينين.',
+      };
+    }
+    const { events, secrets } = this.ensureRoomEventsMaps();
+    const ev = events[roomId];
+    if (!ev) {
+      return { ok: true };
+    }
+
+    const syncedUids: string[] = [];
+    // Refund fairly if cleared before completion
+    if (ev.status !== 'finished') {
+      if (ev.type === 'wheel') {
+        if (ev.fundingMode === 'host_prize') {
+          const host = this.data.users[ev.hostUid];
+          if (host && !(host.hasUnlimitedCoins || this.isPrimaryAdmin(host.uid)) && ev.prizePool > 0) {
+            host.coins += ev.prizePool;
+            this.appendWalletTx(host.uid, {
+              kind: 'topup',
+              amount: ev.prizePool,
+              title: `استرجاع جائزة عجلة الإقصاء في «${room.title}»`,
+            });
+            syncedUids.push(host.uid);
+          }
+        } else {
+          for (const p of ev.participants) {
+            const u = this.data.users[p.uid];
+            if (u && !(u.hasUnlimitedCoins || this.isPrimaryAdmin(u.uid)) && ev.amountPerUnit > 0) {
+              u.coins += ev.amountPerUnit;
+              this.appendWalletTx(u.uid, {
+                kind: 'topup',
+                amount: ev.amountPerUnit,
+                title: `استرجاع رسوم عجلة الإقصاء في «${room.title}»`,
+              });
+              syncedUids.push(u.uid);
+            }
+          }
+        }
+      } else if (ev.type === 'boxes') {
+        const host = this.data.users[ev.hostUid];
+        if (host && !(host.hasUnlimitedCoins || this.isPrimaryAdmin(host.uid)) && ev.giftPrice > 0) {
+          host.coins += ev.giftPrice;
+          this.appendWalletTx(host.uid, {
+            kind: 'topup',
+            amount: ev.giftPrice,
+            title: `استرجاع قيمة هدية فعالية الصناديق في «${room.title}»`,
+          });
+          syncedUids.push(host.uid);
+        }
+      }
+    }
+
+    delete secrets[ev.id];
+    delete events[roomId];
+
+    const actorName = this.data.users[actorUid]?.displayName || 'الإدارة';
+    const roomMessage = this.appendRoomMessage(roomId, {
+      senderId: 'system',
+      senderName: 'فعالية الغرفة',
+      text: `تم تنظيف وإنهاء الفعالية بواسطة ${actorName}.`,
+      type: 'system',
+    });
+    this.scheduleSave();
+    return { ok: true, roomMessage, syncedUids };
   }
 }
 

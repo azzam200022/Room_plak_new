@@ -117,6 +117,12 @@ import {
   updateRoomApi,
   verifyRoomPasswordApi,
   closeGameApi,
+  createRoomEventApi,
+  joinWheelEventApi,
+  spinWheelEventApi,
+  openMysteryBoxApi,
+  awardMysteryBoxGiftApi,
+  clearRoomEventApi,
   type BootstrapResponse,
 } from './services/apiClient';
 import {
@@ -153,6 +159,7 @@ import { GiftDrawerModal } from './components/GiftDrawerModal';
 import { CreateRoomModal } from './components/CreateRoomModal';
 import { RoomThemeModal } from './components/RoomThemeModal';
 import { GameTableModal } from './components/GameTableModal';
+import { RoomEventModal } from './components/RoomEventModal';
 import { GamePlayArenaOverlay } from './components/GamePlayArenaOverlay';
 import { MatchmakingSearchModal } from './components/MatchmakingSearchModal';
 import { gameSoundFx } from './three/soundFx';
@@ -243,6 +250,9 @@ function AppShell() {
     readUserActivityLog(readSavedAuthUid() || 'guest_samar_user')
   );
   const [activeGamesByRoom, setActiveGamesByRoom] = useState<Record<string, RoomGameState>>({});
+  const [activeEventsByRoom, setActiveEventsByRoom] = useState<
+    Record<string, import('./types').RoomEventState>
+  >({});
   const [onlineGames, setOnlineGames] = useState<RoomGameState[]>([]);
   const [openOnlineGames, setOpenOnlineGames] = useState<RoomGameState[]>([]);
   const [friendOnlineGames, setFriendOnlineGames] = useState<RoomGameState[]>([]);
@@ -266,6 +276,9 @@ function AppShell() {
   const [showCreateRoomModal, setShowCreateRoomModal] = useState(false);
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [showGameModal, setShowGameModal] = useState(false);
+  const [showEventModal, setShowEventModal] = useState(false);
+  const [roomGameModalMode, setRoomGameModalMode] = useState<'arena' | 'lobby'>('arena');
+  const [dismissedRoomGameIds, setDismissedRoomGameIds] = useState<Record<string, boolean>>({});
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [giftDrawerState, setGiftDrawerState] = useState<{ open: boolean; recipientUid?: string }>({
     open: false,
@@ -306,9 +319,42 @@ function AppShell() {
     spectatingGame?.id ??
     activeOnlineGameId ??
     searchingOnlineGameId ??
-    (showGameModal && activeRoomId ? activeGamesByRoom[activeRoomId]?.id ?? null : null);
+    (showGameModal && roomGameModalMode === 'arena' && activeRoomId
+      ? activeGamesByRoom[activeRoomId]?.id ?? null
+      : null);
   const watchedGameIdRef = useRef<string | null>(null);
   watchedGameIdRef.current = watchedGameId;
+
+  const ongoingRoomGames = useMemo(() => {
+    const list: Array<{
+      game: RoomGameState;
+      roomId: string;
+      roomTitle: string;
+      spectatorCount: number;
+    }> = [];
+    for (const [rid, game] of Object.entries(activeGamesByRoom)) {
+      if (!game || game.status === 'finished') continue;
+      const roomObj = rooms.find((r) => r.id === rid);
+      const isPlayer = game.players.some((p) => p.uid === currentUser.uid);
+      const isCurrentRoom = activeRoomId === rid;
+      const canAccess =
+        !roomObj ||
+        roomObj.privacy !== 'private' ||
+        roomObj.hostId === currentUser.uid ||
+        isPlayer ||
+        isCurrentRoom ||
+        currentUser.isAdmin === true ||
+        isUserPrimaryOwner(currentUser);
+      if (!canAccess) continue;
+      list.push({
+        game,
+        roomId: rid,
+        roomTitle: roomObj?.title || 'غرفة صوتية',
+        spectatorCount: spectatorCountByGameId[game.id] ?? 0,
+      });
+    }
+    return list;
+  }, [activeGamesByRoom, rooms, spectatorCountByGameId, activeRoomId, currentUser]);
 
   const showToast = useCallback((msg: string) => {
     setToastNotice(msg);
@@ -555,6 +601,7 @@ function AppShell() {
         setDirectMessages(data.directMessages);
         setNotifications(data.notifications);
         setActiveGamesByRoom(data.activeGamesByRoom);
+        setActiveEventsByRoom(data.activeEventsByRoom ?? {});
         setOnlineGames(data.onlineGames ?? []);
         setOpenOnlineGames(data.openOnlineGames ?? []);
         setFriendOnlineGames(data.friendOnlineGames ?? []);
@@ -787,6 +834,17 @@ function AppShell() {
           } else if (type === 'game:closed' && data.roomId) {
             const rid = String(data.roomId);
             setActiveGamesByRoom((prev) => {
+              const copy = { ...prev };
+              delete copy[rid];
+              return copy;
+            });
+          } else if (type === 'event:state' && data.roomId && data.event) {
+            const rid = String(data.roomId);
+            const ev = data.event as import('./types').RoomEventState;
+            setActiveEventsByRoom((prev) => ({ ...prev, [rid]: ev }));
+          } else if (type === 'event:cleared' && data.roomId) {
+            const rid = String(data.roomId);
+            setActiveEventsByRoom((prev) => {
               const copy = { ...prev };
               delete copy[rid];
               return copy;
@@ -2568,6 +2626,74 @@ function AppShell() {
             audioChannelJoined={channelJoined}
             connectedAudioPeersCount={connectedPeersCount}
             activeGame={activeGamesByRoom[activeRoom.id] ?? null}
+            activeGameSpectatorCount={
+              activeGamesByRoom[activeRoom.id]?.id
+                ? spectatorCountByGameId[activeGamesByRoom[activeRoom.id].id] ?? 0
+                : 0
+            }
+            isActiveGameDismissed={Boolean(
+              activeGamesByRoom[activeRoom.id]?.id &&
+                dismissedRoomGameIds[activeGamesByRoom[activeRoom.id].id]
+            )}
+            onDismissActiveGame={(gameId) =>
+              setDismissedRoomGameIds((prev) => ({ ...prev, [gameId]: true }))
+            }
+            onWatchActiveGame={() => {
+              setRoomGameModalMode('arena');
+              setShowGameModal(true);
+            }}
+            activeEvent={activeEventsByRoom[activeRoom.id] ?? null}
+            canManageRoomEvents={Boolean(
+              activeRoom.hostId === currentUser.uid ||
+                isUserPrimaryOwner(currentUser) ||
+                currentUser.isAdmin === true ||
+                activeRoom.members?.some(
+                  (m) =>
+                    m.uid === currentUser.uid &&
+                    (m.role === 'owner' || m.role === 'moderator')
+                )
+            )}
+            onOpenEventModal={() => setShowEventModal(true)}
+            onJoinWheelEvent={async () => {
+              try {
+                const res = await joinWheelEventApi(currentUser.uid, activeRoom.id);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true };
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'تعذر الانضمام للعجلة.',
+                };
+              }
+            }}
+            onSpinWheelEvent={async () => {
+              try {
+                const res = await spinWheelEventApi(currentUser.uid, activeRoom.id);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true };
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'تعذر تدوير العجلة.',
+                };
+              }
+            }}
+            onClearRoomEvent={async () => {
+              try {
+                await clearRoomEventApi(currentUser.uid, activeRoom.id);
+                setActiveEventsByRoom((prev) => {
+                  const copy = { ...prev };
+                  delete copy[activeRoom.id];
+                  return copy;
+                });
+                return { ok: true };
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'تعذر تنظيف الفعالية.',
+                };
+              }
+            }}
             giftCatalog={giftCatalog}
             giftPreferences={giftPreferences}
             isGiftShowcaseActive={Boolean(giftQueue.activeVip)}
@@ -2589,7 +2715,16 @@ function AppShell() {
             onUpdateRoomSettings={handleUpdateRoomSettings}
             onDeleteRoom={handleDeleteRoom}
             onOpenThemeModal={() => setShowThemeModal(true)}
-            onOpenGameModal={() => setShowGameModal(true)}
+            onOpenGameModal={() => {
+              const roomGame = activeGamesByRoom[activeRoom.id];
+              const amInRoomGame = Boolean(
+                roomGame &&
+                  roomGame.status !== 'finished' &&
+                  roomGame.players.some((p) => p.uid === currentUser.uid)
+              );
+              setRoomGameModalMode(amInRoomGame ? 'arena' : 'lobby');
+              setShowGameModal(true);
+            }}
             onSendMessage={handleSendRoomMessage}
             onDeleteMessage={handleDeleteMessage}
             onSubmitReport={handleSubmitReport}
@@ -2761,6 +2896,7 @@ function AppShell() {
                   myOnlineGames={onlineGames.filter((g) => g.status !== 'finished')}
                   openOnlineGames={openOnlineGames}
                   friendGames={friendOnlineGames}
+                  ongoingRoomGames={ongoingRoomGames}
                   onlineInvites={onlineInvites}
                   onMatchmake={handleMatchmakeOnlineGame}
                   onStartPractice={handlePracticeOnlineGame}
@@ -3003,7 +3139,7 @@ function AppShell() {
         overGameArena={Boolean(
           activeOnlineGameId ||
             spectatingGame ||
-            (showGameModal && activeRoomId && activeGamesByRoom[activeRoomId]) ||
+            (showGameModal && roomGameModalMode === 'arena' && activeRoomId && activeGamesByRoom[activeRoomId]) ||
             giftQueue.activeVip?.event.id.startsWith('preview_')
         )}
         onSkipVip={() => setGiftQueue((prev) => completeActiveVip(prev, Date.now()))}
@@ -3042,6 +3178,86 @@ function AppShell() {
             onSelectOrPurchaseTheme={handleSelectOrPurchaseTheme}
           />
 
+          <RoomEventModal
+            isOpen={showEventModal}
+            onClose={() => setShowEventModal(false)}
+            room={activeRoom}
+            currentUser={currentUser}
+            giftCatalog={giftCatalog}
+            activeEvent={activeEventsByRoom[activeRoom.id] ?? null}
+            canManageEvents={Boolean(
+              activeRoom.hostId === currentUser.uid ||
+                isUserPrimaryOwner(currentUser) ||
+                currentUser.isAdmin === true ||
+                activeRoom.members?.some(
+                  (m) =>
+                    m.uid === currentUser.uid &&
+                    (m.role === 'owner' || m.role === 'moderator')
+                )
+            )}
+            onCreateEvent={async (payload) => {
+              try {
+                const res = await createRoomEventApi(currentUser.uid, activeRoom.id, payload);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                if (payload.type === 'wheel') {
+                  setShowEventModal(false);
+                }
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر إطلاق الفعالية.' };
+              }
+            }}
+            onJoinWheel={async () => {
+              try {
+                const res = await joinWheelEventApi(currentUser.uid, activeRoom.id);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر الانضمام للعجلة.' };
+              }
+            }}
+            onSpinWheel={async () => {
+              try {
+                const res = await spinWheelEventApi(currentUser.uid, activeRoom.id);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر تدوير العجلة.' };
+              }
+            }}
+            onOpenBox={async (boxIndex) => {
+              try {
+                const res = await openMysteryBoxApi(currentUser.uid, activeRoom.id, boxIndex);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true, foundGift: res.foundGift };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر فتح الصندوق.' };
+              }
+            }}
+            onAwardBoxGift={async (recipientUid) => {
+              try {
+                const res = await awardMysteryBoxGiftApi(currentUser.uid, activeRoom.id, recipientUid);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر تسليم الهدية.' };
+              }
+            }}
+            onClearEvent={async () => {
+              try {
+                await clearRoomEventApi(currentUser.uid, activeRoom.id);
+                setActiveEventsByRoom((prev) => {
+                  const copy = { ...prev };
+                  delete copy[activeRoom.id];
+                  return copy;
+                });
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : 'تعذر تنظيف الفعالية.' };
+              }
+            }}
+          />
+
           <GameTableModal
             isOpen={showGameModal}
             onClose={() => setShowGameModal(false)}
@@ -3051,6 +3267,13 @@ function AppShell() {
             mySeat={myActiveSeat}
             onToggleMute={handleToggleMute}
             activeGame={activeGamesByRoom[activeRoom.id] ?? null}
+            viewMode={roomGameModalMode}
+            ongoingRoomGames={ongoingRoomGames}
+            onWatchActiveGame={() => setRoomGameModalMode('arena')}
+            onSpectateRoomGame={(gid) => {
+              setShowGameModal(false);
+              void handleSpectateGame(gid);
+            }}
             communityUsers={communityUsers}
             friendships={friendships}
             giftCatalog={giftCatalog}
@@ -3084,6 +3307,7 @@ function AppShell() {
                   matchConfig
                 );
                 setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                setRoomGameModalMode('arena');
                 return { ok: true };
               } catch (err) {
                 return { ok: false, error: err instanceof Error ? err.message : 'تعذر بدء اللعبة.' };
@@ -3093,6 +3317,7 @@ function AppShell() {
               try {
                 const res = await joinGameApi(currentUser.uid, gameId);
                 setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: res.game }));
+                setRoomGameModalMode('arena');
                 return { ok: true };
               } catch (err) {
                 return { ok: false, error: err instanceof Error ? err.message : 'تعذر الانضمام.' };
@@ -3167,6 +3392,7 @@ function AppShell() {
                   nextGame = started.game;
                 }
                 setActiveGamesByRoom((prev) => ({ ...prev, [activeRoom.id]: nextGame }));
+                setRoomGameModalMode('arena');
               } catch (err) {
                 showToast(err instanceof Error ? err.message : 'تعذر بدء جولة جديدة');
               }

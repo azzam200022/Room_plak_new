@@ -13,6 +13,8 @@ import type {
   PublicUserProfile,
   RecentOpponent,
   RoomCategory,
+  RoomEventState,
+  RoomEventType,
   RoomGameState,
   RoomGameType,
   RoomLanguage,
@@ -68,6 +70,7 @@ export interface BootstrapResponse {
   directMessages: DirectMessage[];
   notifications: AppNotification[];
   activeGamesByRoom: Record<string, RoomGameState>;
+  activeEventsByRoom?: Record<string, RoomEventState>;
   onlineGames?: RoomGameState[];
   openOnlineGames?: RoomGameState[];
   friendOnlineGames?: RoomGameState[];
@@ -871,4 +874,89 @@ export function deleteAdminThemeApi(uid: string, adminToken: string, themeId: st
     headers: { 'x-admin-token': adminToken },
   });
 }
+
+export function createRoomEventApi(
+  uid: string,
+  roomId: string,
+  payload: {
+    type: RoomEventType;
+    wheelMode?: 'elimination_4' | 'free_draw';
+    fundingMode?: 'host_prize' | 'entry_fee' | 'free';
+    amount?: number;
+    freeEntries?: Array<{ uid?: string; displayName: string; avatarUrl?: string }>;
+    totalBoxes?: number;
+    giftId?: string;
+    recipientUid?: string;
+  }
+): Promise<{ ok: true; event: RoomEventState }> {
+  return apiFetch<{ ok: true; event: RoomEventState }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/events/create`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function joinWheelEventApi(
+  uid: string,
+  roomId: string
+): Promise<{ ok: true; event: RoomEventState }> {
+  return apiFetch<{ ok: true; event: RoomEventState }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/events/join`,
+    uid,
+    { method: 'POST' }
+  );
+}
+
+export function spinWheelEventApi(
+  uid: string,
+  roomId: string
+): Promise<{ ok: true; event: RoomEventState }> {
+  return apiFetch<{ ok: true; event: RoomEventState }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/events/spin`,
+    uid,
+    { method: 'POST' }
+  );
+}
+
+export function openMysteryBoxApi(
+  uid: string,
+  roomId: string,
+  boxIndex: number
+): Promise<{ ok: true; event: RoomEventState; foundGift: boolean }> {
+  return apiFetch<{ ok: true; event: RoomEventState; foundGift: boolean }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/events/open-box`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ boxIndex }),
+    }
+  );
+}
+
+export function awardMysteryBoxGiftApi(
+  uid: string,
+  roomId: string,
+  recipientUid: string
+): Promise<{ ok: true; event: RoomEventState }> {
+  return apiFetch<{ ok: true; event: RoomEventState }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/events/award-gift`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ recipientUid }),
+    }
+  );
+}
+
+export function clearRoomEventApi(uid: string, roomId: string): Promise<{ ok: true }> {
+  return apiFetch<{ ok: true }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/events`,
+    uid,
+    { method: 'DELETE' }
+  );
+}
+
 

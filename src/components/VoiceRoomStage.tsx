@@ -6,6 +6,8 @@ import {
   Check,
   ChevronRight,
   Crown,
+  Eye,
+  EyeOff,
   Flag,
   Gamepad2,
   Gift,
@@ -17,6 +19,7 @@ import {
   MicOff,
   Music2,
   Palette,
+  PartyPopper,
   Pause,
   Pin,
   Play,
@@ -46,6 +49,7 @@ import type {
   GiftPreferences,
   ModeratorPermission,
   RoomCategory,
+  RoomEventState,
   RoomGameState,
   RoomLanguage,
   RoomMemberInfo,
@@ -86,6 +90,8 @@ import { isUserPrimaryOwner } from '../utils/ownerPrivileges';
 import { AnimatedRoomBackground } from './AnimatedRoomBackground';
 import { ANIMATED_SMILEYS_CATALOG, findAnimatedSmiley } from '../data/animatedSmileys';
 import { RoomMusicPlayerModal, type RoomMusicTrack } from './RoomMusicPlayerModal';
+import { GameEmblemSvg } from './GameEmblemSvg';
+import { RoyalRouletteStage } from './RoyalRouletteStage';
 
 interface VoiceRoomStageProps {
   room: VoiceRoom;
@@ -101,6 +107,16 @@ interface VoiceRoomStageProps {
   audioChannelJoined: boolean;
   connectedAudioPeersCount: number;
   activeGame: RoomGameState | null;
+  activeGameSpectatorCount?: number;
+  isActiveGameDismissed?: boolean;
+  onDismissActiveGame?: (gameId: string) => void;
+  onWatchActiveGame?: () => void;
+  activeEvent?: RoomEventState | null;
+  canManageRoomEvents?: boolean;
+  onOpenEventModal?: () => void;
+  onJoinWheelEvent?: () => Promise<{ ok: boolean; error?: string }>;
+  onSpinWheelEvent?: () => Promise<{ ok: boolean; error?: string }>;
+  onClearRoomEvent?: () => Promise<{ ok: boolean; error?: string }>;
   giftCatalog?: GiftItem[];
   giftPreferences: GiftPreferences;
   isGiftShowcaseActive?: boolean;
@@ -306,6 +322,16 @@ export function VoiceRoomStage({
   audioChannelJoined,
   connectedAudioPeersCount,
   activeGame,
+  activeGameSpectatorCount = 0,
+  isActiveGameDismissed = false,
+  onDismissActiveGame,
+  onWatchActiveGame,
+  activeEvent = null,
+  canManageRoomEvents = false,
+  onOpenEventModal,
+  onJoinWheelEvent,
+  onSpinWheelEvent,
+  onClearRoomEvent,
   giftCatalog,
   giftPreferences,
   isGiftShowcaseActive = false,
@@ -341,6 +367,7 @@ export function VoiceRoomStage({
   const [replyingTo, setReplyingTo] = useState<RoomMessage | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [pickerTab, setPickerTab] = useState<'emoji' | 'smileys' | 'stickers'>('emoji');
+  const [rouletteHiddenId, setRouletteHiddenId] = useState<string | null>(null);
   const [smileyTargetUid, setSmileyTargetUid] = useState<string>('');
   const [selectedSpeaker, setSelectedSpeaker] = useState<RoomSeat | null>(null);
   const [selectedEmptySeat, setSelectedEmptySeat] = useState<RoomSeat | null>(null);
@@ -1571,6 +1598,216 @@ export function VoiceRoomStage({
           </div>
         )}
 
+        {/* Live In-Room Game Showcase Card (watch or skip directly inside the room interface) */}
+        <AnimatePresence initial={false}>
+          {activeGame &&
+            activeGame.status !== 'finished' &&
+            !isGiftShowcaseActive &&
+            !isActiveGameDismissed && (() => {
+              const amInActiveGame = activeGame.players.some((p) => p.uid === currentUser.uid);
+              const gameTitleMap: Record<RoomGameState['gameType'], string> = {
+                domino: 'الدومينو 3D',
+                snakes_ladders: 'الحية والدرج 3D',
+                chess: 'الشطرنج 3D',
+                uno: 'أونو 3D',
+              };
+              const turnPlayer = activeGame.players.find((p) => p.uid === activeGame.currentTurnUid);
+              const maxSeats = activeGame.gameType === 'chess' ? 2 : (activeGame.maxPlayers ?? 4);
+              return (
+                <motion.div
+                  key={`live-game-${activeGame.id}`}
+                  data-testid="room-live-game-card"
+                  initial={{ y: -10, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: -10, opacity: 0 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative z-[19] shrink-0 border-b border-amber-300/35 bg-[linear-gradient(135deg,#25104b_0%,#180933_60%,#120628_100%)] px-3 py-2 shadow-[0_8px_20px_rgba(4,2,14,0.65)]"
+                >
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="relative shrink-0">
+                        <GameEmblemSvg
+                          type={activeGame.gameType}
+                          className="h-10 w-10 drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[#190935] bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-display text-xs font-black text-amber-100">
+                            {gameTitleMap[activeGame.gameType]}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-200">
+                            {activeGame.status === 'playing' ? 'مباشر الآن' : 'بانتظار لاعبين'}
+                          </span>
+                        </div>
+
+                        <div className="mt-0.5 flex items-center gap-2 text-[10px] text-purple-200/85">
+                          <div className="flex -space-x-1.5 space-x-reverse">
+                            {activeGame.players.slice(0, 4).map((p) => (
+                              <span
+                                key={p.uid}
+                                className="inline-flex rounded-full ring-1 ring-amber-300/45"
+                              >
+                                <Avatar
+                                  src={p.avatarUrl}
+                                  name={p.displayName}
+                                  size="xs"
+                                  avatarFrameId={p.avatarFrame}
+                                />
+                              </span>
+                            ))}
+                          </div>
+                          <span className="truncate font-semibold">
+                            {activeGame.status === 'waiting'
+                              ? `${activeGame.players.length}/${maxSeats} لاعبين`
+                              : turnPlayer
+                                ? `دور ${turnPlayer.displayName}`
+                                : 'مباراة جارية'}
+                          </span>
+                          {activeGameSpectatorCount > 0 && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-sky-200">
+                              <Eye className="h-3 w-3 text-sky-300" aria-hidden="true" />
+                              <span className="font-mono-num">{activeGameSpectatorCount}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="room-live-game-watch-btn"
+                        onClick={() => {
+                          if (onWatchActiveGame) {
+                            onWatchActiveGame();
+                          } else {
+                            onOpenGameModal();
+                          }
+                        }}
+                        className="luxe-gold-btn inline-flex min-h-[32px] items-center gap-1 rounded-xl px-3 text-[11px] font-black shadow-[0_2px_10px_rgba(245,180,50,0.35)] transition-transform active:scale-95"
+                      >
+                        {amInActiveGame ? (
+                          <>
+                            <Play className="h-3 w-3" aria-hidden="true" />
+                            <span>عودة للعب</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{activeGame.status === 'waiting' ? 'دخول / مشاهدة' : 'مشاهدة'}</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="room-live-game-skip-btn"
+                        aria-label="تخطي عرض المباراة"
+                        onClick={() => onDismissActiveGame?.(activeGame.id)}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 text-[10.5px] font-bold text-slate-200 transition-colors hover:bg-white/20 active:scale-95"
+                      >
+                        <EyeOff className="h-3 w-3" aria-hidden="true" />
+                        <span>تخطي</span>
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              );
+            })()}
+        </AnimatePresence>
+
+        {/* Compact Ongoing Match Return Bar (shown after user skips the live game card) */}
+        {activeGame &&
+          activeGame.status !== 'finished' &&
+          isActiveGameDismissed &&
+          !isGiftShowcaseActive && (
+            <div className="relative z-[18] flex shrink-0 items-center justify-between border-b border-sky-400/20 bg-[#14072b]/95 px-3 py-1">
+              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-sky-200/95">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
+                <span>مباريات جارية داخل الغرفة</span>
+              </span>
+              <button
+                type="button"
+                data-testid="room-ongoing-matches-chip"
+                onClick={onOpenGameModal}
+                className="inline-flex min-h-[26px] items-center gap-1 rounded-full border border-sky-300/40 bg-sky-500/20 px-2.5 text-[10.5px] font-extrabold text-sky-100 transition-colors hover:bg-sky-500/35"
+              >
+                <Eye className="h-3 w-3 text-sky-300" aria-hidden="true" />
+                <span>عودة للمشاهدة</span>
+              </button>
+            </div>
+          )}
+
+        {/* Live In-Room Event Banner (shown for Boxes, or when a floating Roulette wheel is minimized) */}
+        {activeEvent &&
+          !isGiftShowcaseActive &&
+          onOpenEventModal &&
+          (activeEvent.type !== 'wheel' || rouletteHiddenId === activeEvent.id) &&
+          (() => {
+            const isWheel = activeEvent.type === 'wheel';
+            const isFreeWheel = isWheel && activeEvent.wheelMode === 'free_draw';
+            const isDone = activeEvent.status === 'finished';
+            const wheelAlive = isWheel
+              ? activeEvent.participants.filter((p) => !p.eliminated).length
+              : 0;
+            const boxesRemaining = !isWheel
+              ? activeEvent.totalBoxes - activeEvent.boxes.filter((b) => b.opened).length
+              : 0;
+            return (
+              <button
+                type="button"
+                data-testid="room-live-event-banner"
+                onClick={() => {
+                  if (isWheel) {
+                    setRouletteHiddenId(null);
+                  } else {
+                    onOpenEventModal();
+                  }
+                }}
+                className="relative z-[18] flex w-full shrink-0 items-center justify-between gap-2 border-b border-fuchsia-400/30 bg-[linear-gradient(90deg,#2a0f4d_0%,#1c0a38_60%,#2a1040_100%)] px-3 py-1.5 text-right transition-all hover:brightness-110"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-amber-300/45 bg-fuchsia-500/25 text-amber-300">
+                    <PartyPopper className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-[11px] font-black text-amber-100">
+                      {isWheel
+                        ? isFreeWheel
+                          ? 'فعالية الروليت الحر (فرة واحدة)'
+                          : 'فعالية روليت الإقصاء (4)'
+                        : `فعالية الصناديق (${activeEvent.totalBoxes})`}
+                    </p>
+                    <p className="truncate text-[10px] font-semibold text-fuchsia-200/90">
+                      {isWheel
+                        ? isDone
+                          ? isFreeWheel
+                            ? `الفائز: ${activeEvent.winnerName || 'لاعب'}`
+                            : `الفائز: ${activeEvent.winnerName || 'لاعب'} · ${(activeEvent.winnerPrize ?? activeEvent.prizePool).toLocaleString()} عملة`
+                          : isFreeWheel
+                            ? `${activeEvent.participants.length} مشاركين · اضغط لإظهار العجلة`
+                            : activeEvent.status === 'waiting'
+                              ? `${activeEvent.participants.length}/4 لاعبين · اشتراك ${activeEvent.amountPerUnit.toLocaleString()}`
+                              : `جارية الآن · متبقي ${wheelAlive} لاعبين`
+                        : isDone
+                          ? `ظهرت هدية «${activeEvent.giftName}»!`
+                          : `الهدية المخفية: ${activeEvent.giftName} · متبقي ${boxesRemaining} صندوقاً`}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full border border-amber-300/50 bg-amber-400/20 px-2.5 py-0.5 text-[10.5px] font-black text-amber-100">
+                  {isWheel ? (activeEvent.status === 'waiting' ? 'انضمام' : 'إظهار') : 'عرض'}
+                </span>
+              </button>
+            );
+          })()}
+
         {/* Only Scrollable Region: cleanly sits below the opaque mic stage & announcement bar */}
         <section
           aria-label="المحادثة وسجل الهدايا المباشر"
@@ -1593,6 +1830,29 @@ export function VoiceRoomStage({
             className="pointer-events-none absolute inset-0 z-0 opacity-100"
           />
         ) : null}
+
+        {/* Floating Royal Roulette Stage right over chat feed (matching attached royal design!) */}
+        <AnimatePresence>
+          {activeEvent?.type === 'wheel' &&
+            !isGiftShowcaseActive &&
+            rouletteHiddenId !== activeEvent.id && (
+              <div
+                data-testid="room-floating-roulette-layer"
+                className="pointer-events-none absolute inset-0 z-[26] flex items-center justify-center pl-11 pr-2 pb-1"
+              >
+                <RoyalRouletteStage
+                  event={activeEvent}
+                  currentUserUid={currentUser.uid}
+                  canManage={canManageRoomEvents}
+                  variant="overlay"
+                  onJoin={onJoinWheelEvent}
+                  onSpin={onSpinWheelEvent}
+                  onClear={onClearRoomEvent}
+                  onHide={() => setRouletteHiddenId(activeEvent.id)}
+                />
+              </div>
+            )}
+        </AnimatePresence>
 
         {/* Floating VIP-Tiered Room Entry Banner (flush to left edge, slides out progressively) */}
         <AnimatePresence mode="wait">
@@ -1801,6 +2061,32 @@ export function VoiceRoomStage({
               <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[#1a0b30] bg-emerald-400" />
             )}
           </button>
+
+          {onOpenEventModal && (
+            <button
+              type="button"
+              onClick={() => {
+                if (activeEvent?.type === 'wheel' && rouletteHiddenId === activeEvent.id) {
+                  setRouletteHiddenId(null);
+                  return;
+                }
+                onOpenEventModal();
+              }}
+              data-testid="open-room-event-btn"
+              aria-label={activeEvent && activeEvent.status !== 'finished' ? 'فعالية جارية' : 'فعاليات الغرفة'}
+              title={activeEvent && activeEvent.status !== 'finished' ? 'فعالية جارية' : 'الفعاليات'}
+              className={`relative flex h-10 w-10 items-center justify-center rounded-full border shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all active:scale-95 ${
+                activeEvent && activeEvent.status !== 'finished'
+                  ? 'border-fuchsia-300/80 bg-gradient-to-b from-[#c026d3] to-[#6b21a8] text-white shadow-[0_0_16px_rgba(217,70,239,0.55)]'
+                  : 'border-fuchsia-400/45 bg-[#241143]/92 text-fuchsia-200 hover:border-fuchsia-300/75 hover:bg-[#31185b]'
+              }`}
+            >
+              <PartyPopper className="h-4 w-4 text-amber-200" aria-hidden="true" />
+              {activeEvent && activeEvent.status !== 'finished' && (
+                <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full border border-[#1a0b30] bg-amber-300" />
+              )}
+            </button>
+          )}
 
           {mySeat && (
             <button
