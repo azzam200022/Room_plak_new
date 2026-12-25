@@ -431,7 +431,7 @@
     inset 0 1px 0 rgba(255, 250, 220, 0.42);
 }
 
-/* ─── Luxury Animated Avatar Frames ─── */
+/* ─── Luxury Animated Avatar Frames (Bespoke Signature Motion Suite) ─── */
 @keyframes frame-orbit-spin {
   0% {
     transform: translate(-50%, -50%) rotate(0deg);
@@ -453,40 +453,670 @@
 @keyframes frame-wing-breathe {
   0%,
   100% {
-    transform: translate(-50%, -50%) scale(1);
-    opacity: 0.92;
+    transform: translate(-50%, -50%) scaleX(0.95) scaleY(0.99) translateY(2px);
+    opacity: 0.94;
+    filter: brightness(1) saturate(1.08);
   }
   50% {
-    transform: translate(-50%, -50%) scale(1.06);
+    transform: translate(-50%, -50%) scaleX(1.13) scaleY(1.05) translateY(-4px);
     opacity: 1;
+    filter: brightness(1.36) saturate(1.32);
+  }
+}
+
+@keyframes frame-royal-float {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.99) rotate(-1.5deg);
+    filter: brightness(1) saturate(1.08) drop-shadow(0 0 6px rgba(251, 191, 36, 0.35));
+  }
+  50% {
+    transform: translate(-50%, -52%) scale(1.06) rotate(1.5deg);
+    filter: brightness(1.26) saturate(1.26) drop-shadow(0 0 16px rgba(251, 191, 36, 0.7));
   }
 }
 
 @keyframes frame-flame-flicker {
   0%,
   100% {
-    transform: translate(-50%, -50%) rotate(0deg) scale(1);
-    filter: brightness(1);
+    transform: translate(-50%, -50%) rotate(0deg) scale(0.98);
+    filter: brightness(1.05) saturate(1.15);
   }
-  33% {
-    transform: translate(-50%, -50%) rotate(120deg) scale(1.05);
-    filter: brightness(1.18);
+  25% {
+    transform: translate(-50%, -50%) rotate(90deg) scale(1.12);
+    filter: brightness(1.38) saturate(1.45);
   }
-  66% {
-    transform: translate(-50%, -50%) rotate(240deg) scale(0.98);
-    filter: brightness(1.08);
+  50% {
+    transform: translate(-50%, -50%) rotate(180deg) scale(1.02);
+    filter: brightness(1.18) saturate(1.25);
+  }
+  75% {
+    transform: translate(-50%, -50%) rotate(270deg) scale(1.14);
+    filter: brightness(1.42) saturate(1.5);
   }
 }
 
 @keyframes frame-star-twinkle {
   0%,
   100% {
-    opacity: 0.45;
-    transform: scale(0.8);
+    opacity: 0.2;
+    transform: scale(0.45) rotate(0deg);
   }
   50% {
     opacity: 1;
-    transform: scale(1.22);
+    transform: scale(1.55) rotate(45deg);
+  }
+}
+
+@keyframes frame-aura-ring-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.76);
+    opacity: 0.85;
+  }
+  70% {
+    transform: translate(-50%, -50%) scale(1.06);
+    opacity: 0.22;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.14);
+    opacity: 0;
+  }
+}
+
+@keyframes frame-shimmer-sweep {
+  0% {
+    transform: translate(-120%, -120%) rotate(32deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  55% {
+    transform: translate(120%, 120%) rotate(32deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(120%, 120%) rotate(32deg);
+    opacity: 0;
+  }
+}
+
+@keyframes frame-spark-rise {
+  0% {
+    transform: translateY(8px) scale(0.4);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.25);
+  }
+  75% {
+    opacity: 0.85;
+    transform: translateY(-16px) scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.3);
+  }
+}
+
+/* 1) FIRE DRAGON — Head turns fiercely left & breathes roaring inferno */
+@keyframes sig-dragon-turn {
+  0%, 100% {
+    transform: translate(-50%, -50%) rotate(2.5deg) translateX(2px) scale(0.99);
+    filter: brightness(1.04) saturate(1.18) drop-shadow(0 0 8px rgba(249, 115, 22, 0.55));
+  }
+  22% {
+    transform: translate(-50%, -50%) rotate(-1deg) translateX(0px) scale(1.02);
+    filter: brightness(1.18) saturate(1.3) drop-shadow(0 0 12px rgba(249, 115, 22, 0.72));
+  }
+  38%, 62% {
+    transform: translate(-50%, -50%) rotate(-6.5deg) translateX(-4px) translateY(2px) scale(1.07);
+    filter: brightness(1.36) saturate(1.5) drop-shadow(0 0 22px rgba(239, 68, 68, 0.92));
+  }
+  78% {
+    transform: translate(-50%, -50%) rotate(-2deg) translateX(-1px) scale(1.03);
+    filter: brightness(1.16) saturate(1.25) drop-shadow(0 0 12px rgba(251, 146, 60, 0.7));
+  }
+}
+
+@keyframes sig-dragon-breath {
+  0%, 24% {
+    opacity: 0;
+    transform: rotate(150deg) scaleX(0.08) scaleY(0.45);
+  }
+  34% {
+    opacity: 1;
+    transform: rotate(150deg) scaleX(1.18) scaleY(1.12);
+  }
+  42% {
+    opacity: 0.95;
+    transform: rotate(148deg) scaleX(0.94) scaleY(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(152deg) scaleX(1.26) scaleY(1.2);
+  }
+  58% {
+    opacity: 0.92;
+    transform: rotate(149deg) scaleX(1.04) scaleY(0.95);
+  }
+  68% {
+    opacity: 0.5;
+    transform: rotate(151deg) scaleX(0.65) scaleY(0.75);
+  }
+  76%, 100% {
+    opacity: 0;
+    transform: rotate(150deg) scaleX(0.08) scaleY(0.4);
+  }
+}
+
+@keyframes sig-dragon-eye-flare {
+  0%, 18%, 82%, 100% {
+    opacity: 0.25;
+    transform: translate(-50%, -50%) scale(0.7);
+  }
+  32%, 60% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.85);
+  }
+}
+
+@keyframes sig-ember-surge {
+  0% {
+    transform: translate(0, 8px) scale(0.5);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  60% {
+    transform: translate(-6px, -18px) scale(1.15);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(5px, -36px) scale(0.25);
+    opacity: 0;
+  }
+}
+
+/* 2) CRIMSON ROSES & HEARTS — Double lub-dub heartbeat + tumbling rose petals */
+@keyframes sig-heartbeat-frame {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1.04) saturate(1.12) drop-shadow(0 0 8px rgba(225, 29, 72, 0.45));
+  }
+  14% {
+    transform: translate(-50%, -50%) scale(1.065);
+    filter: brightness(1.24) saturate(1.36) drop-shadow(0 0 18px rgba(244, 63, 94, 0.85));
+  }
+  26% {
+    transform: translate(-50%, -50%) scale(0.995);
+    filter: brightness(1.06) saturate(1.16) drop-shadow(0 0 10px rgba(225, 29, 72, 0.5));
+  }
+  38% {
+    transform: translate(-50%, -50%) scale(1.095);
+    filter: brightness(1.32) saturate(1.42) drop-shadow(0 0 22px rgba(251, 113, 133, 0.95));
+  }
+  58% {
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1.05) saturate(1.12) drop-shadow(0 0 8px rgba(225, 29, 72, 0.42));
+  }
+}
+
+@keyframes sig-heartbeat-wave {
+  0% {
+    transform: translate(-50%, -50%) scale(0.8);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.78;
+    transform: translate(-50%, -50%) scale(0.94);
+  }
+  38% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+  75%, 100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+}
+
+@keyframes sig-ruby-heart-beat {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(0.86);
+    opacity: 0.45;
+  }
+  14% {
+    transform: translate(-50%, -50%) scale(1.35);
+    opacity: 1;
+  }
+  26% {
+    transform: translate(-50%, -50%) scale(0.96);
+    opacity: 0.72;
+  }
+  38% {
+    transform: translate(-50%, -50%) scale(1.52);
+    opacity: 1;
+  }
+  62% {
+    transform: translate(-50%, -50%) scale(0.86);
+    opacity: 0.4;
+  }
+}
+
+@keyframes sig-petal-drift {
+  0% {
+    transform: translate(0, -6px) rotate(0deg) rotateY(0deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  55% {
+    transform: translate(-9px, 14px) rotate(120deg) rotateY(180deg);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(6px, 34px) rotate(260deg) rotateY(360deg);
+    opacity: 0;
+  }
+}
+
+/* 3) PINK HEARTS & CLOUDS — Bouncy pulsing hearts + billowing pink clouds */
+@keyframes sig-cloud-float {
+  0%, 100% {
+    transform: translate(-50%, -49%) scale(0.99);
+    filter: brightness(1.04) saturate(1.1) drop-shadow(0 0 8px rgba(244, 114, 182, 0.45));
+  }
+  50% {
+    transform: translate(-50%, -53%) scale(1.055);
+    filter: brightness(1.22) saturate(1.28) drop-shadow(0 0 18px rgba(244, 114, 182, 0.8));
+  }
+}
+
+@keyframes sig-heart-bubble-rise {
+  0% {
+    transform: translate(-50%, 6px) scale(0.38);
+    opacity: 0;
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1.22);
+  }
+  42% {
+    transform: translate(-54%, -10px) scale(0.95);
+  }
+  62% {
+    transform: translate(-46%, -18px) scale(1.25);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate(-52%, -32px) scale(0.55);
+    opacity: 0;
+  }
+}
+
+@keyframes sig-cloud-billow-l {
+  0%, 100% {
+    transform: translate(-50%, -50%) translateX(-5px) scale(0.95);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate(-50%, -50%) translateX(6px) scale(1.16);
+    opacity: 0.72;
+  }
+}
+
+@keyframes sig-cloud-billow-r {
+  0%, 100% {
+    transform: translate(-50%, -50%) translateX(6px) scale(1.08);
+    opacity: 0.6;
+  }
+  50% {
+    transform: translate(-50%, -50%) translateX(-6px) scale(0.92);
+    opacity: 0.32;
+  }
+}
+
+/* 4) ROYAL LIONS — Majestic surge, twin roar shockwaves & eye flashes */
+@keyframes sig-lion-majesty {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1.05) saturate(1.14) drop-shadow(0 0 8px rgba(245, 158, 11, 0.5));
+  }
+  30% {
+    transform: translate(-50%, -51%) scale(1.045);
+    filter: brightness(1.26) saturate(1.3) drop-shadow(0 0 20px rgba(251, 191, 36, 0.88));
+  }
+  52% {
+    transform: translate(-50%, -50%) scale(1.015);
+    filter: brightness(1.12) saturate(1.18) drop-shadow(0 0 12px rgba(168, 85, 247, 0.55));
+  }
+  72% {
+    transform: translate(-50%, -51%) scale(1.05);
+    filter: brightness(1.28) saturate(1.32) drop-shadow(0 0 20px rgba(251, 191, 36, 0.9));
+  }
+}
+
+@keyframes sig-lion-roar-wave {
+  0%, 12% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0;
+  }
+  24% {
+    opacity: 0.95;
+  }
+  65% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+}
+
+@keyframes sig-lion-eye-flash {
+  0%, 100% {
+    opacity: 0.15;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+  25%, 36% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.65);
+  }
+  55% {
+    opacity: 0.15;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+}
+
+@keyframes sig-crown-sunburst {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(0.85) rotate(-8deg);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.25) rotate(8deg);
+    opacity: 0.85;
+  }
+}
+
+/* 5) AMETHYST DIAMOND CROWN — Tilted electric plasma rings + orbiting faceted gems */
+@keyframes sig-crystal-shimmer {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1.05) saturate(1.15) drop-shadow(0 0 8px rgba(192, 132, 252, 0.55));
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.035);
+    filter: brightness(1.28) contrast(1.08) saturate(1.32) drop-shadow(0 0 20px rgba(216, 180, 254, 0.92));
+  }
+}
+
+@keyframes sig-plasma-tilt-a {
+  0% {
+    transform: translate(-50%, -50%) rotate(-14deg) scaleY(0.42) rotateZ(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(-14deg) scaleY(0.42) rotateZ(360deg);
+  }
+}
+
+@keyframes sig-plasma-tilt-b {
+  0% {
+    transform: translate(-50%, -50%) rotate(16deg) scaleY(0.38) rotateZ(360deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(16deg) scaleY(0.38) rotateZ(0deg);
+  }
+}
+
+@keyframes sig-gem-bob {
+  0%, 100% {
+    transform: translate(-50%, -50%) translateY(3px) rotate(-10deg) scale(0.92);
+    opacity: 0.8;
+  }
+  50% {
+    transform: translate(-50%, -50%) translateY(-6px) rotate(12deg) scale(1.18);
+    opacity: 1;
+  }
+}
+
+@keyframes sig-prism-snap {
+  0%, 70%, 100% {
+    transform: translate(-50%, -50%) scale(0.25) rotate(0deg);
+    opacity: 0;
+  }
+  80% {
+    transform: translate(-50%, -50%) scale(1.65) rotate(22deg);
+    opacity: 1;
+  }
+  90% {
+    transform: translate(-50%, -50%) scale(0.6) rotate(45deg);
+    opacity: 0.4;
+  }
+}
+
+/* 6) ANGEL WINGS GOLD — Wing-beat lift flap + descending feathers + halo glow */
+@keyframes sig-angel-flap {
+  0%, 100% {
+    transform: translate(-50%, -48%) scaleX(0.94) scaleY(0.99);
+    filter: brightness(1.06) saturate(1.08) drop-shadow(0 0 8px rgba(253, 230, 138, 0.45));
+  }
+  38% {
+    transform: translate(-50%, -54%) scaleX(1.09) scaleY(1.03);
+    filter: brightness(1.3) saturate(1.22) drop-shadow(0 0 22px rgba(254, 249, 195, 0.92));
+  }
+  68% {
+    transform: translate(-50%, -50%) scaleX(1.02) scaleY(1.0);
+    filter: brightness(1.15) saturate(1.14) drop-shadow(0 0 14px rgba(253, 224, 71, 0.65));
+  }
+}
+
+@keyframes sig-angel-feather-fall {
+  0% {
+    transform: translate(0, -10px) rotate(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.95;
+  }
+  50% {
+    transform: translate(8px, 12px) rotate(20deg);
+  }
+  80% {
+    opacity: 0.8;
+    transform: translate(-6px, 28px) rotate(-16deg);
+  }
+  100% {
+    transform: translate(4px, 42px) rotate(14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes sig-heaven-beam {
+  0%, 100% {
+    opacity: 0.25;
+    transform: translate(-50%, 0) scaleX(0.85);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translate(-50%, 0) scaleX(1.18);
+  }
+}
+
+/* 7) ROYAL PURPLE FEATHER — Graceful wind-swept breeze + detached plumes */
+@keyframes sig-feather-breeze {
+  0%, 100% {
+    transform: translate(-50%, -50%) rotate(-3.5deg) skewX(-1.5deg) scale(1);
+    filter: brightness(1.05) saturate(1.1) drop-shadow(0 0 8px rgba(192, 132, 252, 0.45));
+  }
+  50% {
+    transform: translate(-50%, -52%) rotate(3.5deg) skewX(1.5deg) scale(1.05);
+    filter: brightness(1.26) saturate(1.32) drop-shadow(0 0 20px rgba(168, 85, 247, 0.85));
+  }
+}
+
+@keyframes sig-purple-plume-drift {
+  0% {
+    transform: translate(0, 8px) rotate(-25deg) scale(0.7);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  60% {
+    transform: translate(10px, -12px) rotate(18deg) scale(1.05);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-4px, -30px) rotate(48deg) scale(0.5);
+    opacity: 0;
+  }
+}
+
+/* 8) PURPLE BUTTERFLIES & ROSES — Flapping wing flight paths + fairy pollen */
+@keyframes sig-garden-sway {
+  0%, 100% {
+    transform: translate(-50%, -50%) rotate(-2deg) scale(1);
+    filter: brightness(1.04) saturate(1.14) drop-shadow(0 0 8px rgba(217, 70, 239, 0.45));
+  }
+  50% {
+    transform: translate(-50%, -51%) rotate(2deg) scale(1.04);
+    filter: brightness(1.22) saturate(1.3) drop-shadow(0 0 18px rgba(232, 121, 249, 0.82));
+  }
+}
+
+@keyframes sig-butterfly-wing-flap {
+  0%, 100% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.22);
+  }
+}
+
+@keyframes sig-butterfly-flight-a {
+  0% {
+    transform: translate(0, 0) rotate(-12deg) scale(0.85);
+    opacity: 0.88;
+  }
+  25% {
+    transform: translate(10px, -10px) rotate(10deg) scale(1.15);
+    opacity: 1;
+  }
+  50% {
+    transform: translate(4px, -20px) rotate(-16deg) scale(1.02);
+    opacity: 0.92;
+  }
+  75% {
+    transform: translate(-6px, -9px) rotate(8deg) scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(0, 0) rotate(-12deg) scale(0.85);
+    opacity: 0.88;
+  }
+}
+
+@keyframes sig-butterfly-flight-b {
+  0% {
+    transform: translate(0, 0) rotate(14deg) scale(0.9);
+    opacity: 0.9;
+  }
+  30% {
+    transform: translate(-11px, -12px) rotate(-12deg) scale(1.18);
+    opacity: 1;
+  }
+  65% {
+    transform: translate(-4px, -22px) rotate(18deg) scale(0.96);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(0, 0) rotate(14deg) scale(0.9);
+    opacity: 0.9;
+  }
+}
+
+/* 9) OBSIDIAN SILK CROWN — Liquid gold eclipse arcs + velvet foil glide */
+@keyframes sig-obsidian-glide {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1) rotate(-1.2deg);
+    filter: contrast(1.06) brightness(1.02) drop-shadow(0 0 8px rgba(245, 196, 81, 0.45));
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.035) rotate(1.2deg);
+    filter: contrast(1.14) brightness(1.22) drop-shadow(0 0 18px rgba(252, 211, 77, 0.85));
+  }
+}
+
+@keyframes sig-eclipse-orbit-a {
+  0% {
+    transform: translate(-50%, -50%) rotate(8deg) scaleY(0.4) rotateZ(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(8deg) scaleY(0.4) rotateZ(360deg);
+  }
+}
+
+@keyframes sig-eclipse-orbit-b {
+  0% {
+    transform: translate(-50%, -50%) rotate(-12deg) scaleY(0.36) rotateZ(360deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(-12deg) scaleY(0.36) rotateZ(0deg);
+  }
+}
+
+/* 10) CRESCENT MOON & CLOUDS — Moon cradle rock, swinging stars & shooting meteor */
+@keyframes sig-moon-cradle {
+  0%, 100% {
+    transform: translate(-50%, -50%) rotate(-4deg) translateY(2px);
+    filter: brightness(1.04) saturate(1.1) drop-shadow(0 0 8px rgba(253, 224, 71, 0.48));
+  }
+  50% {
+    transform: translate(-50%, -52%) rotate(4deg) translateY(-3px);
+    filter: brightness(1.26) saturate(1.25) drop-shadow(0 0 20px rgba(250, 204, 21, 0.85));
+  }
+}
+
+@keyframes sig-pendulum-swing-a {
+  0%, 100% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(16deg);
+  }
+}
+
+@keyframes sig-pendulum-swing-b {
+  0%, 100% {
+    transform: rotate(14deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes sig-shooting-meteor {
+  0%, 18% {
+    transform: translate(-35%, -10%) rotate(28deg) scaleX(0.15);
+    opacity: 0;
+  }
+  26% {
+    opacity: 1;
+    transform: translate(-10%, 4%) rotate(28deg) scaleX(1.2);
+  }
+  42% {
+    transform: translate(85%, 56%) rotate(28deg) scaleX(0.8);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(85%, 56%) rotate(28deg) scaleX(0.2);
+    opacity: 0;
   }
 }
 
@@ -525,34 +1155,102 @@
 }
 
 .anim-frame-spin {
-  animation: frame-orbit-spin 4.8s linear infinite;
+  animation: frame-orbit-spin 2.8s linear infinite;
   will-change: transform;
 }
 
 .anim-frame-spin-slow {
-  animation: frame-orbit-spin 9s linear infinite;
+  animation: frame-orbit-spin 4.6s linear infinite;
   will-change: transform;
 }
 
 .anim-frame-spin-rev {
-  animation: frame-orbit-spin-rev 7s linear infinite;
+  animation: frame-orbit-spin-rev 3.6s linear infinite;
   will-change: transform;
 }
 
 .anim-frame-wings {
-  animation: frame-wing-breathe 2.8s ease-in-out infinite;
-  will-change: transform, opacity;
+  animation: frame-wing-breathe 1.8s ease-in-out infinite;
+  will-change: transform, opacity, filter;
+}
+
+.anim-frame-royal-float {
+  animation: frame-royal-float 3s ease-in-out infinite;
+  will-change: transform, filter;
 }
 
 .anim-frame-flame {
-  animation: frame-flame-flicker 3.6s linear infinite;
+  animation: frame-flame-flicker 2s linear infinite;
   will-change: transform, filter;
 }
 
 .anim-frame-star {
-  animation: frame-star-twinkle 1.8s ease-in-out infinite;
+  animation: frame-star-twinkle 1.3s ease-in-out infinite;
   will-change: transform, opacity;
 }
+
+.anim-frame-aura-pulse {
+  animation: frame-aura-ring-pulse 2.2s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.anim-frame-shimmer-sweep {
+  animation: frame-shimmer-sweep 2.7s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.anim-frame-spark-rise {
+  animation: frame-spark-rise 2.3s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Bespoke signature utility classes */
+.sig-dragon-turn { animation: sig-dragon-turn 2.8s ease-in-out infinite; will-change: transform, filter; }
+.sig-dragon-breath { animation: sig-dragon-breath 2.8s ease-in-out infinite; will-change: transform, opacity; }
+.sig-dragon-eye-flare { animation: sig-dragon-eye-flare 2.8s ease-in-out infinite; will-change: transform, opacity; }
+.sig-ember-surge { animation: sig-ember-surge 1.7s ease-out infinite; will-change: transform, opacity; }
+
+.sig-heartbeat-frame { animation: sig-heartbeat-frame 1.6s ease-in-out infinite; will-change: transform, filter; }
+.sig-heartbeat-wave { animation: sig-heartbeat-wave 1.6s ease-out infinite; will-change: transform, opacity; }
+.sig-ruby-heart-beat { animation: sig-ruby-heart-beat 1.6s ease-in-out infinite; will-change: transform, opacity; }
+.sig-petal-drift { animation: sig-petal-drift 3.4s ease-in-out infinite; will-change: transform, opacity; }
+
+.sig-cloud-float { animation: sig-cloud-float 2.6s ease-in-out infinite; will-change: transform, filter; }
+.sig-heart-bubble-rise { animation: sig-heart-bubble-rise 2.6s ease-in-out infinite; will-change: transform, opacity; }
+.sig-cloud-billow-l { animation: sig-cloud-billow-l 3.4s ease-in-out infinite; will-change: transform, opacity; }
+.sig-cloud-billow-r { animation: sig-cloud-billow-r 3.8s ease-in-out infinite; will-change: transform, opacity; }
+
+.sig-lion-majesty { animation: sig-lion-majesty 2.9s ease-in-out infinite; will-change: transform, filter; }
+.sig-lion-roar-wave { animation: sig-lion-roar-wave 2.9s ease-out infinite; will-change: transform, opacity; }
+.sig-lion-eye-flash { animation: sig-lion-eye-flash 2.9s ease-in-out infinite; will-change: transform, opacity; }
+.sig-crown-sunburst { animation: sig-crown-sunburst 2.4s ease-in-out infinite; will-change: transform, opacity; }
+
+.sig-crystal-shimmer { animation: sig-crystal-shimmer 2.1s ease-in-out infinite; will-change: transform, filter; }
+.sig-plasma-tilt-a { animation: sig-plasma-tilt-a 2.3s linear infinite; will-change: transform; }
+.sig-plasma-tilt-b { animation: sig-plasma-tilt-b 2.9s linear infinite; will-change: transform; }
+.sig-gem-bob { animation: sig-gem-bob 2.2s ease-in-out infinite; will-change: transform, opacity; }
+.sig-prism-snap { animation: sig-prism-snap 2.4s ease-in-out infinite; will-change: transform, opacity; }
+
+.sig-angel-flap { animation: sig-angel-flap 2.2s ease-in-out infinite; will-change: transform, filter; }
+.sig-angel-feather-fall { animation: sig-angel-feather-fall 3.8s ease-in-out infinite; will-change: transform, opacity; }
+.sig-heaven-beam { animation: sig-heaven-beam 2.6s ease-in-out infinite; will-change: transform, opacity; }
+
+.sig-feather-breeze { animation: sig-feather-breeze 3s ease-in-out infinite; will-change: transform, filter; }
+.sig-purple-plume-drift { animation: sig-purple-plume-drift 3.2s ease-in-out infinite; will-change: transform, opacity; }
+
+.sig-garden-sway { animation: sig-garden-sway 3.1s ease-in-out infinite; will-change: transform, filter; }
+.sig-butterfly-wing-flap { animation: sig-butterfly-wing-flap 0.28s ease-in-out infinite; will-change: transform; }
+.sig-butterfly-flight-a { animation: sig-butterfly-flight-a 3.8s ease-in-out infinite; will-change: transform, opacity; }
+.sig-butterfly-flight-b { animation: sig-butterfly-flight-b 4.3s ease-in-out infinite; will-change: transform, opacity; }
+
+.sig-obsidian-glide { animation: sig-obsidian-glide 3.4s ease-in-out infinite; will-change: transform, filter; }
+.sig-eclipse-orbit-a { animation: sig-eclipse-orbit-a 2.6s linear infinite; will-change: transform; }
+.sig-eclipse-orbit-b { animation: sig-eclipse-orbit-b 3.3s linear infinite; will-change: transform; }
+
+.sig-moon-cradle { animation: sig-moon-cradle 3.6s ease-in-out infinite; will-change: transform, filter; }
+.sig-pendulum-swing-a { animation: sig-pendulum-swing-a 2.4s ease-in-out infinite; transform-origin: top center; will-change: transform; }
+.sig-pendulum-swing-b { animation: sig-pendulum-swing-b 2.9s ease-in-out infinite; transform-origin: top center; will-change: transform; }
+.sig-shooting-meteor { animation: sig-shooting-meteor 3.5s ease-in infinite; will-change: transform, opacity; }
 
 .anim-seat-sticker {
   animation: sticker-seat-pop 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -774,6 +1472,95 @@
 .anim-smiley-clap { animation: smiley-clap 0.38s ease-in-out infinite; }
 .anim-smiley-spin-pop { animation: smiley-spin-pop 0.72s ease-in-out infinite; }
 .anim-smiley-sway { animation: smiley-sway 0.9s ease-in-out infinite; }
+
+/* ===== Throwable Interactive Actions (Heart / Rose / Egg / Tomato / Slipper / Bomb) ===== */
+@keyframes throw-flight-arc {
+  0% {
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.75) rotate(0deg);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translate(-50%, -50%) translate3d(calc(var(--throw-dx) * 0.5), calc(var(--throw-dy) * 0.5 - 64px), 0) scale(1.28) rotate(200deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(var(--throw-dx), var(--throw-dy), 0) scale(1.05) rotate(360deg);
+    opacity: 1;
+  }
+}
+
+@keyframes throw-impact-pop {
+  0% {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+  16% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+  30% {
+    transform: scale(0.96);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(1.02) translateY(3px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.88) translateY(10px);
+    opacity: 0;
+  }
+}
+
+@keyframes throw-impact-ring {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.95;
+  }
+  65% {
+    transform: scale(1.55);
+    opacity: 0.35;
+  }
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+
+@keyframes throw-particle-burst {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.4);
+    opacity: 1;
+  }
+  75% {
+    transform: translate3d(var(--p-x), var(--p-y), 0) scale(1.15);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(calc(var(--p-x) * 1.25), calc(var(--p-y) * 1.25 + 14px), 0) scale(0.5);
+    opacity: 0;
+  }
+}
+
+.anim-throw-flight {
+  animation: throw-flight-arc 0.54s cubic-bezier(0.2, 0.72, 0.25, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-throw-impact {
+  animation: throw-impact-pop 1.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-throw-ring {
+  animation: throw-impact-ring 0.85s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.anim-throw-particle {
+  animation: throw-particle-burst 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,

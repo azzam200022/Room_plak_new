@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="160" height="160">
+  <defs>
+    <linearGradient id="rc-g" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef9c3"/>
+      <stop offset="48%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#92400e"/>
+    </linearGradient>
+    <style>
+      .rc-bob{transform-origin:60px 66px;animation:bob 1.2s ease-in-out infinite}
+      .rc-tw{transform-origin:60px 20px;animation:tw 0.9s ease-in-out infinite}
+      @keyframes bob{0%,100%{transform:translateY(3px) rotate(-4deg)}50%{transform:translateY(-6px) rotate(4deg)}}
+      @keyframes tw{0%,100%{transform:scale(0.6);opacity:0.5}50%{transform:scale(1.25);opacity:1}}
+    </style>
+  </defs>
+  <g class="rc-bob">
+    <path d="M16 82 L12 40 L38 58 L60 28 L82 58 L108 40 L104 82 Z" fill="url(#rc-g)" stroke="#fef3c7" stroke-width="3" stroke-linejoin="round"/>
+    <rect x="16" y="79" width="88" height="15" rx="6" fill="url(#rc-g)" stroke="#fef3c7" stroke-width="2.5"/>
+    <circle cx="12" cy="36" r="6" fill="#fef08a" stroke="#92400e" stroke-width="2"/>
+    <circle cx="60" cy="24" r="7.5" fill="#fef08a" stroke="#92400e" stroke-width="2"/>
+    <circle cx="108" cy="36" r="6" fill="#fef08a" stroke="#92400e" stroke-width="2"/>
+    <circle cx="38" cy="86.5" r="4" fill="#38bdf8"/>
+    <circle cx="60" cy="86.5" r="5" fill="#f43f5e"/>
+    <circle cx="82" cy="86.5" r="4" fill="#34d399"/>
+  </g>
+  <path class="rc-tw" d="M60 4 L62 11 L69 13 L62 15 L60 22 L58 15 L51 13 L58 11 Z" fill="#fef08a"/>
+</svg>

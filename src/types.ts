@@ -150,6 +150,34 @@ export interface VoiceRoom {
   members?: RoomMemberInfo[];
   micRequests?: MicRequestItem[];
   bans?: RoomBanRecord[];
+  customSounds?: RoomCustomSound[];
+  createdAt: number;
+}
+
+export type SoundboardCategory = 'welcome' | 'applause' | 'reaction' | 'events';
+
+export interface RoomCustomSound {
+  id: string;
+  label: string;
+  category: SoundboardCategory;
+  emoji: string;
+  audioUrl: string;
+  uploadedByUid: string;
+  uploadedByName: string;
+  createdAt: number;
+}
+
+export interface SoundboardPlayEvent {
+  playId: string;
+  roomId: string;
+  soundId: string;
+  label: string;
+  emoji: string;
+  category: SoundboardCategory;
+  senderUid: string;
+  senderName: string;
+  senderAvatar?: string;
+  audioUrl?: string;
   createdAt: number;
 }
 
@@ -578,6 +606,19 @@ export interface GameChatMessage {
   text: string;
   stickerUrl?: string;
   type: 'chat' | 'gift' | 'system';
+  createdAt: number;
+}
+
+export interface ThrowablePlayEvent {
+  throwId: string;
+  scope: 'room' | 'game';
+  scopeId: string;
+  actionId: string;
+  senderUid: string;
+  senderName: string;
+  senderAvatar?: string;
+  targetUid: string;
+  targetName: string;
   createdAt: number;
 }
 

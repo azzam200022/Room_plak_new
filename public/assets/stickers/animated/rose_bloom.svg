@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="160" height="160">
+  <defs>
+    <radialGradient id="rb-g" cx="42%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#fda4af"/>
+      <stop offset="48%" stop-color="#e11d48"/>
+      <stop offset="100%" stop-color="#881337"/>
+    </radialGradient>
+    <linearGradient id="rb-leaf" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#15803d"/>
+    </linearGradient>
+    <style>
+      .rb-all{transform-origin:60px 105px;animation:sway 1.6s ease-in-out infinite}
+      .rb-p{animation:pet 1.8s ease-in-out infinite}
+      @keyframes sway{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}}
+      @keyframes pet{0%,100%{transform:translate(0,0);opacity:0.9}50%{transform:translate(8px,10px);opacity:0.25}}
+    </style>
+  </defs>
+  <g class="rb-all">
+    <path d="M60 58 C58 76 58 92 60 110" stroke="#166534" stroke-width="6.5" stroke-linecap="round" fill="none"/>
+    <path d="M59 80 C44 74 33 78 28 88 C41 91 52 88 59 83 Z" fill="url(#rb-leaf)" stroke="#dcfce7" stroke-width="1.5"/>
+    <path d="M61 76 C77 69 88 73 93 83 C79 87 68 84 61 79 Z" fill="url(#rb-leaf)" stroke="#dcfce7" stroke-width="1.5"/>
+    <path d="M60 16 C79 16 92 31 87 49 C82 64 68 68 60 68 C52 68 38 64 33 49 C28 31 41 16 60 16 Z" fill="url(#rb-g)" stroke="#ffe4e6" stroke-width="2.4"/>
+    <path d="M44 38 C46 25 74 25 76 38 C76 50 56 56 49 46 C44 39 54 32 62 36 C68 39 65 45 59 44" fill="none" stroke="#ffe4e6" stroke-width="3.2" stroke-linecap="round"/>
+    <circle cx="60" cy="40" r="6" fill="#be123c" stroke="#fecdd3" stroke-width="1.6"/>
+  </g>
+  <ellipse class="rb-p" cx="92" cy="48" rx="6" ry="3.5" transform="rotate(35 92 48)" fill="#fb7185"/>
+  <circle cx="30" cy="28" r="3.5" fill="#fef08a"/>
+</svg>

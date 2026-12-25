@@ -55,6 +55,9 @@ import type {
   RoomMessageReply,
   RoomPrivacy,
   RoomThemeItem,
+  SoundboardCategory,
+  SoundboardPlayEvent,
+  ThrowablePlayEvent,
   UserProfile,
   VoiceRoom,
   WalletTransaction,
@@ -123,6 +126,8 @@ import {
   openMysteryBoxApi,
   awardMysteryBoxGiftApi,
   clearRoomEventApi,
+  uploadRoomCustomSoundApi,
+  deleteRoomCustomSoundApi,
   type BootstrapResponse,
 } from './services/apiClient';
 import {
@@ -252,6 +257,15 @@ function AppShell() {
   const [activeGamesByRoom, setActiveGamesByRoom] = useState<Record<string, RoomGameState>>({});
   const [activeEventsByRoom, setActiveEventsByRoom] = useState<
     Record<string, import('./types').RoomEventState>
+  >({});
+  const [latestSoundboardByRoom, setLatestSoundboardByRoom] = useState<
+    Record<string, SoundboardPlayEvent>
+  >({});
+  const [latestRoomThrowByRoom, setLatestRoomThrowByRoom] = useState<
+    Record<string, ThrowablePlayEvent>
+  >({});
+  const [latestGameThrowByGameId, setLatestGameThrowByGameId] = useState<
+    Record<string, ThrowablePlayEvent>
   >({});
   const [onlineGames, setOnlineGames] = useState<RoomGameState[]>([]);
   const [openOnlineGames, setOpenOnlineGames] = useState<RoomGameState[]>([]);
@@ -849,6 +863,18 @@ function AppShell() {
               delete copy[rid];
               return copy;
             });
+          } else if (type === 'soundboard:played' && data.roomId && data.event) {
+            const rid = String(data.roomId);
+            const ev = data.event as SoundboardPlayEvent;
+            setLatestSoundboardByRoom((prev) => ({ ...prev, [rid]: ev }));
+          } else if (type === 'room:thrown' && data.roomId && data.event) {
+            const rid = String(data.roomId);
+            const ev = data.event as ThrowablePlayEvent;
+            setLatestRoomThrowByRoom((prev) => ({ ...prev, [rid]: ev }));
+          } else if (type === 'game:thrown' && data.gameId && data.event) {
+            const gid = String(data.gameId);
+            const ev = data.event as ThrowablePlayEvent;
+            setLatestGameThrowByGameId((prev) => ({ ...prev, [gid]: ev }));
           } else if (type === 'online-game:state' && data.game) {
             const g = data.game as RoomGameState;
             setOnlineGames((prev) => {
@@ -1811,6 +1837,72 @@ function AppShell() {
     }
   };
 
+  const handleSendRoomThrow = useCallback(
+    (payload: { roomId: string; actionId: string; targetUid: string; targetName: string }) => {
+      const now = Date.now();
+      const ev: ThrowablePlayEvent = {
+        throwId: `thr_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        scope: 'room',
+        scopeId: payload.roomId,
+        actionId: payload.actionId,
+        senderUid: currentUser.uid,
+        senderName: currentUser.displayName,
+        senderAvatar: currentUser.avatarUrl,
+        targetUid: payload.targetUid,
+        targetName: payload.targetName,
+        createdAt: now,
+      };
+      setLatestRoomThrowByRoom((prev) => ({ ...prev, [payload.roomId]: ev }));
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: 'room:throw',
+            roomId: payload.roomId,
+            throwId: ev.throwId,
+            actionId: payload.actionId,
+            targetUid: payload.targetUid,
+            targetName: payload.targetName,
+          })
+        );
+      }
+    },
+    [currentUser.uid, currentUser.displayName, currentUser.avatarUrl]
+  );
+
+  const handleSendGameThrow = useCallback(
+    (payload: { gameId: string; actionId: string; targetUid: string; targetName: string }) => {
+      const now = Date.now();
+      const ev: ThrowablePlayEvent = {
+        throwId: `gthr_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        scope: 'game',
+        scopeId: payload.gameId,
+        actionId: payload.actionId,
+        senderUid: currentUser.uid,
+        senderName: currentUser.displayName,
+        senderAvatar: currentUser.avatarUrl,
+        targetUid: payload.targetUid,
+        targetName: payload.targetName,
+        createdAt: now,
+      };
+      setLatestGameThrowByGameId((prev) => ({ ...prev, [payload.gameId]: ev }));
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: 'game:throw',
+            gameId: payload.gameId,
+            throwId: ev.throwId,
+            actionId: payload.actionId,
+            targetUid: payload.targetUid,
+            targetName: payload.targetName,
+          })
+        );
+      }
+    },
+    [currentUser.uid, currentUser.displayName, currentUser.avatarUrl]
+  );
+
   const handleSendMatchGift = async (
     gameId: string,
     gift: GiftItem,
@@ -2678,6 +2770,30 @@ function AppShell() {
                 };
               }
             }}
+            onOpenMysteryBox={async (boxIndex) => {
+              try {
+                const res = await openMysteryBoxApi(currentUser.uid, activeRoom.id, boxIndex);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true, foundGift: res.foundGift };
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'تعذر فتح الصندوق.',
+                };
+              }
+            }}
+            onAwardMysteryBoxGift={async (recipientUid) => {
+              try {
+                const res = await awardMysteryBoxGiftApi(currentUser.uid, activeRoom.id, recipientUid);
+                setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
+                return { ok: true };
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'تعذر تسليم الهدية.',
+                };
+              }
+            }}
             onClearRoomEvent={async () => {
               try {
                 await clearRoomEventApi(currentUser.uid, activeRoom.id);
@@ -2691,6 +2807,79 @@ function AppShell() {
                 return {
                   ok: false,
                   error: err instanceof Error ? err.message : 'تعذر تنظيف الفعالية.',
+                };
+              }
+            }}
+            latestSoundboardEvent={latestSoundboardByRoom[activeRoom.id] ?? null}
+            latestThrowEvent={latestRoomThrowByRoom[activeRoom.id] ?? null}
+            onSendThrow={(payload) =>
+              handleSendRoomThrow({
+                roomId: activeRoom.id,
+                actionId: payload.actionId,
+                targetUid: payload.targetUid,
+                targetName: payload.targetName,
+              })
+            }
+            onPlaySoundboard={(payload) => {
+              const ws = wsRef.current;
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(
+                  JSON.stringify({
+                    type: 'soundboard:play',
+                    roomId: activeRoom.id,
+                    playId: payload.playId,
+                    soundId: payload.soundId,
+                    label: payload.label,
+                    emoji: payload.emoji,
+                    category: payload.category,
+                    audioUrl: payload.audioUrl,
+                  })
+                );
+              }
+            }}
+            onUploadCustomSound={async (
+              file: File,
+              meta: { label: string; category: SoundboardCategory; emoji: string }
+            ) => {
+              try {
+                const res = await uploadRoomCustomSoundApi(
+                  currentUser.uid,
+                  activeRoom.id,
+                  file,
+                  meta
+                );
+                if (res.room) {
+                  setRooms((prev) =>
+                    prev.map((r) => (r.id === res.room!.id ? res.room! : r))
+                  );
+                }
+                showToast(`تمت إضافة الصوت «${res.sound.label}» إلى الغرفة.`);
+                return { ok: true };
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'تعذر رفع الملف الصوتي.',
+                };
+              }
+            }}
+            onDeleteCustomSound={async (soundId: string) => {
+              try {
+                const res = await deleteRoomCustomSoundApi(
+                  currentUser.uid,
+                  activeRoom.id,
+                  soundId
+                );
+                if (res.room) {
+                  setRooms((prev) =>
+                    prev.map((r) => (r.id === res.room!.id ? res.room! : r))
+                  );
+                }
+                showToast('تم حذف الصوت المخصص من الغرفة.');
+                return { ok: true };
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'تعذر حذف الصوت المخصص.',
                 };
               }
             }}
@@ -3199,9 +3388,7 @@ function AppShell() {
               try {
                 const res = await createRoomEventApi(currentUser.uid, activeRoom.id, payload);
                 setActiveEventsByRoom((prev) => ({ ...prev, [activeRoom.id]: res.event }));
-                if (payload.type === 'wheel') {
-                  setShowEventModal(false);
-                }
+                setShowEventModal(false);
                 return { ok: true };
               } catch (err) {
                 return { ok: false, error: err instanceof Error ? err.message : 'تعذر إطلاق الفعالية.' };
@@ -3398,6 +3585,14 @@ function AppShell() {
               }
             }}
             onSendMatchChat={handleSendMatchChat}
+            latestThrowEvent={
+              activeGamesByRoom[activeRoom.id]?.id
+                ? latestGameThrowByGameId[activeGamesByRoom[activeRoom.id].id] ?? null
+                : null
+            }
+            onSendThrow={(payload) =>
+              handleSendGameThrow(payload)
+            }
             onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
             onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
             onSendMatchGift={handleSendMatchGift}
@@ -3508,6 +3703,8 @@ function AppShell() {
             }}
             onInviteFriendToMatch={handleInviteFriendToOnlineGame}
             onSendMatchChat={handleSendMatchChat}
+            latestThrowEvent={latestGameThrowByGameId[activeOnlineGame.id] ?? null}
+            onSendThrow={(payload) => handleSendGameThrow(payload)}
             onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
             onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
             onSendMatchGift={handleSendMatchGift}
@@ -3594,6 +3791,8 @@ function AppShell() {
           onPerformAction={async () => ({ ok: false, error: 'أنت تشاهد المباراة حالياً.' })}
           onCloseGame={async () => handleCloseSpectate()}
           onSendMatchChat={handleSendMatchChat}
+          latestThrowEvent={latestGameThrowByGameId[spectatingGame.id] ?? null}
+          onSendThrow={(payload) => handleSendGameThrow(payload)}
           onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
           onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
           onSendMatchGift={handleSendMatchGift}

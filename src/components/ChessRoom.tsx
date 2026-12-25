@@ -9,6 +9,7 @@ import {
   Mic,
   MicOff,
   RotateCcw,
+  Smile,
   Volume2,
   VolumeX,
   X,
@@ -27,6 +28,7 @@ import {
 } from '../utils/chessAssets';
 import { gameSoundFx } from '../three/soundFx';
 import { unoAudioManager } from '../audioManager';
+import { ThrowableActionBar } from './ThrowableStageOverlay';
 
 interface ChessRoomProps {
   game: RoomGameState;
@@ -39,6 +41,7 @@ interface ChessRoomProps {
   isSpectating?: boolean;
   agoraHasActiveSpeaker?: boolean;
   activeSpeakerUids?: string[];
+  activeAvatarStickers?: Record<string, { url: string; id: string }>;
   sfxMuted: boolean;
   selectedSquare: [number, number] | null;
   busy: boolean;
@@ -48,6 +51,11 @@ interface ChessRoomProps {
   onToggleMic?: () => void;
   onOpenChat: () => void;
   onOpenGifts?: () => void;
+  onSendThrow?: (payload: {
+    actionId: string;
+    targetUid: string;
+    targetName: string;
+  }) => void;
   onSelectPlayer?: (player: RoomGamePlayer) => void;
   onPerformMove: (from: [number, number], to: [number, number]) => void;
   onRequestPromotion: (from: [number, number], to: [number, number]) => void;
@@ -78,6 +86,8 @@ function CircularPlayerAvatar({
   isMicOn,
   showBadges = true,
   avatarFrameId,
+  throwTargetUid,
+  activeSticker,
 }: {
   src?: string;
   name: string;
@@ -86,11 +96,13 @@ function CircularPlayerAvatar({
   isMicOn?: boolean;
   showBadges?: boolean;
   avatarFrameId?: string;
+  throwTargetUid?: string;
+  activeSticker?: { url: string; id: string } | null;
 }) {
   const frameItem = findCosmeticItem(avatarFrameId);
   const hasFrame = Boolean(frameItem && frameItem.category === 'avatar_frame');
   return (
-    <div className="relative shrink-0">
+    <div className="relative shrink-0" data-throw-target-uid={throwTargetUid}>
       <div
         className={`relative flex aspect-square ${sizeClass} items-center justify-center rounded-full ${
           hasFrame && frameItem!.ringCss
@@ -134,6 +146,16 @@ function CircularPlayerAvatar({
           sizePercent={132}
           centerClass="left-1/2 top-1/2"
           zIndexClass="z-[5]"
+        />
+      )}
+      {activeSticker && (
+        <img
+          key={`chess-stk-${activeSticker.id}`}
+          src={activeSticker.url}
+          alt="ملصق"
+          data-testid="chess-avatar-sticker-overlay"
+          decoding="async"
+          className="anim-seat-sticker pointer-events-none absolute left-1/2 top-1/2 z-30 h-[142%] w-[142%] max-w-none object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
         />
       )}
 
@@ -186,6 +208,7 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
   isSpectating = false,
   agoraHasActiveSpeaker = false,
   activeSpeakerUids = [],
+  activeAvatarStickers = {},
   sfxMuted,
   selectedSquare,
   busy,
@@ -195,12 +218,14 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
   onToggleMic,
   onOpenChat,
   onOpenGifts,
+  onSendThrow,
   onSelectPlayer,
   onPerformMove,
   onRequestPromotion,
   onRequestExitOrForfeit,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [throwPickerOpen, setThrowPickerOpen] = useState(false);
   const [hintCollapsed, setHintCollapsed] = useState(false);
   const [is3DTilt, setIs3DTilt] = useState(true);
   const [audioSnap, setAudioSnap] = useState(() => unoAudioManager.getSnapshot());
@@ -755,6 +780,10 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                   isSpeaking={meSpeaking}
                   isMicOn={isMyMicOn}
                   sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+                  throwTargetUid={mePlayer?.uid ?? currentUser.uid}
+                  activeSticker={
+                    mePlayer?.uid ? activeAvatarStickers[mePlayer.uid] ?? null : null
+                  }
                   avatarFrameId={
                     mePlayer?.uid === currentUser.uid
                       ? currentUser.equippedAvatarFrame
@@ -816,6 +845,10 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                   isSpeaking={oppSpeaking}
                   isMicOn={false}
                   sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+                  throwTargetUid={opponentPlayer?.uid}
+                  activeSticker={
+                    opponentPlayer?.uid ? activeAvatarStickers[opponentPlayer.uid] ?? null : null
+                  }
                   avatarFrameId={opponentPlayer?.avatarFrame}
                 />
               </button>
@@ -1341,6 +1374,44 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                   )}
                 </button>
               </div>
+
+              {onSendThrow && opponentPlayer && (
+                <div className="relative">
+                  {throwPickerOpen && (
+                    <div
+                      dir="rtl"
+                      data-testid="chess-throw-popover"
+                      className="absolute bottom-12 left-1/2 z-40 w-[268px] -translate-x-1/2 rounded-2xl border border-amber-300/50 bg-[#180830]/96 p-2 shadow-[0_14px_34px_rgba(0,0,0,0.8)] backdrop-blur-md"
+                    >
+                      <ThrowableActionBar
+                        title={`إرسال حركة إلى ${opponentPlayer.displayName}`}
+                        compact
+                        onSelectAction={(actionId) => {
+                          onSendThrow({
+                            actionId,
+                            targetUid: opponentPlayer.uid,
+                            targetName: opponentPlayer.displayName,
+                          });
+                          setThrowPickerOpen(false);
+                        }}
+                      />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setThrowPickerOpen((v) => !v)}
+                    aria-label="إرسال حركة للخصم"
+                    data-testid="chess-dock-throw-btn"
+                    className={`flex h-9 w-9 items-center justify-center rounded-full border transition-transform active:scale-90 ${
+                      throwPickerOpen
+                        ? 'border-amber-300 bg-amber-400/25 text-amber-100'
+                        : 'border-white/20 bg-white/10 text-amber-200'
+                    }`}
+                  >
+                    <Smile className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
 
               <button
                 type="button"

@@ -160,15 +160,40 @@ export function AnimatedAvatarFrameOverlay({
   }
 
   if (imageUrl) {
+    const accent = frameItem.accentHex || '#F5C451';
+    const isRoyalAnimated = Boolean(
+      frameItem.isAnimated || imageUrl.includes('/assets/frames/')
+    );
+    const imgSizeStyle: React.CSSProperties =
+      frameItem.frameFit === 'contain' || imageUrl.includes('/assets/frames/')
+        ? {
+            width: `${Math.max(sizePercent, 168)}%`,
+            height: `${Math.max(sizePercent, 168)}%`,
+          }
+        : sizePxStyle;
+
+    if (!isRoyalAnimated) {
+      return (
+        <img
+          src={imageUrl}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          style={imgSizeStyle}
+          className={`pointer-events-none absolute ${centerClass} ${zIndexClass} aspect-square max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]`}
+        />
+      );
+    }
+
     return (
-      <img
-        src={imageUrl}
-        alt=""
-        aria-hidden="true"
-        referrerPolicy="no-referrer"
-        draggable={false}
-        style={sizePxStyle}
-        className={`pointer-events-none absolute ${centerClass} ${zIndexClass} aspect-square max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]`}
+      <BespokeRoyalFrameOverlay
+        frameId={frameItem.id}
+        imageUrl={imageUrl}
+        accent={accent}
+        centerClass={centerClass}
+        zIndexClass={zIndexClass}
+        imgSizeStyle={imgSizeStyle}
       />
     );
   }
@@ -499,6 +524,655 @@ export function AnimatedAvatarFrameOverlay({
           </g>
         ))}
       </svg>
+    </div>
+  );
+}
+
+/* ─── Pure SVG Shape Primitives for Signature Frame Animations ─── */
+function HeartGlyph({ fill, glow, className = '', style }: { fill: string; glow: string; className?: string; style?: React.CSSProperties }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      style={{ filter: `drop-shadow(0 0 5px ${glow})`, ...style }}
+    >
+      <path
+        d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+        fill={fill}
+      />
+      <ellipse cx="8" cy="7.5" rx="2" ry="1.1" fill="#ffffff" fillOpacity="0.65" transform="rotate(-25 8 7.5)" />
+    </svg>
+  );
+}
+
+function StarSpark({ fill = '#fffbeb', glow, className = '', style }: { fill?: string; glow: string; className?: string; style?: React.CSSProperties }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      className={className}
+      style={{ filter: `drop-shadow(0 0 6px ${glow})`, ...style }}
+    >
+      <path d="M10 0 L12 7.6 L20 10 L12 12.4 L10 20 L8 12.4 L0 10 L8 7.6 Z" fill={fill} />
+    </svg>
+  );
+}
+
+function DiamondGem({ fill, stroke, glow, className = '', style }: { fill: string; stroke: string; glow: string; className?: string; style?: React.CSSProperties }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      style={{ filter: `drop-shadow(0 0 6px ${glow})`, ...style }}
+    >
+      <polygon points="12,1 21,9 12,23 3,9" fill={fill} stroke={stroke} strokeWidth="1.2" />
+      <polygon points="12,1 16,9 12,23 8,9" fill="#ffffff" fillOpacity="0.32" />
+      <line x1="3" y1="9" x2="21" y2="9" stroke="#ffffff" strokeOpacity="0.65" strokeWidth="0.9" />
+    </svg>
+  );
+}
+
+function FlappingButterfly({ primary, secondary, className = '', style }: { primary: string; secondary: string; className?: string; style?: React.CSSProperties }) {
+  return (
+    <div className={className} style={style}>
+      <svg
+        viewBox="0 0 28 24"
+        className="sig-butterfly-wing-flap h-full w-full"
+        style={{ filter: `drop-shadow(0 0 6px ${primary})` }}
+      >
+        <path d="M14 12C9 4 2 2 2 8C2 12 7 13 14 12Z" fill={primary} fillOpacity="0.92" />
+        <path d="M14 12C8 13 4 17 6 21C8 23 12 19 14 12Z" fill={secondary} fillOpacity="0.88" />
+        <path d="M14 12C19 4 26 2 26 8C26 12 21 13 14 12Z" fill={primary} fillOpacity="0.92" />
+        <path d="M14 12C20 13 24 17 22 21C20 23 16 19 14 12Z" fill={secondary} fillOpacity="0.88" />
+        <circle cx="14" cy="11" r="1.4" fill="#fffbeb" />
+      </svg>
+    </div>
+  );
+}
+
+function BespokeRoyalFrameOverlay({
+  frameId,
+  imageUrl,
+  accent,
+  centerClass,
+  zIndexClass,
+  imgSizeStyle,
+}: {
+  frameId: string;
+  imageUrl: string;
+  accent: string;
+  centerClass: string;
+  zIndexClass: string;
+  imgSizeStyle: React.CSSProperties;
+}) {
+  const wrapClass = `pointer-events-none absolute ${centerClass} ${zIndexClass} aspect-square max-w-none -translate-x-1/2 -translate-y-1/2`;
+
+  // 1) Fire Dragon — Head turns fiercely left & breathes roaring inferno cone from its jaw
+  if (frameId === 'frame_fire_dragon_crown') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        {/* Pulsing inferno aura behind the crown & flames */}
+        <span
+          className="anim-frame-aura-pulse absolute left-1/2 top-[56%] h-[78%] w-[78%] rounded-full border-2 border-orange-500/80"
+          style={{ boxShadow: '0 0 22px rgba(239,68,68,0.75), inset 0 0 18px rgba(249,115,22,0.5)' }}
+        />
+        {/* Turning/lunging dragon rig — eye flare & fire breath stay 100% locked to the jaw! */}
+        <div className="sig-dragon-turn absolute left-1/2 top-1/2 h-full w-full">
+          <img
+            src={imageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+          {/* Glowing Dragon Eye flare */}
+          <span
+            className="sig-dragon-eye-flare absolute left-[41%] top-[18%] h-[7%] w-[7%] rounded-full bg-amber-200"
+            style={{ boxShadow: '0 0 12px 4px #f97316, 0 0 6px #ffffff' }}
+          />
+          {/* Roaring Dragon Fire-Breath Jet erupting from the open jaw (x:34%, y:24%) down-left */}
+          <div
+            className="sig-dragon-breath absolute left-[34%] top-[10%] h-[28%] w-[58%]"
+            style={{ transformOrigin: '0% 50%' }}
+          >
+            <svg viewBox="0 0 120 56" fill="none" className="h-full w-full overflow-visible">
+              <defs>
+                <linearGradient id="dragonBreathOuter" x1="0%" y1="50%" x2="100%" y2="50%">
+                  <stop offset="0%" stopColor="#fef08a" stopOpacity="1" />
+                  <stop offset="28%" stopColor="#f97316" stopOpacity="0.95" />
+                  <stop offset="72%" stopColor="#dc2626" stopOpacity="0.72" />
+                  <stop offset="100%" stopColor="#7f1d1d" stopOpacity="0" />
+                </linearGradient>
+                <linearGradient id="dragonBreathCore" x1="0%" y1="50%" x2="100%" y2="50%">
+                  <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
+                  <stop offset="40%" stopColor="#fef08a" stopOpacity="0.95" />
+                  <stop offset="100%" stopColor="#fb923c" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              {/* Outer roaring flame cone */}
+              <path
+                d="M0 28 C14 14, 42 4, 92 2 C80 12, 114 16, 120 26 C100 32, 112 42, 86 52 C42 50, 14 42, 0 28 Z"
+                fill="url(#dragonBreathOuter)"
+                style={{ filter: 'drop-shadow(0 0 8px rgba(249,115,22,0.95))' }}
+              />
+              {/* Hot yellow/white inner stream */}
+              <path
+                d="M0 28 C12 20, 32 16, 68 18 C58 24, 76 28, 86 30 C64 36, 36 38, 0 28 Z"
+                fill="url(#dragonBreathCore)"
+              />
+              {/* White-hot ignition spark at jaw */}
+              <circle cx="4" cy="28" r="5" fill="#fffbeb" opacity="0.95" />
+            </svg>
+          </div>
+        </div>
+        {/* Surging embers rising from left & right flame walls */}
+        {[
+          { cls: 'left-[13%] top-[56%] h-2 w-2 bg-amber-300', delay: '0s' },
+          { cls: 'left-[18%] top-[72%] h-1.5 w-1.5 bg-orange-400', delay: '0.45s' },
+          { cls: 'right-[13%] top-[58%] h-2 w-2 bg-amber-200', delay: '0.25s' },
+          { cls: 'right-[17%] top-[70%] h-1.5 w-1.5 bg-red-400', delay: '0.8s' },
+          { cls: 'left-[50%] bottom-[12%] h-1.5 w-1.5 bg-yellow-200', delay: '1.1s' },
+        ].map((e, i) => (
+          <span
+            key={i}
+            style={{ animationDelay: e.delay, boxShadow: '0 0 8px #f97316' }}
+            className={`sig-ember-surge absolute rounded-full ${e.cls}`}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  // 2) Crimson Roses & Hearts — Double lub-dub heartbeat + beating ruby hearts + falling rose petals
+  if (frameId === 'frame_crimson_roses_hearts') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        <span
+          className="sig-heartbeat-wave absolute left-1/2 top-1/2 h-[84%] w-[84%] rounded-full border-2 border-rose-400/90"
+          style={{ boxShadow: '0 0 20px rgba(244,63,94,0.8), inset 0 0 14px rgba(225,29,72,0.45)' }}
+        />
+        <div className="sig-heartbeat-frame absolute left-1/2 top-1/2 h-full w-full">
+          <img
+            src={imageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+          {/* Beating glowing ruby hearts locked onto the frame's real hearts */}
+          {[
+            { cls: 'left-[50%] top-[16%] h-[13%] w-[13%]', delay: '0s' },
+            { cls: 'left-[70%] top-[27%] h-[10%] w-[10%]', delay: '0.12s' },
+            { cls: 'left-[50%] top-[80%] h-[13%] w-[13%]', delay: '0.06s' },
+            { cls: 'left-[18%] top-[56%] h-[9%] w-[9%]', delay: '0.18s' },
+          ].map((h, i) => (
+            <HeartGlyph
+              key={i}
+              fill={i % 2 === 0 ? '#fb7185' : '#f43f5e'}
+              glow="#f43f5e"
+              style={{ animationDelay: h.delay }}
+              className={`sig-ruby-heart-beat absolute ${h.cls}`}
+            />
+          ))}
+        </div>
+        {/* Falling crimson rose petals tumbling from the rose clusters */}
+        {[
+          { cls: 'left-[22%] top-[28%] h-3 w-3', delay: '0s' },
+          { cls: 'left-[28%] top-[68%] h-2.5 w-2.5', delay: '1.1s' },
+          { cls: 'right-[18%] top-[44%] h-3 w-3', delay: '0.6s' },
+          { cls: 'right-[24%] top-[62%] h-2.5 w-2.5', delay: '1.9s' },
+        ].map((p, i) => (
+          <svg
+            key={i}
+            viewBox="0 0 16 16"
+            style={{ animationDelay: p.delay, filter: 'drop-shadow(0 1px 4px rgba(159,18,57,0.8))' }}
+            className={`sig-petal-drift absolute ${p.cls}`}
+          >
+            <path d="M8 1C13 2 15 8 11 13C7 16 2 13 3 7C4 3 6 2 8 1Z" fill={i % 2 === 0 ? '#e11d48' : '#fb7185'} />
+          </svg>
+        ))}
+      </div>
+    );
+  }
+
+  // 3) Pink Hearts & Clouds — Bouncy popping hearts + billowing soft pink clouds
+  if (frameId === 'frame_pink_hearts_clouds') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        {/* Billowing pink cloud puffs rolling left & right across the bottom cloud bank */}
+        <span
+          className="sig-cloud-billow-l absolute left-[34%] top-[80%] h-[20%] w-[36%] rounded-full bg-pink-300/60 blur-md"
+        />
+        <span
+          className="sig-cloud-billow-r absolute left-[64%] top-[80%] h-[20%] w-[34%] rounded-full bg-fuchsia-300/55 blur-md"
+        />
+        <div className="sig-cloud-float absolute left-1/2 top-1/2 h-full w-full">
+          <img
+            src={imageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+          {/* Staggered beating pink heart halos locked to real hearts */}
+          {[
+            { cls: 'left-[50%] top-[12%] h-[12%] w-[12%]', delay: '0s' },
+            { cls: 'left-[27%] top-[23%] h-[11%] w-[11%]', delay: '0.35s' },
+            { cls: 'left-[82%] top-[32%] h-[11%] w-[11%]', delay: '0.7s' },
+            { cls: 'left-[83%] top-[56%] h-[10%] w-[10%]', delay: '1.05s' },
+            { cls: 'left-[19%] top-[46%] h-[9%] w-[9%]', delay: '0.5s' },
+          ].map((h, i) => (
+            <HeartGlyph
+              key={i}
+              fill="#f472b6"
+              glow="#ec4899"
+              style={{ animationDelay: h.delay }}
+              className={`sig-ruby-heart-beat absolute ${h.cls}`}
+            />
+          ))}
+        </div>
+        {/* Rising floating mini bubble hearts drifting upward */}
+        {[
+          { cls: 'left-[14%] top-[32%] h-2.5 w-2.5', delay: '0s' },
+          { cls: 'left-[88%] top-[24%] h-3 w-3', delay: '0.8s' },
+          { cls: 'left-[38%] top-[10%] h-2.5 w-2.5', delay: '1.4s' },
+          { cls: 'left-[72%] top-[72%] h-2.5 w-2.5', delay: '1.9s' },
+        ].map((b, i) => (
+          <HeartGlyph
+            key={i}
+            fill={i % 2 === 0 ? '#fbcfe8' : '#f472b6'}
+            glow="#f472b6"
+            style={{ animationDelay: b.delay }}
+            className={`sig-heart-bubble-rise absolute ${b.cls}`}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  // 4) Royal Lions — Majestic surge, twin alternating roar shockwaves, golden eyes & crown sunburst
+  if (frameId === 'frame_royal_lions') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        {/* Sunburst crown rays fanning upward behind the top crown */}
+        <svg
+          viewBox="0 0 120 70"
+          fill="none"
+          className="sig-crown-sunburst absolute left-[52%] top-[16%] h-[42%] w-[72%]"
+          style={{ filter: 'drop-shadow(0 0 10px rgba(251,191,36,0.9))' }}
+        >
+          {[ -48, -28, -10, 10, 28, 48 ].map((angle) => (
+            <polygon
+              key={angle}
+              points="60,64 56,4 64,4"
+              transform={`rotate(${angle} 60 64)`}
+              fill="#fde047"
+              fillOpacity="0.45"
+            />
+          ))}
+        </svg>
+        <div className="sig-lion-majesty absolute left-1/2 top-1/2 h-full w-full">
+          <img
+            src={imageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+          {/* Twin golden lion roar shockwave rings locked to lion jaws */}
+          <span
+            className="sig-lion-roar-wave absolute left-[24%] top-[47%] h-[22%] w-[22%] rounded-full border-2 border-amber-300"
+            style={{ boxShadow: '0 0 14px rgba(251,191,36,0.9)' }}
+          />
+          <span
+            className="sig-lion-roar-wave absolute left-[80%] top-[47%] h-[22%] w-[22%] rounded-full border-2 border-amber-300"
+            style={{ animationDelay: '1.45s', boxShadow: '0 0 14px rgba(251,191,36,0.9)' }}
+          />
+          {/* Flashing fierce golden eyes on left & right lions */}
+          {[
+            'left-[22%] top-[43.5%]',
+            'left-[26%] top-[43.5%]',
+            'left-[79%] top-[43.5%]',
+            'left-[83%] top-[43.5%]',
+          ].map((pos, i) => (
+            <span
+              key={i}
+              style={{
+                animationDelay: i >= 2 ? '1.45s' : '0s',
+                boxShadow: '0 0 8px 2px #fde047',
+              }}
+              className={`sig-lion-eye-flash absolute h-[3.2%] w-[3.2%] rounded-full bg-yellow-100 ${pos}`}
+            />
+          ))}
+          {/* Crown purple gem sparkle & bottom shield glint */}
+          <StarSpark glow="#c084fc" className="anim-frame-star absolute left-[52%] top-[10%] h-3 w-3" />
+          <StarSpark glow="#fbbf24" className="sig-prism-snap absolute left-[54%] top-[79%] h-3.5 w-3.5" />
+        </div>
+      </div>
+    );
+  }
+
+  // 5) Amethyst Diamond Crown — Tilted neon-violet plasma rings + orbiting faceted gems + sharp glints
+  if (frameId === 'frame_amethyst_diamond_crown') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        {/* Dual tilted electric violet plasma orbit rings */}
+        <svg
+          viewBox="0 0 120 120"
+          fill="none"
+          className="sig-plasma-tilt-a absolute left-1/2 top-[34%] h-[112%] w-[112%]"
+          style={{ filter: 'drop-shadow(0 0 8px rgba(192,132,252,0.95))' }}
+        >
+          <path d="M12 60 A48 48 0 0 1 108 60" stroke="#e9d5ff" strokeWidth="3.2" strokeLinecap="round" />
+          <circle cx="108" cy="60" r="4.5" fill="#ffffff" />
+        </svg>
+        <img
+          src={imageUrl}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className="sig-crystal-shimmer absolute left-1/2 top-1/2 h-full w-full object-contain"
+        />
+        <svg
+          viewBox="0 0 120 120"
+          fill="none"
+          className="sig-plasma-tilt-b absolute left-1/2 top-[68%] h-[108%] w-[108%]"
+          style={{ filter: 'drop-shadow(0 0 8px rgba(168,85,247,0.95))' }}
+        >
+          <path d="M108 60 A48 48 0 0 1 12 60" stroke="#c084fc" strokeWidth="2.8" strokeLinecap="round" />
+          <circle cx="12" cy="60" r="4" fill="#f5d0fe" />
+        </svg>
+        {/* Floating faceted amethyst diamonds bobbing around the ring */}
+        {[
+          { cls: 'left-[10%] top-[30%] h-3.5 w-3.5', delay: '0s' },
+          { cls: 'left-[90%] top-[24%] h-4 w-4', delay: '0.6s' },
+          { cls: 'left-[92%] top-[68%] h-3 w-3', delay: '1.1s' },
+          { cls: 'left-[12%] top-[74%] h-3 w-3', delay: '1.6s' },
+        ].map((g, i) => (
+          <DiamondGem
+            key={i}
+            fill="#a855f7"
+            stroke="#f3e8ff"
+            glow="#c084fc"
+            style={{ animationDelay: g.delay }}
+            className={`sig-gem-bob absolute ${g.cls}`}
+          />
+        ))}
+        {/* Razor-sharp prismatic star flashes snapped onto the giant crystal facets */}
+        {[
+          { cls: 'left-[22%] top-[56%] h-4 w-4', delay: '0s' },
+          { cls: 'left-[80%] top-[60%] h-4.5 w-4.5', delay: '0.8s' },
+          { cls: 'left-[50%] top-[14%] h-3.5 w-3.5', delay: '1.4s' },
+          { cls: 'left-[50%] top-[79%] h-3.5 w-3.5', delay: '1.9s' },
+        ].map((s, i) => (
+          <StarSpark
+            key={i}
+            fill="#ffffff"
+            glow="#d8b4fe"
+            style={{ animationDelay: s.delay }}
+            className={`sig-prism-snap absolute ${s.cls}`}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  // 6) Angel Wings Gold — Flapping wing-beat lift + divine sunbeams + falling white feathers + golden hearts
+  if (frameId === 'frame_angel_wings_gold') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        {/* Heavenly descending light rays behind the crown */}
+        <span
+          className="sig-heaven-beam absolute left-1/2 -top-[10%] h-[58%] w-[68%]"
+          style={{
+            background: 'radial-gradient(ellipse at top, rgba(254,249,195,0.65) 0%, rgba(253,224,71,0.2) 45%, transparent 75%)',
+          }}
+        />
+        <img
+          src={imageUrl}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className="sig-angel-flap absolute left-1/2 top-1/2 h-full w-full object-contain"
+        />
+        {/* Soft white angel feathers drifting down left & right */}
+        {[
+          { cls: 'left-[10%] top-[18%] h-4 w-3', delay: '0s' },
+          { cls: 'right-[10%] top-[22%] h-4 w-3', delay: '1.4s' },
+          { cls: 'left-[18%] top-[44%] h-3 w-2.5', delay: '2.3s' },
+          { cls: 'right-[18%] top-[46%] h-3 w-2.5', delay: '0.7s' },
+        ].map((f, i) => (
+          <svg
+            key={i}
+            viewBox="0 0 16 24"
+            style={{ animationDelay: f.delay, filter: 'drop-shadow(0 0 5px rgba(255,251,235,0.9))' }}
+            className={`sig-angel-feather-fall absolute ${f.cls}`}
+          >
+            <path d="M8 1C13 5 14 14 8 23C2 14 3 5 8 1Z" fill="#fffbeb" fillOpacity="0.92" />
+            <line x1="8" y1="3" x2="8" y2="21" stroke="#fde68a" strokeWidth="1" />
+          </svg>
+        ))}
+        {/* Floating glowing golden mini hearts */}
+        <HeartGlyph
+          fill="#fde047"
+          glow="#f59e0b"
+          className="sig-heart-bubble-rise absolute left-[24%] top-[40%] h-3 w-3"
+        />
+        <HeartGlyph
+          fill="#fef08a"
+          glow="#f59e0b"
+          style={{ animationDelay: '1.2s' }}
+          className="sig-heart-bubble-rise absolute left-[84%] top-[40%] h-3 w-3"
+        />
+      </div>
+    );
+  }
+
+  // 7) Royal Purple Feather — Graceful breeze sway + curving lavender wing streaks + detached plumes
+  if (frameId === 'frame_royal_purple_feather') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        <div className="sig-feather-breeze absolute left-1/2 top-1/2 h-full w-full">
+          <img
+            src={imageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+          {/* Crown & bottom amethyst diamond flashes + hanging gold tassel sparkles locked to frame */}
+          <StarSpark fill="#f5d0fe" glow="#a855f7" className="sig-prism-snap absolute left-[50%] top-[18%] h-3.5 w-3.5" />
+          <StarSpark fill="#fde68a" glow="#c084fc" style={{ animationDelay: '0.9s' }} className="sig-prism-snap absolute left-[50%] top-[83%] h-4 w-4" />
+          <StarSpark fill="#fef08a" glow="#f59e0b" className="anim-frame-star absolute left-[13%] top-[55%] h-2 w-2" />
+          <StarSpark fill="#fef08a" glow="#f59e0b" style={{ animationDelay: '0.6s' }} className="anim-frame-star absolute right-[13%] top-[55%] h-2 w-2" />
+        </div>
+        {/* Detached purple plumes floating gracefully upward from both wingtips */}
+        {[
+          { cls: 'left-[14%] top-[24%] h-4 w-3', delay: '0s' },
+          { cls: 'right-[14%] top-[24%] h-4 w-3', delay: '1.2s' },
+          { cls: 'left-[10%] top-[56%] h-3.5 w-2.5', delay: '2.1s' },
+        ].map((p, i) => (
+          <svg
+            key={i}
+            viewBox="0 0 16 24"
+            style={{ animationDelay: p.delay, filter: 'drop-shadow(0 0 6px #c084fc)' }}
+            className={`sig-purple-plume-drift absolute ${p.cls}`}
+          >
+            <path d="M8 1C13 6 13 15 8 23C3 15 3 6 8 1Z" fill={i % 2 === 0 ? '#c084fc' : '#e9d5ff'} />
+            <line x1="8" y1="3" x2="8" y2="21" stroke="#fde047" strokeWidth="0.9" />
+          </svg>
+        ))}
+      </div>
+    );
+  }
+
+  // 8) Purple Butterflies & Roses — Genuinely flapping butterflies flying curved arcs + rose pollen
+  if (frameId === 'frame_purple_butterflies_roses') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        <div className="sig-garden-sway absolute left-1/2 top-1/2 h-full w-full">
+          <img
+            src={imageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+          {/* Soft heart pulse locked onto top satin bow jewel */}
+          <HeartGlyph
+            fill="#f0abfc"
+            glow="#d946ef"
+            className="sig-ruby-heart-beat absolute left-[48%] top-[16%] h-[9%] w-[9%]"
+          />
+        </div>
+        {/* 4 genuinely wing-flapping crystal purple butterflies taking flight! */}
+        <FlappingButterfly
+          primary="#e879f9"
+          secondary="#a855f7"
+          className="sig-butterfly-flight-a absolute left-[72%] top-[20%] h-4 w-4"
+        />
+        <FlappingButterfly
+          primary="#f5d0fe"
+          secondary="#9333ea"
+          style={{ animationDelay: '1.1s' }}
+          className="sig-butterfly-flight-a absolute left-[79%] top-[44%] h-4.5 w-4.5"
+        />
+        <FlappingButterfly
+          primary="#c084fc"
+          secondary="#f0abfc"
+          style={{ animationDelay: '0.5s' }}
+          className="sig-butterfly-flight-b absolute left-[14%] top-[48%] h-4 w-4"
+        />
+        <FlappingButterfly
+          primary="#f0abfc"
+          secondary="#7e22ce"
+          style={{ animationDelay: '2.1s' }}
+          className="sig-butterfly-flight-b absolute left-[78%] top-[74%] h-3.5 w-3.5"
+        />
+        {[
+          { cls: 'left-[22%] top-[74%] h-1.5 w-1.5 bg-fuchsia-200', delay: '0s' },
+          { cls: 'left-[32%] top-[78%] h-1.5 w-1.5 bg-purple-200', delay: '0.9s' },
+          { cls: 'left-[28%] top-[68%] h-1.5 w-1.5 bg-white', delay: '1.6s' },
+        ].map((d, i) => (
+          <span
+            key={i}
+            style={{ animationDelay: d.delay, boxShadow: '0 0 6px #e879f9' }}
+            className={`anim-frame-spark-rise absolute rounded-full ${d.cls}`}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  // 9) Obsidian Silk Crown — Liquid gold opposing eclipse arcs + velvet foil sheen + floating amber gems
+  if (frameId === 'frame_obsidian_silk_crown') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        {/* Back tilted liquid-gold eclipse orbit */}
+        <svg
+          viewBox="0 0 120 120"
+          fill="none"
+          className="sig-eclipse-orbit-a absolute left-1/2 top-[52%] h-[112%] w-[112%]"
+          style={{ filter: 'drop-shadow(0 0 8px rgba(251,191,36,0.9))' }}
+        >
+          <path d="M10 60 A50 50 0 0 1 110 60" stroke="#fef08a" strokeWidth="2.8" strokeLinecap="round" />
+          <circle cx="110" cy="60" r="3.6" fill="#ffffff" />
+        </svg>
+        <img
+          src={imageUrl}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className="sig-obsidian-glide absolute left-1/2 top-1/2 h-full w-full object-contain"
+        />
+        {/* Sharp gold foil reflection band gliding over dark silk */}
+        <div className="pointer-events-none absolute inset-[10%] overflow-hidden rounded-full">
+          <span className="anim-frame-shimmer-sweep absolute -left-1/4 -top-1/4 h-[150%] w-[20%] bg-gradient-to-r from-transparent via-amber-200/55 to-transparent blur-[1.5px]" />
+        </div>
+        {/* Front opposing liquid-gold ring */}
+        <svg
+          viewBox="0 0 120 120"
+          fill="none"
+          className="sig-eclipse-orbit-b absolute left-1/2 top-[78%] h-[102%] w-[102%]"
+          style={{ filter: 'drop-shadow(0 0 6px rgba(245,158,11,0.9))' }}
+        >
+          <path d="M110 60 A50 50 0 0 1 10 60" stroke="#f59e0b" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="10" cy="60" r="3" fill="#fef08a" />
+        </svg>
+        {/* Levitating golden amber diamonds */}
+        <DiamondGem fill="#fbbf24" stroke="#fef9c3" glow="#f59e0b" className="sig-gem-bob absolute left-[82%] top-[16%] h-3.5 w-3.5" />
+        <DiamondGem fill="#d8b4fe" stroke="#ffffff" glow="#a855f7" style={{ animationDelay: '0.8s' }} className="sig-gem-bob absolute left-[28%] top-[12%] h-3 w-3" />
+        <DiamondGem fill="#f59e0b" stroke="#fffbeb" glow="#fbbf24" style={{ animationDelay: '1.4s' }} className="sig-gem-bob absolute left-[90%] top-[66%] h-3 w-3" />
+      </div>
+    );
+  }
+
+  // 10) Crescent Moon & Clouds — Gentle moon cradle rock, swinging hanging stars, shooting meteor & night mist
+  if (frameId === 'frame_crescent_moon_clouds') {
+    return (
+      <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+        {/* Diagonal golden shooting star / meteor streaking across upper sky */}
+        <span
+          className="sig-shooting-meteor absolute left-[6%] top-[6%] h-[3px] w-[42%] rounded-full"
+          style={{
+            background: 'linear-gradient(90deg, transparent 0%, rgba(253,224,71,0.6) 60%, #ffffff 100%)',
+            boxShadow: '0 0 10px 2px rgba(253,224,71,0.85)',
+          }}
+        />
+        {/* Soft rolling twilight violet cloud mist below the crescent */}
+        <span className="sig-cloud-billow-l absolute left-[30%] top-[74%] h-[20%] w-[36%] rounded-full bg-purple-400/50 blur-md" />
+        <span className="sig-cloud-billow-r absolute left-[76%] top-[68%] h-[18%] w-[28%] rounded-full bg-violet-400/45 blur-md" />
+        <div className="sig-moon-cradle absolute left-1/2 top-1/2 h-full w-full">
+          <img
+            src={imageUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+          {/* Swinging hanging gold star pendulums locked to upper-left golden rim */}
+          <div className="sig-pendulum-swing-a absolute left-[29%] top-[22%] flex flex-col items-center">
+            <span className="h-3.5 w-[1.5px] bg-gradient-to-b from-amber-200 to-amber-400" />
+            <StarSpark fill="#fef08a" glow="#f59e0b" className="-mt-0.5 h-3 w-3" />
+          </div>
+          <div className="sig-pendulum-swing-b absolute left-[36%] top-[18%] flex flex-col items-center">
+            <span className="h-2.5 w-[1.5px] bg-gradient-to-b from-amber-200 to-amber-400" />
+            <StarSpark fill="#ffffff" glow="#fde047" className="-mt-0.5 h-2.5 w-2.5" />
+          </div>
+          {/* Shimmering moonlit stardust along right crescent edge */}
+          <StarSpark fill="#fef9c3" glow="#facc15" className="anim-frame-star absolute left-[82%] top-[36%] h-2.5 w-2.5" />
+          <StarSpark fill="#fde047" glow="#a855f7" style={{ animationDelay: '0.7s' }} className="anim-frame-star absolute left-[85%] top-[52%] h-2 w-2" />
+        </div>
+      </div>
+    );
+  }
+
+  // Fallback for any custom uploaded frame marked animated
+  return (
+    <div aria-hidden="true" style={imgSizeStyle} className={wrapClass}>
+      <span
+        className="anim-frame-aura-pulse absolute left-1/2 top-1/2 h-[82%] w-[82%] rounded-full border-2"
+        style={{ borderColor: accent, boxShadow: `0 0 16px ${accent}` }}
+      />
+      <img
+        src={imageUrl}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        draggable={false}
+        className="anim-frame-royal-float absolute left-1/2 top-1/2 h-full w-full object-contain"
+      />
+      <StarSpark glow={accent} className="anim-frame-star absolute left-[12%] top-[18%] h-2.5 w-2.5" />
+      <StarSpark glow={accent} style={{ animationDelay: '0.6s' }} className="anim-frame-star absolute right-[12%] bottom-[20%] h-2.5 w-2.5" />
     </div>
   );
 }

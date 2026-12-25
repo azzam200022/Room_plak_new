@@ -46,6 +46,7 @@ import type {
   RoomGameState,
   RoomGameType,
   RoomSeat,
+  ThrowablePlayEvent,
   UserProfile,
 } from '../types';
 import { fetchPublicProfileApi } from '../services/apiClient';
@@ -53,6 +54,7 @@ import { gameSoundFx } from '../three/soundFx';
 import { UnoRoom } from './UnoRoom';
 import { ChessRoom } from './ChessRoom';
 import { GameStickerPicker } from './GameStickerPicker';
+import { ThrowableActionBar, ThrowableStageOverlay } from './ThrowableStageOverlay';
 import { isEmojiOnlyReaction } from './CosmeticVisuals';
 import { getChessPieceAsset } from '../utils/chessAssets';
 import {
@@ -157,6 +159,13 @@ export interface GamePlayArenaOverlayProps {
     text: string,
     stickerUrl?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  latestThrowEvent?: ThrowablePlayEvent | null;
+  onSendThrow?: (payload: {
+    gameId: string;
+    actionId: string;
+    targetUid: string;
+    targetName: string;
+  }) => void;
   onSendFriendRequest?: (user: UserProfile) => Promise<void> | void;
   onRespondFriendRequest?: (
     friendshipId: string,
@@ -603,6 +612,8 @@ export function GamePlayArenaOverlay({
   onPlayAgain,
   onInviteFriendToMatch,
   onSendMatchChat,
+  latestThrowEvent = null,
+  onSendThrow,
   onSendFriendRequest,
   onRespondFriendRequest,
   onSendMatchGift,
@@ -727,6 +738,9 @@ export function GamePlayArenaOverlay({
 
       const isSticker = Boolean(msg.stickerUrl);
       const isEmoji = !isSticker && isEmojiOnlyReaction(msg.text);
+      if (isSticker && msg.stickerUrl && msg.senderUid) {
+        triggerAvatarSticker(msg.senderUid, msg.stickerUrl, msg.id);
+      }
       if (isSticker || isEmoji) {
         const echoKey = isSticker ? `s:${msg.stickerUrl}` : `e:${msg.text.trim()}`;
         const echoIdx =
@@ -842,6 +856,35 @@ export function GamePlayArenaOverlay({
     Array<{ id: number; emoji: string; stickerUrl?: string; senderName?: string; leftPct: number }>
   >([]);
   const reactionIdRef = useRef(0);
+  const seenThrowIdsRef = useRef<Set<string>>(new Set());
+  const [activeAvatarStickers, setActiveAvatarStickers] = useState<
+    Record<string, { url: string; id: string }>
+  >({});
+  const avatarStickerTimersRef = useRef<Record<string, number>>({});
+
+  const triggerAvatarSticker = (uid: string, url: string, id: string) => {
+    if (!uid || !url) return;
+    setActiveAvatarStickers((prev) => ({ ...prev, [uid]: { url, id } }));
+    if (avatarStickerTimersRef.current[uid]) {
+      window.clearTimeout(avatarStickerTimersRef.current[uid]);
+    }
+    avatarStickerTimersRef.current[uid] = window.setTimeout(() => {
+      setActiveAvatarStickers((prev) => {
+        if (prev[uid]?.id !== id) return prev;
+        const copy = { ...prev };
+        delete copy[uid];
+        return copy;
+      });
+      delete avatarStickerTimersRef.current[uid];
+    }, 3000);
+  };
+
+  useEffect(() => {
+    return () => {
+      Object.values(avatarStickerTimersRef.current).forEach((t) => window.clearTimeout(t));
+      avatarStickerTimersRef.current = {};
+    };
+  }, []);
 
   const triggerReaction = (emoji: string, stickerUrl?: string) => {
     gameSoundFx.unlock();
@@ -850,13 +893,16 @@ export function GamePlayArenaOverlay({
     const leftPct = 18 + ((id * 19) % 64);
     const echoKey = stickerUrl ? `s:${stickerUrl}` : `e:${emoji.trim()}`;
     localReactionEchoRef.current.push({ key: echoKey, at: Date.now() });
+    if (stickerUrl) {
+      triggerAvatarSticker(currentUser.uid, stickerUrl, `local_stk_${id}`);
+    }
     setFloatingReactions((prev) => [
       ...prev.slice(-8),
       { id, emoji, stickerUrl, senderName: currentUser.displayName, leftPct },
     ]);
     window.setTimeout(() => {
       setFloatingReactions((prev) => prev.filter((item) => item.id !== id));
-    }, stickerUrl ? 2400 : 1900);
+    }, stickerUrl ? 3000 : 1900);
     if (onSendMatchChat) {
       void onSendMatchChat(game.id, stickerUrl ? '' : emoji, stickerUrl);
     }
@@ -1454,6 +1500,12 @@ export function GamePlayArenaOverlay({
           onLeaveRoom={handleRequestExitOrForfeit}
         />
 
+        <ThrowableStageOverlay
+          latestEvent={latestThrowEvent}
+          sfxMuted={sfxMuted}
+          seenIdsRef={seenThrowIdsRef}
+        />
+
         {selectedProfilePlayer && (() => {
           const { profileUser, isBot, isSelf } = resolveModalProfile(
             selectedProfilePlayer,
@@ -1512,6 +1564,24 @@ export function GamePlayArenaOverlay({
                     {profileUser.bio || 'لا توجد نبذة تعريفية بعد.'}
                   </p>
                 </div>
+
+                {onSendThrow && !isSelf && (
+                  <div className="mt-3">
+                    <ThrowableActionBar
+                      title={`إرسال حركة إلى ${profileUser.displayName}`}
+                      compact
+                      onSelectAction={(actionId) => {
+                        onSendThrow({
+                          gameId: game.id,
+                          actionId,
+                          targetUid: selectedProfilePlayer.uid,
+                          targetName: profileUser.displayName,
+                        });
+                        setSelectedProfilePlayer(null);
+                      }}
+                    />
+                  </div>
+                )}
 
                 {profileFeedback && (
                   <div
@@ -1745,6 +1815,7 @@ export function GamePlayArenaOverlay({
           isSpectating={spectatorMode}
           agoraHasActiveSpeaker={agoraHasActiveSpeaker}
           activeSpeakerUids={activeSpeakerUids}
+          activeAvatarStickers={activeAvatarStickers}
           sfxMuted={sfxMuted}
           selectedSquare={selectedSquare}
           busy={busy}
@@ -1756,6 +1827,17 @@ export function GamePlayArenaOverlay({
           onOpenGifts={
             firstOpponent ? () => openPlayerGiftPicker(firstOpponent) : undefined
           }
+          onSendThrow={
+            onSendThrow
+              ? (payload) =>
+                  onSendThrow({
+                    gameId: game.id,
+                    actionId: payload.actionId,
+                    targetUid: payload.targetUid,
+                    targetName: payload.targetName,
+                  })
+              : undefined
+          }
           onSelectPlayer={openPlayerProfile}
           onPerformMove={(from, to) => {
             void runAction({ type: 'move', from, to });
@@ -1764,6 +1846,12 @@ export function GamePlayArenaOverlay({
             setPendingPromotionMove({ from, to });
           }}
           onRequestExitOrForfeit={handleRequestExitOrForfeit}
+        />
+
+        <ThrowableStageOverlay
+          latestEvent={latestThrowEvent}
+          sfxMuted={sfxMuted}
+          seenIdsRef={seenThrowIdsRef}
         />
 
         {/* Floating Reactions & Stickers Layer for Chess (synced across all players) */}
@@ -2050,6 +2138,24 @@ export function GamePlayArenaOverlay({
                     {profileUser.bio || 'لا توجد نبذة تعريفية بعد.'}
                   </p>
                 </div>
+
+                {onSendThrow && !isSelf && (
+                  <div className="mt-3">
+                    <ThrowableActionBar
+                      title={`إرسال حركة إلى ${profileUser.displayName}`}
+                      compact
+                      onSelectAction={(actionId) => {
+                        onSendThrow({
+                          gameId: game.id,
+                          actionId,
+                          targetUid: selectedProfilePlayer.uid,
+                          targetName: profileUser.displayName,
+                        });
+                        setSelectedProfilePlayer(null);
+                      }}
+                    />
+                  </div>
+                )}
 
                 {profileFeedback && (
                   <div
@@ -4939,6 +5045,24 @@ export function GamePlayArenaOverlay({
                   </div>
                 )}
 
+                {onSendThrow && !isSelf && (
+                  <div className="mt-3">
+                    <ThrowableActionBar
+                      title={`إرسال حركة إلى ${profileUser.displayName}`}
+                      compact
+                      onSelectAction={(actionId) => {
+                        onSendThrow({
+                          gameId: game.id,
+                          actionId,
+                          targetUid: selectedProfilePlayer.uid,
+                          targetName: profileUser.displayName,
+                        });
+                        setSelectedProfilePlayer(null);
+                      }}
+                    />
+                  </div>
+                )}
+
                 {isSelf ? null : isBot ? (
                   <div className="mt-4 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3 text-center text-xs text-emerald-100">
                     <Bot className="mx-auto mb-1.5 h-5 w-5 text-emerald-300" aria-hidden="true" />
@@ -5206,6 +5330,11 @@ export function GamePlayArenaOverlay({
             </div>
           );
         })()}
+        <ThrowableStageOverlay
+          latestEvent={latestThrowEvent}
+          sfxMuted={sfxMuted}
+          seenIdsRef={seenThrowIdsRef}
+        />
       </div>
     </div>
   );

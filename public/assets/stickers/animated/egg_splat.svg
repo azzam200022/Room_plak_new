@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="160" height="160">
+  <defs>
+    <radialGradient id="eg-y" cx="38%" cy="34%" r="65%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </radialGradient>
+    <style>
+      .eg-w{transform-origin:60px 60px;animation:egw 0.9s ease-in-out infinite}
+      @keyframes egw{0%,100%{transform:scale(0.95,1.03)}50%{transform:scale(1.06,0.94)}}
+    </style>
+  </defs>
+  <g class="eg-w">
+    <path d="M56 16 C76 12 92 26 90 42 C108 46 110 72 90 80 C94 98 70 108 54 96 C38 110 14 98 22 76 C8 66 12 40 30 38 C28 20 44 18 56 16 Z" fill="#fffdf7" stroke="#e7e5e4" stroke-width="3"/>
+    <circle cx="58" cy="58" r="24" fill="url(#eg-y)" stroke="#fde68a" stroke-width="2"/>
+    <ellipse cx="49" cy="49" rx="7" ry="4.5" transform="rotate(-25 49 49)" fill="#ffffff" opacity="0.72"/>
+  </g>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="160" height="160">
+  <defs>
+    <linearGradient id="dm-g" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="48%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+    <style>
+      .dm-b{transform-origin:60px 60px;animation:dmb 1.1s ease-in-out infinite}
+      @keyframes dmb{0%,100%{transform:scale(0.92) rotate(-5deg)}50%{transform:scale(1.1) rotate(5deg)}}
+    </style>
+  </defs>
+  <g class="dm-b">
+    <polygon points="34,24 86,24 108,52 60,104 12,52" fill="url(#dm-g)" stroke="#e0f2fe" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="34,24 60,52 12,52" fill="#bae6fd" opacity="0.72"/>
+    <polygon points="86,24 108,52 60,52" fill="#7dd3fc" opacity="0.58"/>
+    <polygon points="34,24 86,24 60,52" fill="#f0f9ff" opacity="0.88"/>
+    <line x1="60" y1="52" x2="60" y2="104" stroke="#e0f2fe" stroke-width="2" opacity="0.75"/>
+  </g>
+  <path d="M98 16 L100 22 L106 24 L100 26 L98 32 L96 26 L90 24 L96 22 Z" fill="#fef08a"/>
+</svg>

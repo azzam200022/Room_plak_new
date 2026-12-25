@@ -362,15 +362,20 @@ export function StoreView({
       {subTab === 'frames' && (
         <div className="grid grid-cols-2 gap-3" data-testid="store-frames-grid">
           {liveFrames.map((item) => {
-            const isAnimatedFrame = Boolean(item.isAnimated || item.frameAnimation || item.frameVideoUrl);
+            const isAnimatedFrame = Boolean(
+              item.isAnimated ||
+                item.frameAnimation ||
+                item.frameVideoUrl ||
+                item.frameImageUrl?.includes('/assets/frames/')
+            );
             return (
               <div key={item.id} className="studio-card relative flex flex-col rounded-2xl p-3">
                 {isAnimatedFrame && (
-                  <span className="absolute top-2 left-2 z-10 rounded-md border border-amber-300/45 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200">
+                  <span className="absolute top-2 left-2 z-20 rounded-md border border-amber-300/45 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200 backdrop-blur-xs">
                     متحرك ✨
                   </span>
                 )}
-                <div className="flex flex-col items-center py-4">
+                <div className="flex flex-col items-center py-8">
                   <Avatar
                     src={currentUser.avatarUrl}
                     name={currentUser.displayName}
@@ -378,7 +383,7 @@ export function StoreView({
                     avatarFrameId={item.id}
                     showOwnerBadge={false}
                   />
-                  <p className="mt-4 text-center text-xs font-bold text-white">{item.name}</p>
+                  <p className="mt-6 text-center text-xs font-bold text-white">{item.name}</p>
                   <p className="mt-0.5 text-center text-[10px] leading-snug text-slate-400">
                     {item.description}
                   </p>

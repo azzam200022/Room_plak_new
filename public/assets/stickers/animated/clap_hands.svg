@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="160" height="160">
+  <defs>
+    <linearGradient id="cl-g" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <style>
+      .cl-l{transform-origin:52px 96px;animation:cll 0.42s ease-in-out infinite}
+      .cl-r{transform-origin:68px 96px;animation:clr 0.42s ease-in-out infinite}
+      @keyframes cll{0%,100%{transform:rotate(-16deg)}50%{transform:rotate(3deg)}}
+      @keyframes clr{0%,100%{transform:rotate(16deg)}50%{transform:rotate(-3deg)}}
+    </style>
+  </defs>
+  <g stroke="#fef08a" stroke-width="4" stroke-linecap="round">
+    <line x1="60" y1="10" x2="60" y2="24"/>
+    <line x1="34" y1="18" x2="43" y2="29"/>
+    <line x1="86" y1="18" x2="77" y2="29"/>
+  </g>
+  <path class="cl-l" d="M24 52 C22 44 31 40 36 47 L48 64 L40 36 C38 29 47 26 51 33 L58 60 L58 88 C58 98 42 102 35 94 L22 72 Z" fill="url(#cl-g)" stroke="#fef9c3" stroke-width="2.2"/>
+  <path class="cl-r" d="M96 52 C98 44 89 40 84 47 L72 64 L80 36 C82 29 73 26 69 33 L62 60 L62 88 C62 98 78 102 85 94 L98 72 Z" fill="url(#cl-g)" stroke="#fef9c3" stroke-width="2.2"/>
+</svg>

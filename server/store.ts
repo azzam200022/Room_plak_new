@@ -22,6 +22,7 @@ import type {
   PublicUserProfile,
   RecentOpponent,
   RoomCategory,
+  RoomCustomSound,
   RoomEventState,
   RoomEventType,
   RoomGamePlayer,
@@ -33,6 +34,7 @@ import type {
   RoomPrivacy,
   RoomThemeItem,
   RoomWheelEvent,
+  SoundboardCategory,
   RoomBoxesEvent,
   UserProfile,
   VoiceRoom,
@@ -6072,6 +6074,81 @@ class SawtnaStore {
     });
     this.scheduleSave();
     return { ok: true, roomMessage, syncedUids };
+  }
+
+  addRoomCustomSound(
+    roomId: string,
+    actorUid: string,
+    payload: {
+      label: string;
+      category: SoundboardCategory;
+      emoji?: string;
+      audioUrl: string;
+    }
+  ): { ok: boolean; sound?: RoomCustomSound; room?: VoiceRoom; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!this.canManageRoomEvent(room, actorUid)) {
+      return {
+        ok: false,
+        error: 'إضافة أصوات مخصصة للغرفة متاحة فقط لمالك الغرفة والمشرفين المعينين.',
+      };
+    }
+    const cleanUrl = String(payload.audioUrl || '').trim();
+    if (!/^\/uploads\/audio\/[a-zA-Z0-9_.\-]+\.(mp3|wav|m4a|ogg|webm|aac)$/i.test(cleanUrl)) {
+      return { ok: false, error: 'رابط الملف الصوتي غير صالح.' };
+    }
+    const cleanLabel = String(payload.label || '').trim().slice(0, 32);
+    if (!cleanLabel) {
+      return { ok: false, error: 'يرجى كتابة اسم للمؤثر الصوتي.' };
+    }
+    const allowedCats: SoundboardCategory[] = ['welcome', 'applause', 'reaction', 'events'];
+    const category: SoundboardCategory = allowedCats.includes(payload.category)
+      ? payload.category
+      : 'welcome';
+    const current = Array.isArray(room.customSounds) ? room.customSounds : [];
+    if (current.length >= 12) {
+      return { ok: false, error: 'الحد الأقصى 12 صوتاً مخصصاً لكل غرفة. احذف صوتاً لإضافة غيره.' };
+    }
+    const user = this.data.users[actorUid];
+    const sound: RoomCustomSound = {
+      id: `csnd_${Date.now()}_${randomBytes(3).toString('hex')}`,
+      label: cleanLabel,
+      category,
+      emoji:
+        String(payload.emoji || '').trim().slice(0, 8) ||
+        (category === 'applause' ? '👏' : category === 'reaction' ? '🎉' : category === 'events' ? '🔔' : '👑'),
+      audioUrl: cleanUrl,
+      uploadedByUid: actorUid,
+      uploadedByName: user?.displayName || 'المالك',
+      createdAt: Date.now(),
+    };
+    room.customSounds = [...current, sound];
+    this.scheduleSave();
+    return { ok: true, sound, room: this.getRoom(roomId) };
+  }
+
+  removeRoomCustomSound(
+    roomId: string,
+    actorUid: string,
+    soundId: string
+  ): { ok: boolean; removed?: RoomCustomSound; room?: VoiceRoom; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (!this.canManageRoomEvent(room, actorUid)) {
+      return {
+        ok: false,
+        error: 'حذف الأصوات المخصصة متاح فقط لمالك الغرفة والمشرفين المعينين.',
+      };
+    }
+    const current = Array.isArray(room.customSounds) ? room.customSounds : [];
+    const target = current.find((s) => s.id === soundId);
+    if (!target) {
+      return { ok: false, error: 'الصوت غير موجود.' };
+    }
+    room.customSounds = current.filter((s) => s.id !== soundId);
+    this.scheduleSave();
+    return { ok: true, removed: target, room: this.getRoom(roomId) };
   }
 }
 

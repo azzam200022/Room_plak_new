@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="160" height="160">
+  <defs>
+    <linearGradient id="fa-out" x1="50%" y1="100%" x2="50%" y2="0%">
+      <stop offset="0%" stop-color="#dc2626"/>
+      <stop offset="55%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+    <style>
+      .fa-fl{transform-origin:60px 104px;animation:flk 0.5s ease-in-out infinite}
+      .fa-in{transform-origin:60px 102px;animation:flk 0.36s ease-in-out infinite reverse}
+      @keyframes flk{0%,100%{transform:scale(0.95,1.03) skewX(-3deg)}50%{transform:scale(1.06,0.95) skewX(3deg)}}
+    </style>
+  </defs>
+  <g class="fa-fl">
+    <path d="M60 12 C74 32 96 42 96 72 C96 94 80 108 60 108 C40 108 24 94 24 72 C24 52 38 40 44 26 C46 38 52 40 54 34 C58 26 57 18 60 12 Z" fill="url(#fa-out)" stroke="#fef08a" stroke-width="2.5"/>
+  </g>
+  <g class="fa-in">
+    <path d="M60 44 C70 58 78 66 78 82 C78 96 70 104 60 104 C50 104 42 96 42 82 C42 70 50 62 60 44 Z" fill="#fef08a"/>
+  </g>
+</svg>

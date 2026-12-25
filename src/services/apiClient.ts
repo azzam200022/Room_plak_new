@@ -738,6 +738,51 @@ export async function uploadUserImageApi(
   return { ok: true, url: data.url };
 }
 
+export async function uploadRoomCustomSoundApi(
+  uid: string,
+  roomId: string,
+  file: File,
+  meta: {
+    label: string;
+    category: import('../types').SoundboardCategory;
+    emoji?: string;
+  }
+): Promise<{
+  ok: true;
+  sound: import('../types').RoomCustomSound;
+  room?: VoiceRoom;
+}> {
+  const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/soundboard`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-sawtna-uid': uid,
+      'x-sound-label': encodeURIComponent(meta.label),
+      'x-sound-category': meta.category,
+      'x-sound-emoji': encodeURIComponent(meta.emoji || ''),
+    },
+    body: file,
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    sound?: import('../types').RoomCustomSound;
+    room?: VoiceRoom;
+    error?: string;
+  };
+  if (!res.ok || data.ok === false || !data.sound) {
+    throw new Error(data.error || 'تعذر رفع الملف الصوتي إلى الغرفة.');
+  }
+  return { ok: true, sound: data.sound, room: data.room };
+}
+
+export function deleteRoomCustomSoundApi(uid: string, roomId: string, soundId: string) {
+  return apiFetch<{ ok: true; room?: VoiceRoom }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/soundboard/${encodeURIComponent(soundId)}`,
+    uid,
+    { method: 'DELETE' }
+  );
+}
+
 export function hydratePersistenceApi(
   uid: string,
   payload: {

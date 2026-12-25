@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { AudioConnectionStatus } from './src/types.ts';
+import type { AudioConnectionStatus, SoundboardCategory, ThrowablePlayEvent } from './src/types.ts';
+import { BUILT_IN_THROWABLE_IDS } from './src/data/throwableActions.ts';
 import { sawtnaStore } from './server/store.ts';
 import {
   SNAKES_TURN_TIMEOUT_MS,
@@ -482,6 +483,76 @@ function matchesMediaMagicBytes(ext: string, buf: Buffer): boolean {
   }
 }
 
+const ALLOWED_AUDIO_UPLOAD_MIME: Record<string, { ext: 'mp3' | 'wav' | 'm4a' | 'ogg' | 'webm' | 'aac'; maxBytes: number }> = {
+  'audio/mpeg': { ext: 'mp3', maxBytes: 3 * 1024 * 1024 },
+  'audio/mp3': { ext: 'mp3', maxBytes: 3 * 1024 * 1024 },
+  'audio/wav': { ext: 'wav', maxBytes: 3 * 1024 * 1024 },
+  'audio/x-wav': { ext: 'wav', maxBytes: 3 * 1024 * 1024 },
+  'audio/wave': { ext: 'wav', maxBytes: 3 * 1024 * 1024 },
+  'audio/mp4': { ext: 'm4a', maxBytes: 3 * 1024 * 1024 },
+  'audio/x-m4a': { ext: 'm4a', maxBytes: 3 * 1024 * 1024 },
+  'audio/m4a': { ext: 'm4a', maxBytes: 3 * 1024 * 1024 },
+  'audio/aac': { ext: 'aac', maxBytes: 3 * 1024 * 1024 },
+  'audio/ogg': { ext: 'ogg', maxBytes: 3 * 1024 * 1024 },
+  'audio/webm': { ext: 'webm', maxBytes: 3 * 1024 * 1024 },
+};
+
+const BUILT_IN_SOUNDBOARD_IDS = new Set([
+  'welcome_royal',
+  'welcome_oud',
+  'welcome_chime',
+  'welcome_warm',
+  'welcome_trumpet',
+  'applause_warm',
+  'applause_crowd',
+  'applause_royal',
+  'applause_rhythmic',
+  'react_laugh',
+  'react_whistle',
+  'react_cheer',
+  'react_wow',
+  'event_drumroll',
+  'event_winner',
+  'event_bell',
+]);
+
+function matchesAudioMagicBytes(ext: string, buf: Buffer): boolean {
+  if (buf.length < 4) return false;
+  switch (ext) {
+    case 'mp3':
+      return (
+        buf.subarray(0, 3).toString('ascii') === 'ID3' ||
+        (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+      );
+    case 'wav':
+      return (
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WAVE'
+      );
+    case 'm4a':
+      return (
+        buf.length >= 8 &&
+        ['ftyp', 'moov', 'mdat', 'wide', 'free'].includes(buf.subarray(4, 8).toString('ascii'))
+      );
+    case 'aac':
+      return (
+        buf.subarray(0, 3).toString('ascii') === 'ID3' ||
+        (buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0) ||
+        buf.subarray(0, 4).toString('ascii') === 'ADIF'
+      );
+    case 'ogg':
+      return buf.subarray(0, 4).toString('ascii') === 'OggS';
+    case 'webm':
+      return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    default:
+      return false;
+  }
+}
+
+const soundboardCooldownByUid = new Map<string, number>();
+const throwCooldownByUid = new Map<string, number>();
+
 const execFileAsync = promisify(execFile);
 
 let transcodeQueueTail: Promise<void> = Promise.resolve();
@@ -734,9 +805,11 @@ async function startServer(): Promise<void> {
   const giftUploadsDir = path.resolve(uploadsRoot, 'gifts');
   const roomUploadsDir = path.resolve(uploadsRoot, 'rooms');
   const chatUploadsDir = path.resolve(uploadsRoot, 'chat');
+  const audioUploadsDir = path.resolve(uploadsRoot, 'audio');
   fs.mkdirSync(giftUploadsDir, { recursive: true });
   fs.mkdirSync(roomUploadsDir, { recursive: true });
   fs.mkdirSync(chatUploadsDir, { recursive: true });
+  fs.mkdirSync(audioUploadsDir, { recursive: true });
   app.use(
     '/uploads',
     express.static(uploadsRoot, {
@@ -759,7 +832,7 @@ async function startServer(): Promise<void> {
   app.get('/uploads/:folder/:filename', async (req: Request, res: Response) => {
     const folder = String(req.params.folder || '').trim();
     const filename = String(req.params.filename || '').trim();
-    if (!['gifts', 'rooms', 'chat'].includes(folder) || !/^[a-zA-Z0-9_.\-]+$/.test(filename) || filename.includes('..')) {
+    if (!['gifts', 'rooms', 'chat', 'audio'].includes(folder) || !/^[a-zA-Z0-9_.\-]+$/.test(filename) || filename.includes('..')) {
       res.status(404).end();
       return;
     }
@@ -1835,6 +1908,108 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  app.post('/api/rooms/:id/soundboard', async (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    const room = sawtnaStore.getRoom(roomId);
+    if (!room) {
+      req.resume();
+      res.status(404).json({ ok: false, error: 'الغرفة غير موجودة.' });
+      return;
+    }
+    const user = sawtnaStore.getBootstrap(uid).currentUser;
+    if (!user || user.isBanned) {
+      req.resume();
+      res.status(403).json({ ok: false, error: 'حسابك غير مصرح له برفع المؤثرات الصوتية.' });
+      return;
+    }
+
+    const contentType = String(req.headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const spec = ALLOWED_AUDIO_UPLOAD_MIME[contentType];
+    if (!spec) {
+      req.resume();
+      res.status(415).json({
+        ok: false,
+        error: 'صيغة الصوت غير مدعومة. استخدم MP3 أو WAV أو M4A أو OGG أو WebM.',
+      });
+      return;
+    }
+
+    let rawLabel = '';
+    let rawEmoji = '';
+    try {
+      rawLabel = decodeURIComponent(String(req.headers['x-sound-label'] || '')).trim();
+    } catch {
+      rawLabel = String(req.headers['x-sound-label'] || '').trim();
+    }
+    try {
+      rawEmoji = decodeURIComponent(String(req.headers['x-sound-emoji'] || '')).trim();
+    } catch {
+      rawEmoji = '';
+    }
+    const rawCategory = String(req.headers['x-sound-category'] || 'welcome').trim().toLowerCase() as SoundboardCategory;
+
+    const filename = `snd_${Date.now()}_${randomUUID().slice(0, 8)}.${spec.ext}`;
+    const destPath = path.resolve(audioUploadsDir, filename);
+    if (!destPath.startsWith(audioUploadsDir + path.sep)) {
+      req.resume();
+      res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
+      return;
+    }
+
+    const tmpPath = `${destPath}.up_${randomUUID().slice(0, 6)}`;
+    const streamed = await streamRequestBodyToTempFile(req, tmpPath, spec.maxBytes);
+    if (!streamed.ok) {
+      res.status(streamed.status).json({ ok: false, error: streamed.error });
+      return;
+    }
+    if (!matchesAudioMagicBytes(spec.ext, streamed.headerBuf)) {
+      safeUnlink(tmpPath);
+      res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق صيغة الصوت المحددة.' });
+      return;
+    }
+
+    fs.renameSync(tmpPath, destPath);
+    const audioUrl = `/uploads/audio/${filename}`;
+    const added = sawtnaStore.addRoomCustomSound(roomId, uid, {
+      label: rawLabel || 'مؤثر مخصص',
+      category: rawCategory,
+      emoji: rawEmoji,
+      audioUrl,
+    });
+    if (!added.ok || !added.sound) {
+      safeUnlink(destPath);
+      res.status(400).json({ ok: false, error: added.error || 'تعذر حفظ المؤثر الصوتي.' });
+      return;
+    }
+
+    await saveMediaToMongo(audioUrl, destPath, contentType);
+    emitRoomState(roomId);
+    res.json({ ok: true, sound: added.sound, room: added.room });
+  });
+
+  app.delete('/api/rooms/:id/soundboard/:soundId', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    const soundId = req.params.soundId;
+    const removed = sawtnaStore.removeRoomCustomSound(roomId, uid, soundId);
+    if (!removed.ok) {
+      res.status(400).json(removed);
+      return;
+    }
+    if (removed.removed?.audioUrl?.startsWith('/uploads/audio/')) {
+      const target = path.resolve(audioUploadsDir, path.basename(removed.removed.audioUrl));
+      if (target.startsWith(audioUploadsDir + path.sep)) {
+        safeUnlink(target);
+      }
+    }
+    emitRoomState(roomId);
+    res.json({ ok: true, room: removed.room });
+  });
+
   app.post('/api/games/:gameId/join', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const result = sawtnaStore.joinGame(req.params.gameId, uid);
@@ -2641,6 +2816,117 @@ async function startServer(): Promise<void> {
             message: saved,
           });
           emitRoomState(roomId);
+          return;
+        }
+
+        if (eventType === 'soundboard:play') {
+          const roomId = String(msg.roomId || peer.roomId || '');
+          const soundId = String(msg.soundId || '').trim().slice(0, 64);
+          if (!roomId || !soundId) return;
+          const room = sawtnaStore.getRoom(roomId);
+          if (!room) return;
+          const now = Date.now();
+          const lastAt = soundboardCooldownByUid.get(peer.user.uid) ?? 0;
+          if (now - lastAt < 850) {
+            return;
+          }
+          const customSound = (room.customSounds ?? []).find((s) => s.id === soundId);
+          if (!BUILT_IN_SOUNDBOARD_IDS.has(soundId) && !customSound) {
+            return;
+          }
+          soundboardCooldownByUid.set(peer.user.uid, now);
+          const allowedCats: SoundboardCategory[] = ['welcome', 'applause', 'reaction', 'events'];
+          const rawCat = String(msg.category || 'welcome') as SoundboardCategory;
+          const category: SoundboardCategory = customSound
+            ? customSound.category
+            : allowedCats.includes(rawCat)
+              ? rawCat
+              : soundId.startsWith('applause_')
+                ? 'applause'
+                : soundId.startsWith('react_')
+                  ? 'reaction'
+                  : soundId.startsWith('event_')
+                    ? 'events'
+                    : 'welcome';
+          broadcastToRoom(roomId, {
+            type: 'soundboard:played',
+            roomId,
+            event: {
+              playId: String(msg.playId || `sbp_${now}_${randomUUID().slice(0, 6)}`),
+              roomId,
+              soundId,
+              label: customSound?.label || String(msg.label || 'مؤثر صوتي').slice(0, 32),
+              emoji: customSound?.emoji || String(msg.emoji || '🔊').slice(0, 8),
+              category,
+              senderUid: peer.user.uid,
+              senderName: peer.user.displayName,
+              senderAvatar: peer.user.avatarUrl,
+              audioUrl: customSound?.audioUrl,
+              createdAt: now,
+            },
+          });
+          return;
+        }
+
+        if (eventType === 'room:throw') {
+          const roomId = String(msg.roomId || peer.roomId || '');
+          const actionId = String(msg.actionId || '').trim().slice(0, 32);
+          const targetUid = String(msg.targetUid || '').trim().slice(0, 80);
+          if (!roomId || !targetUid || !BUILT_IN_THROWABLE_IDS.has(actionId)) return;
+          const room = sawtnaStore.getRoom(roomId);
+          if (!room) return;
+          const now = Date.now();
+          const lastAt = throwCooldownByUid.get(peer.user.uid) ?? 0;
+          if (now - lastAt < 400) return;
+          throwCooldownByUid.set(peer.user.uid, now);
+          const targetName = String(msg.targetName || 'عضو').trim().slice(0, 60);
+          const event: ThrowablePlayEvent = {
+            throwId: String(msg.throwId || `thr_${now}_${randomUUID().slice(0, 6)}`).slice(0, 64),
+            scope: 'room',
+            scopeId: roomId,
+            actionId,
+            senderUid: peer.user.uid,
+            senderName: peer.user.displayName,
+            senderAvatar: peer.user.avatarUrl,
+            targetUid,
+            targetName,
+            createdAt: now,
+          };
+          broadcastToRoom(roomId, {
+            type: 'room:thrown',
+            roomId,
+            event,
+          });
+          return;
+        }
+
+        if (eventType === 'game:throw') {
+          const gameId = String(msg.gameId || '').trim().slice(0, 80);
+          const actionId = String(msg.actionId || '').trim().slice(0, 32);
+          const targetUid = String(msg.targetUid || '').trim().slice(0, 80);
+          if (!gameId || !targetUid || !BUILT_IN_THROWABLE_IDS.has(actionId)) return;
+          const now = Date.now();
+          const lastAt = throwCooldownByUid.get(peer.user.uid) ?? 0;
+          if (now - lastAt < 400) return;
+          throwCooldownByUid.set(peer.user.uid, now);
+          const targetName = String(msg.targetName || 'الخصم').trim().slice(0, 60);
+          const event: ThrowablePlayEvent = {
+            throwId: String(msg.throwId || `gthr_${now}_${randomUUID().slice(0, 6)}`).slice(0, 64),
+            scope: 'game',
+            scopeId: gameId,
+            actionId,
+            senderUid: peer.user.uid,
+            senderName: peer.user.displayName,
+            senderAvatar: peer.user.avatarUrl,
+            targetUid,
+            targetName,
+            createdAt: now,
+          };
+          broadcastToGameViewers(gameId, {
+            type: 'game:thrown',
+            gameId,
+            event,
+          });
           return;
         }
 

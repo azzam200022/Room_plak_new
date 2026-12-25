@@ -9,6 +9,7 @@ import type {
   RoomGameState,
   RoomGameType,
   RoomSeat,
+  ThrowablePlayEvent,
   UserProfile,
 } from '../types';
 import { GameEmblemSvg } from './GameEmblemSvg';
@@ -61,6 +62,13 @@ interface GameTableModalProps {
     text: string,
     stickerUrl?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  latestThrowEvent?: ThrowablePlayEvent | null;
+  onSendThrow?: (payload: {
+    gameId: string;
+    actionId: string;
+    targetUid: string;
+    targetName: string;
+  }) => void;
   onSendFriendRequest?: (user: UserProfile) => Promise<void> | void;
   onRespondFriendRequest?: (
     friendshipId: string,
@@ -143,6 +151,8 @@ export function GameTableModal({
   onCloseGame,
   onPlayAgain,
   onSendMatchChat,
+  latestThrowEvent = null,
+  onSendThrow,
   onSendFriendRequest,
   onRespondFriendRequest,
   onSendMatchGift,
@@ -180,6 +190,8 @@ export function GameTableModal({
         onCloseGame={onCloseGame}
         onPlayAgain={onPlayAgain}
         onSendMatchChat={onSendMatchChat}
+        latestThrowEvent={latestThrowEvent}
+        onSendThrow={onSendThrow}
         onSendFriendRequest={onSendFriendRequest}
         onRespondFriendRequest={onRespondFriendRequest}
         onSendMatchGift={onSendMatchGift}
