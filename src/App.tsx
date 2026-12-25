@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import {
   Bell,
+  Clapperboard,
   Coins,
   Gamepad2,
   Headphones,
@@ -39,6 +40,8 @@ import type {
   CosmeticItem,
   DirectMessage,
   DominoMatchMode,
+  FeedPost,
+  FeedStory,
   FriendshipRecord,
   GameChatMessage,
   GiftEvent,
@@ -55,6 +58,7 @@ import type {
   RoomMessageReply,
   RoomPrivacy,
   RoomThemeItem,
+  PinnedThrowState,
   SoundboardCategory,
   SoundboardPlayEvent,
   ThrowablePlayEvent,
@@ -85,9 +89,12 @@ import {
   deleteMessageApi,
   deleteRoomApi,
   fetchBootstrap,
+  fetchFeedApi,
   fetchGameViewApi,
   fetchOnlineGamesApi,
   fetchRecentOpponentsApi,
+  changeAccountPasswordApi,
+  switchAccountEmailApi,
   hydrateGiftMediaApi,
   hydratePersistenceApi,
   inviteFriendToOnlineGameApi,
@@ -171,6 +178,7 @@ import { gameSoundFx } from './three/soundFx';
 import { FriendsView } from './components/FriendsView';
 import { FriendChatView } from './components/FriendChatView';
 import { GamesHubView } from './components/GamesHubView';
+import { SocialFeedView } from './components/SocialFeedView';
 import { StoreView } from './components/StoreView';
 import { ProfileView } from './components/ProfileView';
 import { PublicProfileModal } from './components/PublicProfileModal';
@@ -242,6 +250,9 @@ function AppShell() {
   const [storeCosmetics, setStoreCosmetics] = useState<CosmeticItem[]>([]);
   const [storeThemes, setStoreThemes] = useState<RoomThemeItem[]>([]);
   const [recentOpponents, setRecentOpponents] = useState<RecentOpponent[]>([]);
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
+  const [feedStories, setFeedStories] = useState<FeedStory[]>([]);
+  const [feedLoading, setFeedLoading] = useState(false);
   const [categories, setCategories] = useState<Exclude<RoomCategory, 'الكل'>[]>(DEFAULT_CATEGORIES);
   const [walletTransactions, setWalletTransactions] =
     useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
@@ -266,6 +277,12 @@ function AppShell() {
   >({});
   const [latestGameThrowByGameId, setLatestGameThrowByGameId] = useState<
     Record<string, ThrowablePlayEvent>
+  >({});
+  const [pinnedThrowsByRoom, setPinnedThrowsByRoom] = useState<
+    Record<string, Record<string, PinnedThrowState>>
+  >({});
+  const [pinnedThrowsByGame, setPinnedThrowsByGame] = useState<
+    Record<string, Record<string, PinnedThrowState>>
   >({});
   const [onlineGames, setOnlineGames] = useState<RoomGameState[]>([]);
   const [openOnlineGames, setOpenOnlineGames] = useState<RoomGameState[]>([]);
@@ -871,10 +888,18 @@ function AppShell() {
             const rid = String(data.roomId);
             const ev = data.event as ThrowablePlayEvent;
             setLatestRoomThrowByRoom((prev) => ({ ...prev, [rid]: ev }));
+          } else if (type === 'room:pinned-throws' && data.roomId) {
+            const rid = String(data.roomId);
+            const map = (data.pinnedByUid ?? {}) as Record<string, PinnedThrowState>;
+            setPinnedThrowsByRoom((prev) => ({ ...prev, [rid]: map }));
           } else if (type === 'game:thrown' && data.gameId && data.event) {
             const gid = String(data.gameId);
             const ev = data.event as ThrowablePlayEvent;
             setLatestGameThrowByGameId((prev) => ({ ...prev, [gid]: ev }));
+          } else if (type === 'game:pinned-throws' && data.gameId) {
+            const gid = String(data.gameId);
+            const map = (data.pinnedByUid ?? {}) as Record<string, PinnedThrowState>;
+            setPinnedThrowsByGame((prev) => ({ ...prev, [gid]: map }));
           } else if (type === 'online-game:state' && data.game) {
             const g = data.game as RoomGameState;
             setOnlineGames((prev) => {
@@ -991,6 +1016,33 @@ function AppShell() {
               prev.some((n) => n.id === notif.id) ? prev : [notif, ...prev]
             );
             showToastRef.current(notif.title);
+          } else if (type === 'feed:post-created' && data.post) {
+            const incoming = data.post as FeedPost;
+            const myUid = currentUserRef.current.uid;
+            setFeedPosts((prev) =>
+              prev.some((p) => p.id === incoming.id)
+                ? prev
+                : [{ ...incoming, likedByMe: incoming.likeUids?.includes(myUid) ?? false }, ...prev]
+            );
+          } else if (type === 'feed:post-updated' && data.post) {
+            const incoming = data.post as FeedPost;
+            const myUid = currentUserRef.current.uid;
+            setFeedPosts((prev) =>
+              prev.map((p) =>
+                p.id === incoming.id
+                  ? { ...incoming, likedByMe: incoming.likeUids?.includes(myUid) ?? false }
+                  : p
+              )
+            );
+          } else if (type === 'feed:post-deleted' && typeof data.postId === 'string') {
+            setFeedPosts((prev) => prev.filter((p) => p.id !== data.postId));
+          } else if (type === 'feed:story-created' && data.story) {
+            const incoming = data.story as FeedStory;
+            setFeedStories((prev) =>
+              prev.some((s) => s.id === incoming.id) ? prev : [incoming, ...prev]
+            );
+          } else if (type === 'feed:story-deleted' && typeof data.storyId === 'string') {
+            setFeedStories((prev) => prev.filter((s) => s.id !== data.storyId));
           } else if (type === 'dm:new' && data.message) {
             const dm = data.message as DirectMessage;
             setDirectMessages((prev) => (prev.some((d) => d.id === dm.id) ? prev : [...prev, dm]));
@@ -1903,6 +1955,34 @@ function AppShell() {
     [currentUser.uid, currentUser.displayName, currentUser.avatarUrl]
   );
 
+  const handlePinThrowOnImpact = useCallback(
+    (scope: 'room' | 'game', scopeId: string, event: ThrowablePlayEvent) => {
+      if (!scopeId || !event.targetUid) return;
+      const entry: PinnedThrowState = {
+        throwId: event.throwId,
+        actionId: event.actionId,
+        senderUid: event.senderUid,
+        senderName: event.senderName,
+        targetUid: event.targetUid,
+        createdAt: event.createdAt,
+      };
+      const setter = scope === 'room' ? setPinnedThrowsByRoom : setPinnedThrowsByGame;
+      setter((prev) => {
+        const current = prev[scopeId] ?? {};
+        const existing = current[event.targetUid];
+        if (existing && existing.createdAt > entry.createdAt) return prev;
+        return {
+          ...prev,
+          [scopeId]: {
+            ...current,
+            [event.targetUid]: entry,
+          },
+        };
+      });
+    },
+    []
+  );
+
   const handleSendMatchGift = async (
     gameId: string,
     gift: GiftItem,
@@ -2175,7 +2255,7 @@ function AppShell() {
   };
 
   const handleEquipCosmetic = async (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
     itemId: string
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
@@ -2640,12 +2720,12 @@ function AppShell() {
     id: AppTab;
     label: string;
     Icon: typeof Headphones;
-    iconUrl: string;
+    iconUrl?: string;
   }[] = [
-    { id: 'rooms', label: 'الغرف', Icon: Headphones, iconUrl: '/assets/games-hub/ui/nav_rooms.webp' },
-    { id: 'friends', label: 'الأصدقاء', Icon: Users, iconUrl: '/assets/games-hub/ui/nav_friends.webp' },
     { id: 'games', label: 'الألعاب', Icon: Gamepad2, iconUrl: '/assets/games-hub/ui/nav_games.webp' },
-    { id: 'store', label: 'المتجر', Icon: ShoppingBag, iconUrl: '/assets/games-hub/ui/nav_store.webp' },
+    { id: 'friends', label: 'الأصدقاء', Icon: Users, iconUrl: '/assets/games-hub/ui/nav_friends.webp' },
+    { id: 'rooms', label: 'الغرف', Icon: Headphones, iconUrl: '/assets/games-hub/ui/nav_rooms.webp' },
+    { id: 'feed', label: 'اللحظات', Icon: Clapperboard },
     { id: 'profile', label: 'الملف الشخصي', Icon: User, iconUrl: '/assets/games-hub/ui/nav_profile.webp' },
   ];
 
@@ -2657,12 +2737,33 @@ function AppShell() {
       .catch(() => {});
   }, []);
 
+  const refreshFeed = useCallback(() => {
+    const uid = currentUserRef.current.uid;
+    if (!uid) return;
+    setFeedLoading(true);
+    void fetchFeedApi(uid)
+      .then((res) => {
+        setFeedPosts(res.posts);
+        setFeedStories(res.stories);
+      })
+      .catch(() => {})
+      .finally(() => setFeedLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'feed' && currentUser.uid) {
+      refreshFeed();
+    }
+  }, [activeTab, currentUser.uid, refreshFeed]);
+
   const handleSelectBottomTab = (tabId: AppTab) => {
     setActiveTab(tabId);
     setShowStageScreen(false);
     setActiveChatFriendUid(null);
     if (tabId === 'friends') {
       refreshRecentOpponents();
+    } else if (tabId === 'feed') {
+      refreshFeed();
     }
     appShellRef.current?.scrollTo({ top: 0 });
   };
@@ -2812,6 +2913,8 @@ function AppShell() {
             }}
             latestSoundboardEvent={latestSoundboardByRoom[activeRoom.id] ?? null}
             latestThrowEvent={latestRoomThrowByRoom[activeRoom.id] ?? null}
+            pinnedThrowsByUid={pinnedThrowsByRoom[activeRoom.id] ?? {}}
+            onThrowImpact={(ev) => handlePinThrowOnImpact('room', activeRoom.id, ev)}
             onSendThrow={(payload) =>
               handleSendRoomThrow({
                 roomId: activeRoom.id,
@@ -2947,6 +3050,7 @@ function AppShell() {
             }
             onJoinRoom={handleRequestEnterRoom}
             onVisitProfile={(uid) => setViewingProfileUid(uid)}
+            onEquipWallpaper={(wallpaperId) => handleEquipCosmetic('chat_wallpaper', wallpaperId)}
           />
         ) : (
           <>
@@ -2992,6 +3096,21 @@ function AppShell() {
                     >
                       <Plus className="h-3.5 w-3.5 stroke-[3]" />
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="topbar-store-btn"
+                    onClick={() => handleSelectBottomTab('store')}
+                    aria-label="المتجر"
+                    title="المتجر"
+                    className={`relative flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border transition-all hover:scale-105 active:scale-95 ${
+                      activeTab === 'store'
+                        ? 'border-amber-300 bg-amber-400/25 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                        : 'border-amber-300/35 bg-[#180734]/85 text-amber-300 hover:border-amber-300/70'
+                    }`}
+                  >
+                    <ShoppingBag className="h-[18px] w-[18px]" aria-hidden="true" />
                   </button>
 
                   <button
@@ -3104,6 +3223,22 @@ function AppShell() {
                   onSpectateGame={(gameId) => handleSpectateGame(gameId)}
                   onRespondInvite={handleRespondOnlineInvite}
                 />
+              ) : activeTab === 'feed' ? (
+                <SocialFeedView
+                  currentUser={currentUser}
+                  posts={feedPosts}
+                  stories={feedStories}
+                  loading={feedLoading}
+                  giftCatalog={giftCatalog}
+                  onPostsChange={setFeedPosts}
+                  onStoriesChange={setFeedStories}
+                  onUserUpdated={(updated) =>
+                    setCurrentUser((prev) => ({ ...prev, ...updated }))
+                  }
+                  onVisitProfile={(uid) => setViewingProfileUid(uid)}
+                  onShowToast={showToast}
+                  onRefresh={refreshFeed}
+                />
               ) : activeTab === 'store' ? (
                 <StoreView
                   currentUser={currentUser}
@@ -3151,6 +3286,25 @@ function AppShell() {
                   onEmailLogin={handleEmailLogin}
                   onEmailRegister={handleEmailRegister}
                   onSignOut={handleSignOut}
+                  onSwitchEmail={async ({ newEmail, currentPassword }) => {
+                    const res = await switchAccountEmailApi(currentUser.uid, {
+                      newEmail,
+                      currentPassword,
+                    });
+                    setCurrentUser((prev) => ({ ...prev, ...res.user }));
+                    showToast('تم تبديل البريد الإلكتروني بنجاح');
+                  }}
+                  onChangePassword={async ({ currentPassword, newPassword }) => {
+                    await changeAccountPasswordApi(currentUser.uid, {
+                      currentPassword,
+                      newPassword,
+                    });
+                    showToast('تم تحديث كلمة المرور بنجاح');
+                  }}
+                  onSwitchGoogleAccount={async () => {
+                    await handleSignOut();
+                    await handleGoogleSignIn();
+                  }}
                   onOpenAdminDashboard={
                     currentUser.isAdmin ? () => handleSelectBottomTab('admin') : undefined
                   }
@@ -3257,9 +3411,9 @@ function AppShell() {
               />
 
               <div className="relative z-10 grid w-full grid-cols-5 items-end px-1 pt-1">
-                {bottomTabs.map(({ id, label, iconUrl }) => {
+                {bottomTabs.map(({ id, label, Icon, iconUrl }) => {
                   const isActive = activeTab === id || (id === 'profile' && activeTab === 'admin');
-                  const isCenter = id === 'games';
+                  const isCenter = id === 'rooms';
                   return (
                     <button
                       key={id}
@@ -3286,19 +3440,32 @@ function AppShell() {
                             }`}
                           />
                         )}
-                        <img
-                          src={iconUrl}
-                          alt=""
-                          aria-hidden="true"
-                          draggable={false}
-                          className={`relative object-contain transition-all ${
-                            isCenter ? 'h-[36px] w-[48px]' : 'h-[26px] w-[28px]'
-                          } ${
-                            isActive
-                              ? 'drop-shadow-[0_0_12px_rgba(253,224,71,0.85)]'
-                              : 'drop-shadow-[0_2px_4px_rgba(0,0,0,0.55)]'
-                          }`}
-                        />
+                        {iconUrl ? (
+                          <img
+                            src={iconUrl}
+                            alt=""
+                            aria-hidden="true"
+                            draggable={false}
+                            className={`relative object-contain transition-all ${
+                              isCenter ? 'h-[36px] w-[48px]' : 'h-[26px] w-[28px]'
+                            } ${
+                              isActive
+                                ? 'drop-shadow-[0_0_12px_rgba(253,224,71,0.85)]'
+                                : 'drop-shadow-[0_2px_4px_rgba(0,0,0,0.55)]'
+                            }`}
+                          />
+                        ) : (
+                          <Icon
+                            aria-hidden="true"
+                            className={`relative transition-all ${
+                              isCenter ? 'h-8 w-8' : 'h-[23px] w-[23px]'
+                            } ${
+                              isActive
+                                ? 'text-amber-300 drop-shadow-[0_0_12px_rgba(253,224,71,0.85)]'
+                                : 'text-amber-200/85 drop-shadow-[0_2px_4px_rgba(0,0,0,0.55)]'
+                            }`}
+                          />
+                        )}
                       </span>
                       <span
                         className={`whitespace-nowrap text-[10.5px] leading-tight transition-colors ${
@@ -3430,6 +3597,7 @@ function AppShell() {
                 return { ok: false, error: err instanceof Error ? err.message : 'تعذر تسليم الهدية.' };
               }
             }}
+            onGiftUser={(uid) => setGiftDrawerState({ open: true, recipientUid: uid })}
             onClearEvent={async () => {
               try {
                 await clearRoomEventApi(currentUser.uid, activeRoom.id);
@@ -3590,6 +3758,15 @@ function AppShell() {
                 ? latestGameThrowByGameId[activeGamesByRoom[activeRoom.id].id] ?? null
                 : null
             }
+            pinnedThrowsByUid={
+              activeGamesByRoom[activeRoom.id]?.id
+                ? pinnedThrowsByGame[activeGamesByRoom[activeRoom.id].id] ?? {}
+                : {}
+            }
+            onThrowImpact={(ev) => {
+              const gid = activeGamesByRoom[activeRoom.id]?.id;
+              if (gid) handlePinThrowOnImpact('game', gid, ev);
+            }}
             onSendThrow={(payload) =>
               handleSendGameThrow(payload)
             }
@@ -3704,6 +3881,8 @@ function AppShell() {
             onInviteFriendToMatch={handleInviteFriendToOnlineGame}
             onSendMatchChat={handleSendMatchChat}
             latestThrowEvent={latestGameThrowByGameId[activeOnlineGame.id] ?? null}
+            pinnedThrowsByUid={pinnedThrowsByGame[activeOnlineGame.id] ?? {}}
+            onThrowImpact={(ev) => handlePinThrowOnImpact('game', activeOnlineGame.id, ev)}
             onSendThrow={(payload) => handleSendGameThrow(payload)}
             onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
             onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}
@@ -3792,6 +3971,8 @@ function AppShell() {
           onCloseGame={async () => handleCloseSpectate()}
           onSendMatchChat={handleSendMatchChat}
           latestThrowEvent={latestGameThrowByGameId[spectatingGame.id] ?? null}
+          pinnedThrowsByUid={pinnedThrowsByGame[spectatingGame.id] ?? {}}
+          onThrowImpact={(ev) => handlePinThrowOnImpact('game', spectatingGame.id, ev)}
           onSendThrow={(payload) => handleSendGameThrow(payload)}
           onSendFriendRequest={(user) => void handleSendFriendRequest(user)}
           onRespondFriendRequest={(fid, decision) => void handleRespondFriendRequest(fid, decision)}

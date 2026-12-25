@@ -14,7 +14,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { GameChatMessage, RoomGamePlayer, RoomGameState, RoomSeat, UserProfile } from '../types';
+import type { GameChatMessage, PinnedThrowState, RoomGamePlayer, RoomGameState, RoomSeat, UserProfile } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay } from './CosmeticVisuals';
 import {
@@ -28,7 +28,7 @@ import {
 } from '../utils/chessAssets';
 import { gameSoundFx } from '../three/soundFx';
 import { unoAudioManager } from '../audioManager';
-import { ThrowableActionBar } from './ThrowableStageOverlay';
+import { PinnedThrowBadge, ThrowableActionBar } from './ThrowableStageOverlay';
 
 interface ChessRoomProps {
   game: RoomGameState;
@@ -42,6 +42,7 @@ interface ChessRoomProps {
   agoraHasActiveSpeaker?: boolean;
   activeSpeakerUids?: string[];
   activeAvatarStickers?: Record<string, { url: string; id: string }>;
+  pinnedThrowsByUid?: Record<string, PinnedThrowState>;
   sfxMuted: boolean;
   selectedSquare: [number, number] | null;
   busy: boolean;
@@ -88,6 +89,7 @@ function CircularPlayerAvatar({
   avatarFrameId,
   throwTargetUid,
   activeSticker,
+  pinnedThrow,
 }: {
   src?: string;
   name: string;
@@ -98,6 +100,7 @@ function CircularPlayerAvatar({
   avatarFrameId?: string;
   throwTargetUid?: string;
   activeSticker?: { url: string; id: string } | null;
+  pinnedThrow?: PinnedThrowState | null;
 }) {
   const frameItem = findCosmeticItem(avatarFrameId);
   const hasFrame = Boolean(frameItem && frameItem.category === 'avatar_frame');
@@ -158,6 +161,13 @@ function CircularPlayerAvatar({
           className="anim-seat-sticker pointer-events-none absolute left-1/2 top-1/2 z-30 h-[142%] w-[142%] max-w-none object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
         />
       )}
+      {showBadges && (
+        <PinnedThrowBadge
+          pinned={pinnedThrow}
+          size="sm"
+          className="-left-2.5 top-1/2 -translate-y-1/2"
+        />
+      )}
 
       {showBadges && (
         <>
@@ -209,6 +219,7 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
   agoraHasActiveSpeaker = false,
   activeSpeakerUids = [],
   activeAvatarStickers = {},
+  pinnedThrowsByUid = {},
   sfxMuted,
   selectedSquare,
   busy,
@@ -784,6 +795,9 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                   activeSticker={
                     mePlayer?.uid ? activeAvatarStickers[mePlayer.uid] ?? null : null
                   }
+                  pinnedThrow={
+                    pinnedThrowsByUid[mePlayer?.uid ?? currentUser.uid] ?? null
+                  }
                   avatarFrameId={
                     mePlayer?.uid === currentUser.uid
                       ? currentUser.equippedAvatarFrame
@@ -848,6 +862,11 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                   throwTargetUid={opponentPlayer?.uid}
                   activeSticker={
                     opponentPlayer?.uid ? activeAvatarStickers[opponentPlayer.uid] ?? null : null
+                  }
+                  pinnedThrow={
+                    opponentPlayer?.uid
+                      ? pinnedThrowsByUid[opponentPlayer.uid] ?? null
+                      : null
                   }
                   avatarFrameId={opponentPlayer?.avatarFrame}
                 />

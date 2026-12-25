@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { AudioConnectionStatus, SoundboardCategory, ThrowablePlayEvent } from './src/types.ts';
+import type { AudioConnectionStatus, PinnedThrowState, SoundboardCategory, ThrowablePlayEvent } from './src/types.ts';
 import { BUILT_IN_THROWABLE_IDS } from './src/data/throwableActions.ts';
 import { sawtnaStore } from './server/store.ts';
 import {
@@ -435,6 +435,17 @@ function leaveCurrentRoom(ws: WebSocket): void {
   }
   if (!hasAnotherSocketInRoom) {
     const { room, leaveMessage } = sawtnaStore.leaveRoomMember(roomId, uid);
+    const roomPins = pinnedThrowsByRoom.get(roomId);
+    if (roomPins && roomPins.delete(uid)) {
+      if (roomPins.size === 0) {
+        pinnedThrowsByRoom.delete(roomId);
+      }
+      broadcastToRoom(roomId, {
+        type: 'room:pinned-throws',
+        roomId,
+        pinnedByUid: serializePinnedThrows(pinnedThrowsByRoom.get(roomId)),
+      });
+    }
     reconcileLiveRoomPresence(false);
     if (leaveMessage) {
       broadcastToRoom(roomId, { type: 'chat:message', roomId, message: leaveMessage });
@@ -552,6 +563,37 @@ function matchesAudioMagicBytes(ext: string, buf: Buffer): boolean {
 
 const soundboardCooldownByUid = new Map<string, number>();
 const throwCooldownByUid = new Map<string, number>();
+const pinnedThrowsByRoom = new Map<string, Map<string, PinnedThrowState>>();
+const pinnedThrowsByGame = new Map<string, Map<string, PinnedThrowState>>();
+
+function serializePinnedThrows(
+  map: Map<string, PinnedThrowState> | undefined
+): Record<string, PinnedThrowState> {
+  if (!map || map.size === 0) return {};
+  const out: Record<string, PinnedThrowState> = {};
+  for (const [uid, entry] of map.entries()) {
+    out[uid] = entry;
+  }
+  return out;
+}
+
+function setPinnedThrow(
+  store: Map<string, Map<string, PinnedThrowState>>,
+  scopeId: string,
+  pinned: PinnedThrowState
+): Record<string, PinnedThrowState> {
+  let map = store.get(scopeId);
+  if (!map) {
+    if (store.size > 400) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey) store.delete(oldestKey);
+    }
+    map = new Map<string, PinnedThrowState>();
+    store.set(scopeId, map);
+  }
+  map.set(pinned.targetUid, pinned);
+  return serializePinnedThrows(map);
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -805,10 +847,12 @@ async function startServer(): Promise<void> {
   const giftUploadsDir = path.resolve(uploadsRoot, 'gifts');
   const roomUploadsDir = path.resolve(uploadsRoot, 'rooms');
   const chatUploadsDir = path.resolve(uploadsRoot, 'chat');
+  const feedUploadsDir = path.resolve(uploadsRoot, 'feed');
   const audioUploadsDir = path.resolve(uploadsRoot, 'audio');
   fs.mkdirSync(giftUploadsDir, { recursive: true });
   fs.mkdirSync(roomUploadsDir, { recursive: true });
   fs.mkdirSync(chatUploadsDir, { recursive: true });
+  fs.mkdirSync(feedUploadsDir, { recursive: true });
   fs.mkdirSync(audioUploadsDir, { recursive: true });
   app.use(
     '/uploads',
@@ -832,7 +876,7 @@ async function startServer(): Promise<void> {
   app.get('/uploads/:folder/:filename', async (req: Request, res: Response) => {
     const folder = String(req.params.folder || '').trim();
     const filename = String(req.params.filename || '').trim();
-    if (!['gifts', 'rooms', 'chat', 'audio'].includes(folder) || !/^[a-zA-Z0-9_.\-]+$/.test(filename) || filename.includes('..')) {
+    if (!['gifts', 'rooms', 'chat', 'feed', 'audio'].includes(folder) || !/^[a-zA-Z0-9_.\-]+$/.test(filename) || filename.includes('..')) {
       res.status(404).end();
       return;
     }
@@ -1125,6 +1169,41 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  app.post('/api/account/email', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { newEmail, currentPassword } = (req.body || {}) as {
+      newEmail?: string;
+      currentPassword?: string;
+    };
+    const result = sawtnaStore.switchUserEmail(uid, {
+      newEmail: String(newEmail || ''),
+      currentPassword: currentPassword ? String(currentPassword) : undefined,
+    });
+    if (!result.ok || !result.user) {
+      res.status(result.status || 400).json({ ok: false, error: result.error || 'تعذر تبديل البريد الإلكتروني.' });
+      return;
+    }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    res.json({ ok: true, user: result.user });
+  });
+
+  app.post('/api/account/password', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { currentPassword, newPassword } = (req.body || {}) as {
+      currentPassword?: string;
+      newPassword?: string;
+    };
+    const result = sawtnaStore.changeUserPassword(uid, {
+      currentPassword: currentPassword ? String(currentPassword) : undefined,
+      newPassword: String(newPassword || ''),
+    });
+    if (!result.ok) {
+      res.status(result.status || 400).json({ ok: false, error: result.error || 'تعذر تغيير كلمة المرور.' });
+      return;
+    }
+    res.json({ ok: true, user: result.user });
+  });
+
   app.post('/api/rooms', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const result = sawtnaStore.createRoom(uid, req.body);
@@ -1288,6 +1367,13 @@ async function startServer(): Promise<void> {
       for (const msg of result.messages ?? []) {
         broadcastToRoom(effectiveRoomId, { type: 'chat:message', roomId: effectiveRoomId, message: msg });
       }
+      if (result.updatedEvent) {
+        broadcastToRoom(effectiveRoomId, {
+          type: 'event:state',
+          roomId: effectiveRoomId,
+          event: result.updatedEvent,
+        });
+      }
       emitRoomState(effectiveRoomId);
     } else if (result.targetGameId) {
       for (const ev of result.events ?? []) {
@@ -1449,7 +1535,7 @@ async function startServer(): Promise<void> {
   app.post('/api/cosmetics/equip', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const { category, itemId } = (req.body || {}) as {
-      category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper';
+      category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner';
       itemId: string;
     };
     const result = sawtnaStore.equipCosmetic(uid, category, String(itemId || ''));
@@ -1781,10 +1867,34 @@ async function startServer(): Promise<void> {
     wheelAutoTimersByRoom.set(roomId, timer);
   };
 
+  const pkBattleTimersByRoom = new Map<string, NodeJS.Timeout>();
+  const clearPkBattleTimer = (roomId: string) => {
+    const existing = pkBattleTimersByRoom.get(roomId);
+    if (existing) {
+      clearTimeout(existing);
+      pkBattleTimersByRoom.delete(roomId);
+    }
+  };
+  const schedulePkBattleFinish = (roomId: string, endsAt: number) => {
+    clearPkBattleTimer(roomId);
+    const delayMs = Math.max(0, endsAt - Date.now());
+    const timer = setTimeout(() => {
+      pkBattleTimersByRoom.delete(roomId);
+      const res = sawtnaStore.finishPkBattleEvent(roomId);
+      if (!res.ok || !res.event) return;
+      broadcastToRoom(roomId, { type: 'event:state', roomId, event: res.event });
+      if (res.roomMessage) {
+        broadcastToRoom(roomId, { type: 'chat:message', roomId, message: res.roomMessage });
+      }
+    }, delayMs);
+    pkBattleTimersByRoom.set(roomId, timer);
+  };
+
   app.post('/api/rooms/:id/events/create', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const roomId = req.params.id;
     clearWheelAutoTimer(roomId);
+    clearPkBattleTimer(roomId);
     const result = sawtnaStore.createRoomEvent(roomId, uid, {
       type: req.body?.type,
       wheelMode: req.body?.wheelMode,
@@ -1794,6 +1904,8 @@ async function startServer(): Promise<void> {
       totalBoxes: req.body?.totalBoxes,
       giftId: req.body?.giftId,
       recipientUid: req.body?.recipientUid,
+      competitorAUid: req.body?.competitorAUid,
+      competitorBUid: req.body?.competitorBUid,
     });
     if (!result.ok || !result.event) {
       res.status(400).json(result);
@@ -1802,6 +1914,9 @@ async function startServer(): Promise<void> {
     broadcastToRoom(roomId, { type: 'event:state', roomId, event: result.event });
     if (result.roomMessage) {
       broadcastToRoom(roomId, { type: 'chat:message', roomId, message: result.roomMessage });
+    }
+    if (result.event.type === 'pk' && result.event.status === 'playing') {
+      schedulePkBattleFinish(roomId, result.event.endsAt);
     }
     syncEventWallets(result.syncedUids);
     res.json({ ok: true, event: result.event });
@@ -1895,6 +2010,7 @@ async function startServer(): Promise<void> {
     const uid = getUidFromReq(req);
     const roomId = req.params.id;
     clearWheelAutoTimer(roomId);
+    clearPkBattleTimer(roomId);
     const result = sawtnaStore.clearRoomEvent(roomId, uid);
     if (!result.ok) {
       res.status(400).json(result);
@@ -2508,6 +2624,226 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, url: mediaUrl });
   });
 
+  const ALLOWED_FEED_MEDIA_MIME: Record<string, { ext: string; maxBytes: number; kind: 'image' | 'video' }> = {
+    'image/png': { ext: 'png', maxBytes: 6 * 1024 * 1024, kind: 'image' },
+    'image/jpeg': { ext: 'jpg', maxBytes: 6 * 1024 * 1024, kind: 'image' },
+    'image/jpg': { ext: 'jpg', maxBytes: 6 * 1024 * 1024, kind: 'image' },
+    'image/webp': { ext: 'webp', maxBytes: 6 * 1024 * 1024, kind: 'image' },
+    'image/gif': { ext: 'gif', maxBytes: 6 * 1024 * 1024, kind: 'image' },
+    'video/mp4': { ext: 'mp4', maxBytes: 25 * 1024 * 1024, kind: 'video' },
+    'video/x-m4v': { ext: 'mp4', maxBytes: 25 * 1024 * 1024, kind: 'video' },
+    'video/webm': { ext: 'webm', maxBytes: 25 * 1024 * 1024, kind: 'video' },
+    'video/quicktime': { ext: 'mov', maxBytes: 25 * 1024 * 1024, kind: 'video' },
+  };
+
+  app.post('/api/uploads/media', async (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const user = sawtnaStore.getBootstrap(uid).currentUser;
+    if (!user || user.isBanned) {
+      req.resume();
+      res.status(403).json({ ok: false, error: 'حسابك غير مصرح له برفع الوسائط.' });
+      return;
+    }
+
+    const contentType = String(req.headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const spec = ALLOWED_FEED_MEDIA_MIME[contentType];
+    if (!spec) {
+      req.resume();
+      res.status(415).json({
+        ok: false,
+        error: 'نوع الملف غير مدعوم. يُسمح بالصور (PNG/JPG/WebP/GIF) والفيديو (MP4/WebM/MOV).',
+      });
+      return;
+    }
+
+    const filename = `feed_${Date.now()}_${randomUUID().slice(0, 8)}.${spec.ext}`;
+    const destPath = path.resolve(feedUploadsDir, filename);
+    if (!destPath.startsWith(feedUploadsDir + path.sep)) {
+      req.resume();
+      res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
+      return;
+    }
+
+    const tmpUploadPath = `${destPath}.up_${randomUUID().slice(0, 6)}`;
+    const streamed = await streamRequestBodyToTempFile(req, tmpUploadPath, spec.maxBytes);
+    if (!streamed.ok) {
+      res.status(streamed.status).json({ ok: false, error: streamed.error });
+      return;
+    }
+    if (!matchesMediaMagicBytes(spec.ext, streamed.headerBuf)) {
+      safeUnlink(tmpUploadPath);
+      res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق الصيغة المحددة.' });
+      return;
+    }
+
+    fs.renameSync(tmpUploadPath, destPath);
+    const mediaUrl = `/uploads/feed/${filename}`;
+    await saveMediaToMongo(mediaUrl, destPath, contentType);
+    res.json({ ok: true, url: mediaUrl, kind: spec.kind });
+  });
+
+  /* ==================== SOCIAL FEED, STORIES & GIFTS ==================== */
+
+  app.get('/api/feed', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const snap = sawtnaStore.getFeedSnapshot(uid);
+    res.json({ ok: true, ...snap });
+  });
+
+  app.post('/api/feed/posts', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const body = (req.body || {}) as {
+      mediaKind?: 'image' | 'video' | 'reel';
+      mediaUrl?: string;
+      caption?: string;
+    };
+    const result = sawtnaStore.createFeedPost(uid, {
+      mediaKind: body.mediaKind || 'image',
+      mediaUrl: String(body.mediaUrl || ''),
+      caption: body.caption,
+    });
+    if (!result.ok || !result.post) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر نشر المنشور.' });
+      return;
+    }
+    broadcastAll({ type: 'feed:post-created', post: { ...result.post, likedByMe: false } });
+    res.json({ ok: true, post: result.post });
+  });
+
+  app.delete('/api/feed/posts/:id', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const postId = String(req.params.id || '').trim();
+    const result = sawtnaStore.deleteFeedPost(uid, postId);
+    if (!result.ok) {
+      res.status(403).json({ ok: false, error: result.error || 'تعذر حذف المنشور.' });
+      return;
+    }
+    broadcastAll({ type: 'feed:post-deleted', postId });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/feed/posts/:id/like', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const postId = String(req.params.id || '').trim();
+    const result = sawtnaStore.toggleFeedPostLike(uid, postId);
+    if (!result.ok || !result.post) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر تحديث الإعجاب.' });
+      return;
+    }
+    broadcastAll({ type: 'feed:post-updated', post: result.post });
+    res.json({ ok: true, post: result.post });
+  });
+
+  app.post('/api/feed/posts/:id/comments', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const postId = String(req.params.id || '').trim();
+    const body = (req.body || {}) as { text?: string };
+    const result = sawtnaStore.addFeedComment(uid, postId, String(body.text || ''));
+    if (!result.ok || !result.post) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر إضافة التعليق.' });
+      return;
+    }
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
+    }
+    broadcastAll({ type: 'feed:post-updated', post: result.post });
+    res.json({ ok: true, post: result.post, comment: result.comment });
+  });
+
+  app.delete('/api/feed/posts/:id/comments/:commentId', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const postId = String(req.params.id || '').trim();
+    const commentId = String(req.params.commentId || '').trim();
+    const result = sawtnaStore.deleteFeedComment(uid, postId, commentId);
+    if (!result.ok || !result.post) {
+      res.status(403).json({ ok: false, error: result.error || 'تعذر حذف التعليق.' });
+      return;
+    }
+    broadcastAll({ type: 'feed:post-updated', post: result.post });
+    res.json({ ok: true, post: result.post });
+  });
+
+  app.post('/api/feed/stories', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const body = (req.body || {}) as {
+      mediaKind?: 'image' | 'video';
+      mediaUrl?: string;
+      caption?: string;
+    };
+    const result = sawtnaStore.createFeedStory(uid, {
+      mediaKind: body.mediaKind === 'video' ? 'video' : 'image',
+      mediaUrl: String(body.mediaUrl || ''),
+      caption: body.caption,
+    });
+    if (!result.ok || !result.story) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر نشر الستوري.' });
+      return;
+    }
+    broadcastAll({ type: 'feed:story-created', story: result.story });
+    res.json({ ok: true, story: result.story });
+  });
+
+  app.delete('/api/feed/stories/:id', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const storyId = String(req.params.id || '').trim();
+    const result = sawtnaStore.deleteFeedStory(uid, storyId);
+    if (!result.ok) {
+      res.status(403).json({ ok: false, error: result.error || 'تعذر حذف الستوري.' });
+      return;
+    }
+    broadcastAll({ type: 'feed:story-deleted', storyId });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/feed/gift', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const body = (req.body || {}) as {
+      recipientUid?: string;
+      giftId?: string;
+      quantity?: number;
+      postId?: string;
+      storyId?: string;
+    };
+    const result = sawtnaStore.sendFeedGift({
+      senderUid: uid,
+      recipientUid: String(body.recipientUid || '').trim(),
+      giftId: String(body.giftId || '').trim(),
+      quantity: Number(body.quantity) || 1,
+      postId: body.postId ? String(body.postId).trim() : undefined,
+      storyId: body.storyId ? String(body.storyId).trim() : undefined,
+    });
+    if (!result.ok || !result.sender) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر إرسال الهدية.' });
+      return;
+    }
+    sendToUid(result.sender.uid, { type: 'user:updated', user: result.sender });
+    if (result.recipient) {
+      sendToUid(result.recipient.uid, { type: 'user:updated', user: result.recipient });
+    }
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
+    }
+    if (result.post) {
+      broadcastAll({ type: 'feed:post-updated', post: result.post });
+    }
+    res.json({
+      ok: true,
+      sender: result.sender,
+      post: result.post,
+      totalCost: result.totalCost,
+      gift: result.gift,
+    });
+  });
+
   /* ==================== PERSISTENT STORAGE HYDRATION ROUTES ==================== */
 
   app.post('/api/persistence/hydrate', async (req: Request, res: Response) => {
@@ -2704,8 +3040,16 @@ async function startServer(): Promise<void> {
           const activeGame = sawtnaStore.getActiveGameForRoomViewer(roomId, peer.user.uid);
           if (activeGame) {
             ws.send(JSON.stringify({ type: 'game:state', roomId, game: activeGame }));
+            const gamePins = serializePinnedThrows(pinnedThrowsByGame.get(activeGame.id));
+            if (Object.keys(gamePins).length > 0) {
+              ws.send(JSON.stringify({ type: 'game:pinned-throws', gameId: activeGame.id, pinnedByUid: gamePins }));
+            }
           } else {
             ws.send(JSON.stringify({ type: 'game:closed', roomId }));
+          }
+          const roomPins = serializePinnedThrows(pinnedThrowsByRoom.get(roomId));
+          if (Object.keys(roomPins).length > 0) {
+            ws.send(JSON.stringify({ type: 'room:pinned-throws', roomId, pinnedByUid: roomPins }));
           }
           const activeEvent = sawtnaStore.getActiveEventForRoom(roomId);
           if (activeEvent) {
@@ -2892,10 +3236,19 @@ async function startServer(): Promise<void> {
             targetName,
             createdAt: now,
           };
+          const pinnedByUid = setPinnedThrow(pinnedThrowsByRoom, roomId, {
+            throwId: event.throwId,
+            actionId: event.actionId,
+            senderUid: event.senderUid,
+            senderName: event.senderName,
+            targetUid: event.targetUid,
+            createdAt: event.createdAt,
+          });
           broadcastToRoom(roomId, {
             type: 'room:thrown',
             roomId,
             event,
+            pinnedByUid,
           });
           return;
         }
@@ -2922,10 +3275,19 @@ async function startServer(): Promise<void> {
             targetName,
             createdAt: now,
           };
+          const pinnedByUid = setPinnedThrow(pinnedThrowsByGame, gameId, {
+            throwId: event.throwId,
+            actionId: event.actionId,
+            senderUid: event.senderUid,
+            senderName: event.senderName,
+            targetUid: event.targetUid,
+            createdAt: event.createdAt,
+          });
           broadcastToGameViewers(gameId, {
             type: 'game:thrown',
             gameId,
             event,
+            pinnedByUid,
           });
           return;
         }
@@ -2957,6 +3319,10 @@ async function startServer(): Promise<void> {
               spectatorCount,
             })
           );
+          const gamePins = serializePinnedThrows(pinnedThrowsByGame.get(gameId));
+          if (Object.keys(gamePins).length > 0) {
+            ws.send(JSON.stringify({ type: 'game:pinned-throws', gameId, pinnedByUid: gamePins }));
+          }
           broadcastToGameViewers(gameId, {
             type: 'spectate:count',
             gameId,

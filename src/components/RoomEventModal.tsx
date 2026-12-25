@@ -9,6 +9,7 @@ import {
   RotateCw,
   Shield,
   Sparkles,
+  Swords,
   Users,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { Avatar } from './Avatar';
 import { GiftSvg } from './GiftArtwork';
 import { RoyalRouletteStage } from './RoyalRouletteStage';
 import { RoyalBoxesStage } from './RoyalBoxesStage';
+import { RoyalPkBattleBar } from './RoyalPkBattleBar';
 import { hasUserUnlimitedCoins } from '../utils/ownerPrivileges';
 import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
 
@@ -31,7 +33,7 @@ interface FreeEntryDraft {
   avatarUrl?: string;
 }
 
-type EventPickerView = 'picker' | 'elim4' | 'free' | 'boxes';
+type EventPickerView = 'picker' | 'elim4' | 'free' | 'boxes' | 'pk';
 
 interface RoomEventModalProps {
   isOpen: boolean;
@@ -42,7 +44,7 @@ interface RoomEventModalProps {
   activeEvent: RoomEventState | null;
   canManageEvents: boolean;
   onCreateEvent: (payload: {
-    type: 'wheel' | 'boxes';
+    type: 'wheel' | 'boxes' | 'pk';
     wheelMode?: 'elimination_4' | 'free_draw';
     fundingMode?: 'host_prize' | 'entry_fee' | 'free';
     amount?: number;
@@ -50,12 +52,15 @@ interface RoomEventModalProps {
     totalBoxes?: number;
     giftId?: string;
     recipientUid?: string;
+    competitorAUid?: string;
+    competitorBUid?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   onJoinWheel: () => Promise<{ ok: boolean; error?: string }>;
   onSpinWheel: () => Promise<{ ok: boolean; error?: string }>;
   onOpenBox: (boxIndex: number) => Promise<{ ok: boolean; foundGift?: boolean; error?: string }>;
   onAwardBoxGift: (recipientUid: string) => Promise<{ ok: boolean; error?: string }>;
   onClearEvent: () => Promise<{ ok: boolean; error?: string }>;
+  onGiftUser?: (uid: string) => void;
 }
 
 const ENTRY_FEE_PRESETS = [50, 100, 250, 500, 1000, 2500];
@@ -214,6 +219,7 @@ export function RoomEventModal({
   onOpenBox,
   onAwardBoxGift,
   onClearEvent,
+  onGiftUser,
 }: RoomEventModalProps) {
   const [selectedView, setSelectedView] = useState<EventPickerView>('picker');
   const [wheelAmount, setWheelAmount] = useState<number>(250);
@@ -223,6 +229,7 @@ export function RoomEventModal({
   const [boxCount, setBoxCount] = useState<number>(12);
   const [selectedGiftId, setSelectedGiftId] = useState<string>('');
   const [preselectedRecipientUid, setPreselectedRecipientUid] = useState<string>('');
+  const [pkSelectedUids, setPkSelectedUids] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -241,6 +248,7 @@ export function RoomEventModal({
   useEffect(() => {
     if (!isOpen) {
       setSelectedView('picker');
+      setPkSelectedUids([]);
       setErrorMsg('');
     }
   }, [isOpen]);
@@ -381,19 +389,48 @@ export function RoomEventModal({
     if (!res.ok && res.error) setErrorMsg(res.error);
   };
 
+  const handleTogglePkCandidate = (uid: string) => {
+    setErrorMsg('');
+    setPkSelectedUids((prev) => {
+      if (prev.includes(uid)) return prev.filter((id) => id !== uid);
+      if (prev.length >= 2) return [prev[1], uid];
+      return [...prev, uid];
+    });
+  };
+
+  const handleStartPkBattle = async () => {
+    if (pkSelectedUids.length !== 2) {
+      setErrorMsg('يرجى اختيار عضوين اثنين لبدء جولة المنافسة.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    const res = await onCreateEvent({
+      type: 'pk',
+      competitorAUid: pkSelectedUids[0],
+      competitorBUid: pkSelectedUids[1],
+    });
+    setBusy(false);
+    if (!res.ok && res.error) setErrorMsg(res.error);
+  };
+
   const headerTitle = activeEvent
     ? activeEvent.type === 'wheel'
       ? activeEvent.wheelMode === 'free_draw'
         ? 'الروليت الحر'
         : 'روليت الإقصاء (4)'
-      : 'صناديق الهدايا'
+      : activeEvent.type === 'pk'
+        ? 'منافسة الهدايا (PK)'
+        : 'صناديق الهدايا'
     : selectedView === 'elim4'
       ? 'إعدادات روليت الإقصاء (4)'
       : selectedView === 'free'
         ? 'إعدادات الروليت الحر'
         : selectedView === 'boxes'
           ? 'إعدادات صناديق الهدايا'
-          : 'فعاليات الغرفة';
+          : selectedView === 'pk'
+            ? 'إعداد منافسة الهدايا (دقيقتان)'
+            : 'فعاليات الغرفة';
 
   const headerSubtitle = activeEvent
     ? 'فعالية نشطة الآن داخل الغرفة'
@@ -466,6 +503,19 @@ export function RoomEventModal({
                   onClear={onClearEvent}
                 />
               </div>
+            ) : activeEvent.type === 'pk' ? (
+              <div className="py-1" data-testid="room-pk-event-view">
+                <RoyalPkBattleBar
+                  event={activeEvent}
+                  canManage={canManageEvents}
+                  variant="modal"
+                  onGiftCompetitor={(uid) => {
+                    onClose();
+                    onGiftUser?.(uid);
+                  }}
+                  onClear={onClearEvent}
+                />
+              </div>
             ) : (
               <div className="py-1" data-testid="room-boxes-event-view">
                 <RoyalBoxesStage
@@ -491,7 +541,37 @@ export function RoomEventModal({
           ) : selectedView === 'picker' ? (
             /* Step 1: Visual Event Cards Gallery (tap image card to open its settings!) */
             <div className="space-y-2.5" data-testid="event-cards-gallery">
-              {/* Featured Top Card: Mystery Gift Boxes (12) */}
+              {/* Featured Top Card: 2-Member Gift PK Battle (2 Minutes) */}
+              <button
+                type="button"
+                data-testid="event-card-pk"
+                onClick={() => {
+                  setErrorMsg('');
+                  setSelectedView('pk');
+                }}
+                className="group w-full overflow-hidden rounded-2xl border border-rose-300/45 bg-[linear-gradient(135deg,#5e1232_0%,#250b46_55%,#3b1152_100%)] p-3 text-right shadow-[0_8px_22px_rgba(0,0,0,0.45)] transition-all hover:border-amber-200 hover:brightness-110 active:scale-[0.985]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-amber-300/55 bg-amber-400/20 text-amber-200 shadow-inner">
+                      <Swords className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate font-display text-sm font-black text-amber-100">
+                        منافسة الهدايا (PK · دقيقتان)
+                      </p>
+                      <p className="truncate text-[10.5px] font-semibold text-rose-100/85">
+                        اختر عضوين — أكثر من يجمع نقاط من الهدايا يفوز
+                      </p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-amber-300/60 bg-amber-400/20 px-3 py-1 text-[10.5px] font-black text-amber-100">
+                    إعداد
+                  </span>
+                </div>
+              </button>
+
+              {/* Featured Card: Mystery Gift Boxes (12) */}
               <button
                 type="button"
                 data-testid="event-card-boxes"
@@ -789,7 +869,7 @@ export function RoomEventModal({
                 )}
               </button>
             </div>
-          ) : (
+          ) : selectedView === 'boxes' ? (
             /* Step 2C: Settings for Mystery Gift Boxes (12) */
             <div className="space-y-3 rounded-2xl border border-amber-300/25 bg-[#170931]/90 p-3.5">
               <MysteryBoxesPreviewArt />
@@ -893,7 +973,112 @@ export function RoomEventModal({
                 )}
               </button>
             </div>
-          )}
+          ) : selectedView === 'pk' ? (
+            <div className="space-y-3 rounded-2xl border border-rose-300/25 bg-[#170931]/90 p-3.5" data-testid="pk-setup-view">
+              <p className="text-xs leading-relaxed text-purple-100/90">
+                اختر عضوين اثنين من الغرفة لبدء جولة مدتها دقيقتان. تُحسب النقاط تلقائياً من قيمة الهدايا المرسلة لكل متنافس، والأكثر نقاطاً عند انتهاء الوقت يفوز.
+              </p>
+
+              {/* Selected Pair Preview */}
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-300/25 bg-[#0e0620] p-3">
+                {[0, 1].map((slotIdx) => {
+                  const chosen = roomAudience.find((m) => m.uid === pkSelectedUids[slotIdx]);
+                  return (
+                    <div key={slotIdx} className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
+                      {chosen ? (
+                        <>
+                          <Avatar
+                            src={chosen.avatarUrl}
+                            name={chosen.displayName}
+                            size="sm"
+                            avatarFrameId={chosen.avatarFrame}
+                          />
+                          <span className="max-w-[100px] truncate text-[11px] font-bold text-white">
+                            {chosen.displayName}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-amber-300/40 text-xs font-bold text-amber-200/70">
+                            {slotIdx + 1}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {slotIdx === 0 ? 'المتنافس الأول' : 'المتنافس الثاني'}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Room Members Selector */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-amber-200">
+                  اختر عضوين من الحاضرين ({pkSelectedUids.length}/2)
+                </p>
+                {roomAudience.length < 2 ? (
+                  <p className="rounded-xl border border-white/10 bg-black/25 p-3 text-center text-[11px] text-slate-300">
+                    يجب تواجد عضوين على الأقل داخل الغرفة لبدء المنافسة.
+                  </p>
+                ) : (
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pl-0.5">
+                    {roomAudience.map((member) => {
+                      const slotIndex = pkSelectedUids.indexOf(member.uid);
+                      const isPicked = slotIndex >= 0;
+                      return (
+                        <button
+                          key={member.uid}
+                          type="button"
+                          onClick={() => handleTogglePkCandidate(member.uid)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-right transition-colors ${
+                            isPicked
+                              ? 'border-amber-300 bg-amber-400/20 text-white'
+                              : 'border-white/10 bg-white/[0.04] text-slate-200 hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Avatar
+                              src={member.avatarUrl}
+                              name={member.displayName}
+                              size="xs"
+                              avatarFrameId={member.avatarFrame}
+                            />
+                            <span className="truncate text-xs font-bold">{member.displayName}</span>
+                          </div>
+                          {isPicked ? (
+                            <span className="inline-flex h-5 items-center gap-1 rounded-full bg-amber-400 px-2 text-[10px] font-black text-[#1d1202]">
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              #{slotIndex + 1}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">اختيار</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={busy || pkSelectedUids.length !== 2}
+                data-testid="start-pk-event-btn"
+                onClick={() => void handleStartPkBattle()}
+                className="luxe-gold-btn flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl text-xs font-black disabled:opacity-50"
+              >
+                {busy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <>
+                    <Swords className="h-4 w-4" aria-hidden="true" />
+                    <span>ابدأ الجولة (دقيقتان)</span>
+                  </>
+                )}
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

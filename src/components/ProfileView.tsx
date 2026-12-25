@@ -10,8 +10,10 @@ import {
   Gamepad2,
   Headphones,
   History,
+  KeyRound,
   LogIn,
   LogOut,
+  Mail,
   Plus,
   Radio,
   Shield,
@@ -64,6 +66,9 @@ interface ProfileViewProps {
   onEmailRegister?: (displayName: string, email: string, password: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onSwitchAccount?: (uid: string) => void;
+  onSwitchEmail?: (payload: { newEmail: string; currentPassword?: string }) => Promise<void>;
+  onChangePassword?: (payload: { currentPassword?: string; newPassword: string }) => Promise<void>;
+  onSwitchGoogleAccount?: () => Promise<void>;
   onOpenAdminDashboard?: () => void;
   onUpdateProfile: (displayName: string, bio: string) => void;
   onClaimDailyReward: () => void;
@@ -79,7 +84,6 @@ const DEMO_ACCOUNTS = [
   { uid: 'guest_samar_user', label: 'خالد العتيبي (VIP)' },
   { uid: 'host_tariq', label: 'طارق المنصور (مضيف)' },
   { uid: 'host_noura', label: 'نورة القحطاني (مضيفة)' },
-  { uid: 'admin_zzam', label: 'المالك الرئيسي (zzam8160@gmail.com)' },
 ];
 
 const HIGHLIGHT_GIFT_IDS = ['rose', 'coffee', 'mic_gold', 'crown'];
@@ -195,6 +199,9 @@ export function ProfileView({
   onEmailRegister,
   onSignOut,
   onSwitchAccount,
+  onSwitchEmail,
+  onChangePassword,
+  onSwitchGoogleAccount,
   onOpenAdminDashboard,
   onUpdateProfile,
   onClaimDailyReward,
@@ -219,6 +226,17 @@ export function ProfileView({
   const [emailAuthError, setEmailAuthError] = useState('');
   const [emailAuthSubmitting, setEmailAuthSubmitting] = useState(false);
   const [copiedUserCode, setCopiedUserCode] = useState(false);
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
+  const [emailSwitchMsg, setEmailSwitchMsg] = useState('');
+  const [emailSwitchErr, setEmailSwitchErr] = useState('');
+  const [emailSwitchBusy, setEmailSwitchBusy] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNext, setPwNext] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwMsg, setPwMsg] = useState('');
+  const [pwErr, setPwErr] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
 
   const handleCopyMyCode = async () => {
     const code = currentUser.userCode;
@@ -903,6 +921,169 @@ export function ProfileView({
               </span>
             </button>
           </div>
+
+          {/* Account Security: Switch Gmail / Email & Change Password */}
+          {(onSwitchEmail || onChangePassword || onSwitchGoogleAccount) && (
+            <div className="space-y-3 border-t border-white/10 pt-3">
+              <p className="text-xs font-black text-amber-200">الأمان وتبديل البريد وكلمة المرور</p>
+
+              {currentUser.email && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300/20 bg-[#120724] px-3 py-2 text-[11px]">
+                  <span className="text-purple-200/80">البريد الحالي:</span>
+                  <span dir="ltr" className="truncate font-bold text-amber-100">
+                    {currentUser.email}
+                  </span>
+                </div>
+              )}
+
+              {onSwitchEmail && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setEmailSwitchErr('');
+                    setEmailSwitchMsg('');
+                    setEmailSwitchBusy(true);
+                    try {
+                      await onSwitchEmail({
+                        newEmail: newEmailInput.trim(),
+                        currentPassword: emailCurrentPassword || undefined,
+                      });
+                      setEmailSwitchMsg('تم تحديث البريد الإلكتروني بنجاح.');
+                      setNewEmailInput('');
+                      setEmailCurrentPassword('');
+                    } catch (err) {
+                      setEmailSwitchErr(
+                        err instanceof Error ? err.message : 'تعذر تبديل البريد الإلكتروني.'
+                      );
+                    } finally {
+                      setEmailSwitchBusy(false);
+                    }
+                  }}
+                  className="space-y-2 rounded-2xl border border-amber-300/20 bg-[#120724] p-3"
+                >
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                    <Mail className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    <span>تبديل البريد الإلكتروني (Gmail)</span>
+                  </p>
+                  <input
+                    type="email"
+                    required
+                    dir="ltr"
+                    value={newEmailInput}
+                    onChange={(e) => setNewEmailInput(e.target.value)}
+                    placeholder="example@gmail.com"
+                    className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    dir="ltr"
+                    value={emailCurrentPassword}
+                    onChange={(e) => setEmailCurrentPassword(e.target.value)}
+                    placeholder="كلمة المرور الحالية (إن وجدت)"
+                    className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                  {emailSwitchErr && <p className="text-[11px] text-rose-300">{emailSwitchErr}</p>}
+                  {emailSwitchMsg && <p className="text-[11px] text-emerald-300">{emailSwitchMsg}</p>}
+                  <button
+                    type="submit"
+                    disabled={emailSwitchBusy || !newEmailInput.trim()}
+                    className="min-h-[38px] w-full rounded-xl border border-amber-300/40 bg-amber-400/15 text-xs font-extrabold text-amber-200 hover:bg-amber-400/25 disabled:opacity-50"
+                  >
+                    {emailSwitchBusy ? 'جاري التحديث...' : 'حفظ البريد الجديد'}
+                  </button>
+                </form>
+              )}
+
+              {onChangePassword && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setPwErr('');
+                    setPwMsg('');
+                    if (pwNext.length < 6) {
+                      setPwErr('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.');
+                      return;
+                    }
+                    if (pwNext !== pwConfirm) {
+                      setPwErr('تأكيد كلمة المرور غير مطابق.');
+                      return;
+                    }
+                    setPwBusy(true);
+                    try {
+                      await onChangePassword({
+                        currentPassword: pwCurrent || undefined,
+                        newPassword: pwNext,
+                      });
+                      setPwMsg('تم حفظ كلمة المرور الجديدة بنجاح.');
+                      setPwCurrent('');
+                      setPwNext('');
+                      setPwConfirm('');
+                    } catch (err) {
+                      setPwErr(
+                        err instanceof Error ? err.message : 'تعذر تغيير كلمة المرور.'
+                      );
+                    } finally {
+                      setPwBusy(false);
+                    }
+                  }}
+                  className="space-y-2 rounded-2xl border border-amber-300/20 bg-[#120724] p-3"
+                >
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                    <KeyRound className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    <span>تغيير / تعيين كلمة المرور</span>
+                  </p>
+                  <input
+                    type="password"
+                    dir="ltr"
+                    value={pwCurrent}
+                    onChange={(e) => setPwCurrent(e.target.value)}
+                    placeholder="كلمة المرور الحالية (إن وجدت)"
+                    className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    dir="ltr"
+                    value={pwNext}
+                    onChange={(e) => setPwNext(e.target.value)}
+                    placeholder="كلمة المرور الجديدة (6 أحرف فأكثر)"
+                    className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    dir="ltr"
+                    value={pwConfirm}
+                    onChange={(e) => setPwConfirm(e.target.value)}
+                    placeholder="تأكيد كلمة المرور الجديدة"
+                    className="min-h-[40px] w-full rounded-xl border border-white/12 bg-[#090714] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                  {pwErr && <p className="text-[11px] text-rose-300">{pwErr}</p>}
+                  {pwMsg && <p className="text-[11px] text-emerald-300">{pwMsg}</p>}
+                  <button
+                    type="submit"
+                    disabled={pwBusy || !pwNext || !pwConfirm}
+                    className="min-h-[38px] w-full rounded-xl border border-amber-300/40 bg-amber-400/15 text-xs font-extrabold text-amber-200 hover:bg-amber-400/25 disabled:opacity-50"
+                  >
+                    {pwBusy ? 'جاري الحفظ...' : 'تحديث كلمة المرور'}
+                  </button>
+                </form>
+              )}
+
+              {onSwitchGoogleAccount && isFirebaseSignedIn && (
+                <button
+                  type="button"
+                  onClick={() => void onSwitchGoogleAccount()}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 text-xs font-bold text-white hover:bg-white/15"
+                >
+                  <LogIn className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  <span>تبديل حساب Google (اختيار Gmail آخر)</span>
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="space-y-3 border-t border-white/10 pt-3">
             {isFirebaseSignedIn ? (

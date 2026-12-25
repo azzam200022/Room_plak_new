@@ -1,5 +1,7 @@
 import { Check, Crown, Diamond, Flame, Shield, Star } from 'lucide-react';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
+import { getLiveRoomThemesCatalog, ROOM_THEMES_CATALOG } from '../data/themesRegistry';
+import type { RoomThemeItem } from '../types';
 
 export function UserVerifyBadge({
   badgeId,
@@ -90,13 +92,30 @@ export function getChatFrameStyle(chatFrameId?: string): React.CSSProperties | u
 export function getChatWallpaperStyle(wallpaperId?: string): {
   style?: React.CSSProperties;
   imageUrl?: string;
+  animatedVariant?: RoomThemeItem['animatedVariant'];
+  gradientCss?: string;
 } {
+  if (!wallpaperId) return {};
   const item = findCosmeticItem(wallpaperId);
-  if (!item || item.category !== 'chat_wallpaper') return {};
-  if (item.imageUrl) {
-    return { imageUrl: item.imageUrl };
+  if (item && item.category === 'chat_wallpaper') {
+    if (item.imageUrl) {
+      return { imageUrl: item.imageUrl };
+    }
+    return item.wallpaperCss ? { style: { background: item.wallpaperCss } } : {};
   }
-  return item.wallpaperCss ? { style: { background: item.wallpaperCss } } : {};
+  const theme =
+    getLiveRoomThemesCatalog().find((t) => t.id === wallpaperId) ??
+    ROOM_THEMES_CATALOG.find((t) => t.id === wallpaperId);
+  if (theme) {
+    if (theme.isAnimated && theme.animatedVariant) {
+      return { animatedVariant: theme.animatedVariant, gradientCss: theme.gradientCss };
+    }
+    if (theme.imageUrl) {
+      return { imageUrl: theme.imageUrl, gradientCss: theme.gradientCss };
+    }
+    return theme.gradientCss ? { style: { background: theme.gradientCss } } : {};
+  }
+  return {};
 }
 
 export function isVideoAssetUrl(url?: string): boolean {

@@ -83,7 +83,10 @@ export function RoomThemeModal({
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
-          <h2 className="font-display text-base font-bold text-white">اختر خلفية الغرفة</h2>
+          <div className="text-center">
+            <h2 className="font-display text-base font-bold text-white">اختر خلفية الغرفة</h2>
+            <p className="text-[10px] text-slate-400">كل خلفية تملكها تعمل في الغرف والدردشة</p>
+          </div>
           <div className="flex items-center gap-1 rounded-full border border-amber-400/35 bg-[#1B1136] px-2.5 py-1 text-[11px] font-bold text-amber-300">
             <Coins className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="font-mono-num">

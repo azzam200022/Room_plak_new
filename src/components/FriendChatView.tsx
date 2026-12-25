@@ -1,20 +1,27 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowRight,
+  Check,
   Crown,
   Headphones,
   ImageOff,
   ImagePlus,
   Loader2,
+  Palette,
   Send,
   Sticker,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { DirectMessage, UserProfile, VoiceRoom } from '../types';
+import type { DirectMessage, RoomThemeItem, UserProfile, VoiceRoom } from '../types';
 import { uploadUserImageApi } from '../services/apiClient';
-import { getUserOwnedStickerPacks } from '../data/cosmeticsRegistry';
+import {
+  getLiveCosmeticsCatalog,
+  getUserOwnedStickerPacks,
+} from '../data/cosmeticsRegistry';
+import { getLiveRoomThemesCatalog } from '../data/themesRegistry';
 import { isUserPrimaryOwner } from '../utils/ownerPrivileges';
+import { AnimatedRoomBackground } from './AnimatedRoomBackground';
 import { Avatar } from './Avatar';
 import {
   UserVerifyBadge,
@@ -39,6 +46,7 @@ interface FriendChatViewProps {
   ) => Promise<void> | void;
   onJoinRoom: (roomId: string) => void;
   onVisitProfile?: (uid: string) => void;
+  onEquipWallpaper?: (wallpaperId: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function formatMessageTime(ts: number): string {
@@ -62,6 +70,7 @@ export function FriendChatView({
   onSendMessage,
   onJoinRoom,
   onVisitProfile,
+  onEquipWallpaper,
 }: FriendChatViewProps) {
   const [text, setText] = useState('');
   const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null);
@@ -71,14 +80,83 @@ export function FriendChatView({
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [showStickerPicker, setShowStickerPicker] = useState(false);
+  const [showWallpaperPicker, setShowWallpaperPicker] = useState(false);
+  const [busyWallpaperId, setBusyWallpaperId] = useState<string | null>(null);
+  const [wallpaperError, setWallpaperError] = useState('');
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isOwnerOrRoyal = isUserPrimaryOwner(currentUser) || currentUser.vipTier === 'royal';
   const ownedStickerPacks = getUserOwnedStickerPacks(
     currentUser.ownedCosmetics,
     isUserPrimaryOwner(currentUser)
   );
   const chatWallpaper = getChatWallpaperStyle(currentUser.equippedChatWallpaper);
+
+  const ownedWallpaperOptions: Array<{
+    id: string;
+    name: string;
+    imageUrl?: string;
+    gradientCss?: string;
+    isAnimated?: boolean;
+    animatedVariant?: RoomThemeItem['animatedVariant'];
+  }> = (() => {
+    const ownedThemeSet = new Set(currentUser.ownedThemes ?? []);
+    const ownedCosmeticSet = new Set(currentUser.ownedCosmetics ?? []);
+    const options: Array<{
+      id: string;
+      name: string;
+      imageUrl?: string;
+      gradientCss?: string;
+      isAnimated?: boolean;
+      animatedVariant?: RoomThemeItem['animatedVariant'];
+    }> = [];
+
+    for (const theme of getLiveRoomThemesCatalog()) {
+      const canUse =
+        theme.price === 0 || isOwnerOrRoyal || ownedThemeSet.has(theme.id);
+      if (!canUse) continue;
+      options.push({
+        id: theme.id,
+        name: theme.name,
+        imageUrl: theme.imageUrl,
+        gradientCss: theme.gradientCss,
+        isAnimated: theme.isAnimated,
+        animatedVariant: theme.animatedVariant,
+      });
+    }
+
+    for (const wp of getLiveCosmeticsCatalog()) {
+      if (wp.category !== 'chat_wallpaper') continue;
+      const canUse =
+        wp.price === 0 || isUserPrimaryOwner(currentUser) || ownedCosmeticSet.has(wp.id);
+      if (!canUse) continue;
+      options.push({
+        id: wp.id,
+        name: wp.name,
+        imageUrl: wp.imageUrl,
+        gradientCss: wp.wallpaperCss,
+      });
+    }
+
+    return options;
+  })();
+
+  const handleSelectWallpaper = async (wallpaperId: string) => {
+    if (!onEquipWallpaper || busyWallpaperId !== null) return;
+    setWallpaperError('');
+    setBusyWallpaperId(wallpaperId || '__clear__');
+    try {
+      const res = await onEquipWallpaper(wallpaperId);
+      if (!res.ok) {
+        setWallpaperError(res.error || 'تعذر تغيير خلفية الدردشة.');
+      } else {
+        setShowWallpaperPicker(false);
+      }
+    } finally {
+      setBusyWallpaperId(null);
+    }
+  };
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -129,7 +207,9 @@ export function FriendChatView({
 
   const canSend = Boolean((text.trim() || pendingImageUrl) && !uploadingImage && !sending);
 
-  const hasCustomWallpaper = Boolean(chatWallpaper.imageUrl || chatWallpaper.style);
+  const hasCustomWallpaper = Boolean(
+    chatWallpaper.imageUrl || chatWallpaper.style || chatWallpaper.animatedVariant
+  );
 
   return (
     <div
@@ -187,6 +267,22 @@ export function FriendChatView({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onEquipWallpaper && (
+            <button
+              type="button"
+              onClick={() => {
+                setWallpaperError('');
+                setShowWallpaperPicker(true);
+              }}
+              aria-label="تغيير خلفية الدردشة"
+              title="خلفياتي"
+              data-testid="chat-wallpaper-picker-btn"
+              className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-amber-300/25 bg-[#1b0b38]/80 text-[#f4d16c] transition-colors hover:border-amber-300/55 hover:bg-amber-400/15"
+            >
+              <Palette className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+
           {activeRoom ? (
             <button
               type="button"
@@ -217,7 +313,9 @@ export function FriendChatView({
 
       {/* Scrollable Conversation Body */}
       <div className="relative flex-1 min-h-0 overflow-hidden bg-transparent">
-        {chatWallpaper.imageUrl ? (
+        {chatWallpaper.animatedVariant ? (
+          <AnimatedRoomBackground variant={chatWallpaper.animatedVariant} />
+        ) : chatWallpaper.imageUrl ? (
           <img
             src={chatWallpaper.imageUrl}
             alt=""
@@ -231,6 +329,12 @@ export function FriendChatView({
             className="pointer-events-none absolute inset-0 z-0 opacity-100"
           />
         ) : null}
+        {hasCustomWallpaper && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 bg-[linear-gradient(180deg,rgba(8,4,18,0.38)_0%,rgba(8,4,18,0.52)_60%,rgba(8,4,18,0.72)_100%)]"
+          />
+        )}
 
         <div className="relative z-[1] h-full overflow-y-auto px-4 py-4 space-y-3">
         {messages.length === 0 ? (
@@ -578,6 +682,112 @@ export function FriendChatView({
             onClick={(e) => e.stopPropagation()}
             className="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-2xl"
           />
+        </div>
+      )}
+
+      {/* Owned Wallpapers Picker Bottom Sheet */}
+      {showWallpaperPicker && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="اختيار خلفية الدردشة"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm md:items-center md:p-4"
+          onClick={() => setShowWallpaperPicker(false)}
+        >
+          <div
+            className="studio-panel max-h-[84dvh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl md:rounded-3xl p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-white">خلفياتي للدردشة</h2>
+                <p className="text-[11px] text-slate-400">
+                  استخدم أي خلفية تملكها من الغرف أو المتجر
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWallpaperPicker(false)}
+                aria-label="إغلاق قائمة الخلفيات"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-[#170E2E] text-slate-200 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {wallpaperError && (
+              <p className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {wallpaperError}
+              </p>
+            )}
+
+            <div className="mt-3.5 grid grid-cols-3 gap-2.5">
+              {/* Clear / Default Wallpaper */}
+              <button
+                type="button"
+                disabled={busyWallpaperId !== null}
+                onClick={() => void handleSelectWallpaper('')}
+                className={`flex flex-col overflow-hidden rounded-2xl border bg-[#120A26] text-center transition-all ${
+                  !currentUser.equippedChatWallpaper
+                    ? 'border-amber-400 ring-2 ring-amber-400/35'
+                    : 'border-violet-300/15 hover:border-violet-400/50'
+                }`}
+              >
+                <div className="relative flex h-24 w-full items-center justify-center bg-[linear-gradient(180deg,#250d4d_0%,#110528_100%)]">
+                  <span className="text-[11px] font-bold text-purple-200">افتراضية</span>
+                  {!currentUser.equippedChatWallpaper && (
+                    <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[#090612]">
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
+                <span className="truncate px-1.5 py-2 text-[10px] font-bold text-slate-200">
+                  بدون خلفية
+                </span>
+              </button>
+
+              {ownedWallpaperOptions.map((wp) => {
+                const isSelected = currentUser.equippedChatWallpaper === wp.id;
+                const isBusy = busyWallpaperId === wp.id;
+                return (
+                  <button
+                    key={wp.id}
+                    type="button"
+                    disabled={busyWallpaperId !== null}
+                    onClick={() => void handleSelectWallpaper(wp.id)}
+                    className={`flex flex-col overflow-hidden rounded-2xl border bg-[#120A26] text-center transition-all ${
+                      isSelected
+                        ? 'border-amber-400 ring-2 ring-amber-400/35'
+                        : 'border-violet-300/15 hover:border-violet-400/50'
+                    }`}
+                  >
+                    <div className="relative h-24 w-full overflow-hidden bg-[#0b0419]">
+                      {wp.isAnimated && wp.animatedVariant ? (
+                        <AnimatedRoomBackground variant={wp.animatedVariant} compact />
+                      ) : wp.imageUrl ? (
+                        <img
+                          src={wp.imageUrl}
+                          alt={wp.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-full w-full" style={{ background: wp.gradientCss }} />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0D071D]/85 via-transparent to-transparent" />
+                      {isSelected && (
+                        <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[#090612] shadow">
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        </span>
+                      )}
+                    </div>
+                    <span className="truncate px-1.5 py-2 text-[10px] font-bold text-white">
+                      {isBusy ? '...' : wp.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>

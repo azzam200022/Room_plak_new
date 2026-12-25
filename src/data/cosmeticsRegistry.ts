@@ -506,11 +506,75 @@ export const STICKER_PACKS_CATALOG: CosmeticItem[] = [
   },
 ];
 
+export const ENTRY_BANNERS_CATALOG: CosmeticItem[] = [
+  {
+    id: 'entry_phoenix_flame',
+    category: 'entry_banner',
+    name: 'لهب العنقاء المتقد',
+    description: 'دخولية نارية متحركة بشرار ذهبي متطاير وهالة متقدة',
+    price: 1500,
+    accentHex: '#FB923C',
+    entryStyle: 'phoenix_flame',
+    isAnimated: true,
+  },
+  {
+    id: 'entry_aurora_galaxy',
+    category: 'entry_banner',
+    name: 'شفق المجرة البنفسجي',
+    description: 'موجات شفق سماوية ونجوم لامعة تنساب عند دخولك',
+    price: 1800,
+    accentHex: '#C084FC',
+    entryStyle: 'aurora_galaxy',
+    isAnimated: true,
+  },
+  {
+    id: 'entry_sakura_bloom',
+    category: 'entry_banner',
+    name: 'نسيم الساكورا الذهبي',
+    description: 'بتلات وردية ناعمة ولمعان دافئ يناسب شاشة الهاتف',
+    price: 1600,
+    accentHex: '#F472B6',
+    entryStyle: 'sakura_bloom',
+    isAnimated: true,
+  },
+  {
+    id: 'entry_royal_lightning',
+    category: 'entry_banner',
+    name: 'برق العرش الملكي',
+    description: 'وميض ذهبي وأرجواني سريع يبرز حضورك الملوكي',
+    price: 2400,
+    accentHex: '#FDE047',
+    entryStyle: 'royal_lightning',
+    isAnimated: true,
+  },
+  {
+    id: 'entry_diamond_frost',
+    category: 'entry_banner',
+    name: 'جليد الألماس المتلألئ',
+    description: 'انسياب كريستالي بارد ببريق ماسي متجدد',
+    price: 2800,
+    accentHex: '#7DD3FC',
+    entryStyle: 'diamond_frost',
+    isAnimated: true,
+  },
+  {
+    id: 'entry_emerald_dragon',
+    category: 'entry_banner',
+    name: 'وهج التنين الزمردي',
+    description: 'شريط زمردي ذهبي متحرك بطاقة متدفقة راقية',
+    price: 3200,
+    accentHex: '#34D399',
+    entryStyle: 'emerald_dragon',
+    isAnimated: true,
+  },
+];
+
 export const ALL_COSMETICS_CATALOG: CosmeticItem[] = [
   ...AVATAR_FRAMES_CATALOG,
   ...VERIFY_BADGES_CATALOG,
   ...CHAT_FRAMES_CATALOG,
   ...CHAT_WALLPAPERS_CATALOG,
+  ...ENTRY_BANNERS_CATALOG,
   ...STICKER_PACKS_CATALOG,
 ];
 

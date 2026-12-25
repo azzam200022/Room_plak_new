@@ -1,4 +1,4 @@
-export type AppTab = 'rooms' | 'friends' | 'games' | 'store' | 'profile' | 'admin';
+export type AppTab = 'rooms' | 'friends' | 'games' | 'feed' | 'store' | 'profile' | 'admin';
 
 export type RoomCategory =
   | 'الكل'
@@ -58,6 +58,7 @@ export interface UserProfile {
   equippedVerifyBadge?: string;
   equippedChatFrame?: string;
   equippedChatWallpaper?: string;
+  equippedEntryBanner?: string;
   favoriteRoomIds?: string[];
   isOnline?: boolean;
   currentRoomId?: string | null;
@@ -200,6 +201,7 @@ export interface RoomMessage {
   senderAvatarFrame?: string;
   senderVerifyBadge?: string;
   senderChatFrame?: string;
+  senderEntryBanner?: string;
   isPrimaryOwner?: boolean;
   text: string;
   type: 'chat' | 'image' | 'gift' | 'system' | 'join' | 'leave' | 'announcement';
@@ -329,6 +331,7 @@ export type CosmeticCategory =
   | 'verify_badge'
   | 'chat_frame'
   | 'chat_wallpaper'
+  | 'entry_banner'
   | 'sticker_pack';
 
 export interface CosmeticItem {
@@ -353,6 +356,13 @@ export interface CosmeticItem {
   bubbleBorder?: string;
   bubbleShadow?: string;
   wallpaperCss?: string;
+  entryStyle?:
+    | 'phoenix_flame'
+    | 'aurora_galaxy'
+    | 'royal_lightning'
+    | 'sakura_bloom'
+    | 'diamond_frost'
+    | 'emerald_dragon';
   imageUrl?: string;
   stickers?: string[];
   enabled?: boolean;
@@ -622,7 +632,16 @@ export interface ThrowablePlayEvent {
   createdAt: number;
 }
 
-export type RoomEventType = 'wheel' | 'boxes';
+export interface PinnedThrowState {
+  throwId: string;
+  actionId: string;
+  senderUid: string;
+  senderName: string;
+  targetUid: string;
+  createdAt: number;
+}
+
+export type RoomEventType = 'wheel' | 'boxes' | 'pk';
 
 export type RoomWheelMode = 'elimination_4' | 'free_draw';
 
@@ -699,5 +718,81 @@ export interface RoomBoxesEvent {
   finishedAt?: number;
 }
 
-export type RoomEventState = RoomWheelEvent | RoomBoxesEvent;
+export interface PkCompetitor {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  avatarFrame?: string;
+  score: number;
+}
 
+export interface RoomPkBattleEvent {
+  type: 'pk';
+  id: string;
+  roomId: string;
+  hostUid: string;
+  hostName: string;
+  status: 'playing' | 'finished';
+  durationSeconds: number;
+  startedAt: number;
+  endsAt: number;
+  competitorA: PkCompetitor;
+  competitorB: PkCompetitor;
+  winnerUid?: string;
+  winnerName?: string;
+  isTie?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt?: number;
+}
+
+export type RoomEventState = RoomWheelEvent | RoomBoxesEvent | RoomPkBattleEvent;
+
+export type FeedMediaKind = 'image' | 'video' | 'reel';
+
+export interface FeedComment {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  authorFrame?: string;
+  authorVerifyBadge?: string;
+  authorIsPrimaryOwner?: boolean;
+  text: string;
+  createdAt: number;
+}
+
+export interface FeedPost {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  authorFrame?: string;
+  authorVerifyBadge?: string;
+  authorIsPrimaryOwner?: boolean;
+  mediaKind: FeedMediaKind;
+  mediaUrl: string;
+  caption: string;
+  likeUids: string[];
+  likedByMe?: boolean;
+  likesCount?: number;
+  comments: FeedComment[];
+  giftsTotal: number;
+  giftsCount: number;
+  createdAt: number;
+}
+
+export interface FeedStory {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  authorFrame?: string;
+  authorVerifyBadge?: string;
+  authorIsPrimaryOwner?: boolean;
+  mediaKind: 'image' | 'video';
+  mediaUrl: string;
+  caption: string;
+  createdAt: number;
+  expiresAt: number;
+}

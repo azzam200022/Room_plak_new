@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Check,
   Crown,
+  DoorOpen,
   Image as ImageIcon,
   MessageSquare,
   Palette,
@@ -16,7 +17,7 @@ import { formatUserCoins, isUserPrimaryOwner } from '../utils/ownerPrivileges';
 import { Avatar } from './Avatar';
 import { UserVerifyBadge } from './CosmeticVisuals';
 import { OwnerEmblem } from './OwnerEmblem';
-import { VipEntryBanner } from './VipEntryBanner';
+import { CustomEntryBanner, VipEntryBanner } from './VipEntryBanner';
 import { AnimatedRoomBackground } from './AnimatedRoomBackground';
 
 interface StoreViewProps {
@@ -33,13 +34,14 @@ interface StoreViewProps {
     itemId: string
   ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
   onEquipCosmetic: (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
     itemId: string
   ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 type StoreTab =
   | 'vip'
+  | 'entry_banners'
   | 'frames'
   | 'badges'
   | 'chat_frames'
@@ -49,6 +51,7 @@ type StoreTab =
 
 const STORE_TABS: Array<{ id: StoreTab; label: string; icon: typeof Crown }> = [
   { id: 'vip', label: 'VIP', icon: Crown },
+  { id: 'entry_banners', label: 'إشعارات الدخول', icon: DoorOpen },
   { id: 'frames', label: 'إطارات الصور', icon: Sparkles },
   { id: 'badges', label: 'التوثيق', icon: BadgeCheck },
   { id: 'chat_frames', label: 'إطارات الدردشة', icon: MessageSquare },
@@ -86,6 +89,7 @@ export function StoreView({
   const liveBadges = pickLiveCategory('verify_badge');
   const liveChatFrames = pickLiveCategory('chat_frame');
   const liveChatWallpapers = pickLiveCategory('chat_wallpaper');
+  const liveEntryBanners = pickLiveCategory('entry_banner');
   const liveStickerPacks = pickLiveCategory('sticker_pack');
   const liveThemes =
     storeThemes && storeThemes.length > 0
@@ -97,6 +101,7 @@ export function StoreView({
     if (cat === 'verify_badge') return currentUser.equippedVerifyBadge;
     if (cat === 'chat_frame') return currentUser.equippedChatFrame;
     if (cat === 'chat_wallpaper') return currentUser.equippedChatWallpaper;
+    if (cat === 'entry_banner') return currentUser.equippedEntryBanner;
     return undefined;
   };
 
@@ -333,7 +338,7 @@ export function StoreView({
                   <p className="mb-1.5 text-[10px] font-bold text-amber-200/85">
                     معاينة حركة إشعار دخول الغرفة المرفق بهذه الباقة:
                   </p>
-                  <div className="mx-auto max-w-[330px]">
+                  <div className="mx-auto max-w-[264px]">
                     <VipEntryBanner
                       tier={pkg.tier}
                       displayName={currentUser.displayName}
@@ -472,6 +477,42 @@ export function StoreView({
               </div>
               <p className="mt-2 truncate px-1 text-xs font-bold text-white">{item.name}</p>
               <div className="px-0.5">{renderCosmeticFooter(item)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 5b. Animated Login / Room Entry Notifications */}
+      {subTab === 'entry_banners' && (
+        <div className="space-y-3" data-testid="store-entry-banners-grid">
+          {liveEntryBanners.map((item) => (
+            <div key={item.id} className="studio-panel rounded-3xl p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="truncate font-display text-sm font-extrabold text-white">
+                      {item.name}
+                    </h2>
+                    <span className="shrink-0 rounded-md border border-amber-300/40 bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-200">
+                      متحرك ✨
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-300">{item.description}</p>
+                </div>
+              </div>
+
+              <div className="mt-3 rounded-2xl border border-white/10 bg-[#120528]/90 px-2.5 py-3">
+                <div className="mx-auto max-w-[274px]">
+                  <CustomEntryBanner
+                    entryStyle={item.entryStyle}
+                    displayName={currentUser.displayName}
+                    avatarUrl={currentUser.avatarUrl}
+                    level={currentUser.level}
+                  />
+                </div>
+              </div>
+
+              {renderCosmeticFooter(item)}
             </div>
           ))}
         </div>

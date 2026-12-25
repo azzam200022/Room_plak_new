@@ -6,6 +6,7 @@ import type {
   FriendshipRecord,
   GameChatMessage,
   GiftItem,
+  PinnedThrowState,
   RoomGameState,
   RoomGameType,
   RoomSeat,
@@ -63,6 +64,8 @@ interface GameTableModalProps {
     stickerUrl?: string
   ) => Promise<{ ok: boolean; error?: string }>;
   latestThrowEvent?: ThrowablePlayEvent | null;
+  pinnedThrowsByUid?: Record<string, PinnedThrowState>;
+  onThrowImpact?: (event: ThrowablePlayEvent) => void;
   onSendThrow?: (payload: {
     gameId: string;
     actionId: string;
@@ -152,6 +155,8 @@ export function GameTableModal({
   onPlayAgain,
   onSendMatchChat,
   latestThrowEvent = null,
+  pinnedThrowsByUid,
+  onThrowImpact,
   onSendThrow,
   onSendFriendRequest,
   onRespondFriendRequest,
@@ -191,6 +196,8 @@ export function GameTableModal({
         onPlayAgain={onPlayAgain}
         onSendMatchChat={onSendMatchChat}
         latestThrowEvent={latestThrowEvent}
+        pinnedThrowsByUid={pinnedThrowsByUid}
+        onThrowImpact={onThrowImpact}
         onSendThrow={onSendThrow}
         onSendFriendRequest={onSendFriendRequest}
         onRespondFriendRequest={onRespondFriendRequest}

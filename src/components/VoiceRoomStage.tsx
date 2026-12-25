@@ -59,6 +59,7 @@ import type {
   RoomMessageReply,
   RoomPrivacy,
   RoomSeat,
+  PinnedThrowState,
   SoundboardCategory,
   SoundboardPlayEvent,
   ThrowablePlayEvent,
@@ -82,15 +83,16 @@ import { Avatar } from './Avatar';
 import {
   UserVerifyBadge,
   getChatFrameStyle,
-  getChatWallpaperStyle,
 } from './CosmeticVisuals';
 import { GiftSvg } from './GiftArtwork';
 import { OwnerCrestSvg, OwnerEmblem } from './OwnerEmblem';
 import {
+  CustomEntryBanner,
   VIP_ENTRY_BANNER_CONFIGS,
   VipEntryBanner,
   resolveVipEntryBannerTier,
 } from './VipEntryBanner';
+import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { isUserPrimaryOwner } from '../utils/ownerPrivileges';
 import { AnimatedRoomBackground } from './AnimatedRoomBackground';
 import { ANIMATED_SMILEYS_CATALOG, findAnimatedSmiley } from '../data/animatedSmileys';
@@ -98,10 +100,11 @@ import { RoomMusicPlayerModal, type RoomMusicTrack } from './RoomMusicPlayerModa
 import { GameEmblemSvg } from './GameEmblemSvg';
 import { RoyalRouletteStage } from './RoyalRouletteStage';
 import { RoyalBoxesStage } from './RoyalBoxesStage';
+import { RoyalPkBattleBar } from './RoyalPkBattleBar';
 import { RoomSoundboardModal } from './RoomSoundboardModal';
 import { roomSoundboardEngine } from '../utils/roomSoundboard';
 import { BUILT_IN_ANIMATED_STICKERS } from '../data/throwableActions';
-import { ThrowableActionBar, ThrowableStageOverlay } from './ThrowableStageOverlay';
+import { PinnedThrowBadge, ThrowableActionBar, ThrowableStageOverlay } from './ThrowableStageOverlay';
 
 interface VoiceRoomStageProps {
   room: VoiceRoom;
@@ -131,6 +134,8 @@ interface VoiceRoomStageProps {
   onClearRoomEvent?: () => Promise<{ ok: boolean; error?: string }>;
   latestSoundboardEvent?: SoundboardPlayEvent | null;
   latestThrowEvent?: ThrowablePlayEvent | null;
+  pinnedThrowsByUid?: Record<string, PinnedThrowState>;
+  onThrowImpact?: (event: ThrowablePlayEvent) => void;
   onSendThrow?: (payload: {
     actionId: string;
     targetUid: string;
@@ -380,6 +385,8 @@ export function VoiceRoomStage({
   onClearRoomEvent,
   latestSoundboardEvent = null,
   latestThrowEvent = null,
+  pinnedThrowsByUid = {},
+  onThrowImpact,
   onSendThrow,
   onPlaySoundboard,
   onUploadCustomSound,
@@ -425,6 +432,9 @@ export function VoiceRoomStage({
   const [selectedUserCard, setSelectedUserCard] = useState<RoomUserQuickAction | null>(null);
   const [selectedEmptySeat, setSelectedEmptySeat] = useState<RoomSeat | null>(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [showRoomInfoModal, setShowRoomInfoModal] = useState(false);
+  const [showMentionPicker, setShowMentionPicker] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
   const [showMembersModal, setShowMembersModal] = useState(false);
   const [membersTab, setMembersTab] = useState<'members' | 'requests' | 'bans'>('members');
   const [editingModMember, setEditingModMember] = useState<RoomMemberInfo | null>(null);
@@ -475,6 +485,7 @@ export function VoiceRoomStage({
     senderAvatar?: string;
     level: number;
     vipTier?: 'none' | 'silver' | 'gold' | 'royal';
+    entryBannerId?: string;
     isPrimaryOwner?: boolean;
   } | null>(null);
   const entryQueueRef = useRef<
@@ -484,6 +495,7 @@ export function VoiceRoomStage({
       senderAvatar?: string;
       level: number;
       vipTier?: 'none' | 'silver' | 'gold' | 'royal';
+      entryBannerId?: string;
       isPrimaryOwner?: boolean;
     }>
   >([]);
@@ -541,7 +553,6 @@ export function VoiceRoomStage({
   const pendingRequests = (room.micRequests ?? []).filter((r) => r.status === 'pending');
   const hasPendingMicRequest = pendingRequests.some((r) => r.uid === currentUser.uid);
   const activeTheme = resolveRoomTheme(room.backgroundId);
-  const chatWallpaper = getChatWallpaperStyle(currentUser.equippedChatWallpaper);
   const ownedStickerPacks = getUserOwnedStickerPacks(
     currentUser.ownedCosmetics,
     isUserPrimaryOwner(currentUser)
@@ -599,6 +610,9 @@ export function VoiceRoomStage({
     setPendingChatImage(null);
     setChatMediaError('');
     setLightboxImageUrl(null);
+    setShowMentionPicker(false);
+    setMentionQuery('');
+    setShowRoomInfoModal(false);
     entryQueueRef.current = [];
     seenJoinIdsRef.current.clear();
     if (entryTimerRef.current) {
@@ -683,6 +697,9 @@ export function VoiceRoomStage({
           senderAvatar: latestJoin.senderAvatar,
           level: resolveJoinLevel(latestJoin),
           vipTier: resolveJoinVipTier(latestJoin),
+          entryBannerId:
+            latestJoin.senderEntryBanner ||
+            (latestJoin.senderId === currentUser.uid ? currentUser.equippedEntryBanner : undefined),
           isPrimaryOwner: latestJoin.isPrimaryOwner,
         });
       }
@@ -696,6 +713,9 @@ export function VoiceRoomStage({
           senderAvatar: m.senderAvatar,
           level: resolveJoinLevel(m),
           vipTier: resolveJoinVipTier(m),
+          entryBannerId:
+            m.senderEntryBanner ||
+            (m.senderId === currentUser.uid ? currentUser.equippedEntryBanner : undefined),
           isPrimaryOwner: m.isPrimaryOwner,
         });
       }
@@ -704,7 +724,15 @@ export function VoiceRoomStage({
     if (!entryTimerRef.current && entryQueueRef.current.length > 0) {
       showNextBanner();
     }
-  }, [messages, room.id, room.listeners, currentUser.uid, currentUser.level, currentUser.vipTier]);
+  }, [
+    messages,
+    room.id,
+    room.listeners,
+    currentUser.uid,
+    currentUser.level,
+    currentUser.vipTier,
+    currentUser.equippedEntryBanner,
+  ]);
 
   useEffect(() => {
     const stickerMsgs = messages.filter((m) => Boolean(m.stickerUrl && m.senderId));
@@ -1034,6 +1062,114 @@ export function VoiceRoomStage({
     setSelectedUserCard(target);
   };
 
+  const mentionCandidates = (() => {
+    const byUid = new Map<
+      string,
+      { uid: string; displayName: string; avatarUrl: string; avatarFrame?: string; isPrimaryOwner?: boolean; source: 'room' | 'friend' }
+    >();
+    for (const member of roomMembersList) {
+      if (!member.uid || member.uid === currentUser.uid || !member.displayName.trim()) continue;
+      byUid.set(member.uid, {
+        uid: member.uid,
+        displayName: member.displayName.trim(),
+        avatarUrl: member.avatarUrl,
+        avatarFrame: member.avatarFrame,
+        isPrimaryOwner: member.isPrimaryOwner,
+        source: 'room',
+      });
+    }
+    for (const f of friends) {
+      if (!f.uid || f.uid === currentUser.uid || !f.displayName.trim()) continue;
+      if (byUid.has(f.uid)) continue;
+      byUid.set(f.uid, {
+        uid: f.uid,
+        displayName: f.displayName.trim(),
+        avatarUrl: f.avatarUrl,
+        avatarFrame: f.equippedAvatarFrame,
+        isPrimaryOwner: f.isPrimaryOwner,
+        source: 'friend',
+      });
+    }
+    const q = mentionQuery.trim().toLowerCase();
+    const list = Array.from(byUid.values());
+    if (!q) return list.slice(0, 12);
+    return list.filter((item) => item.displayName.toLowerCase().includes(q)).slice(0, 12);
+  })();
+
+  const handleInsertMentionCandidate = (displayName: string) => {
+    const cleanName = displayName.trim();
+    if (!cleanName) return;
+    setChatText((prev) => {
+      const updated = prev.replace(/(?:^|\s)@([^\s@]*)$/, (match) => {
+        const leadingSpace = match.startsWith(' ') || match.startsWith('\t') ? match[0] : '';
+        return `${leadingSpace}@${cleanName} `;
+      });
+      if (updated !== prev) return updated;
+      if (!prev.trim()) return `@${cleanName} `;
+      const sep = /\s$/.test(prev) ? '' : ' ';
+      return `${prev}${sep}@${cleanName} `;
+    });
+    setShowMentionPicker(false);
+    setMentionQuery('');
+    window.requestAnimationFrame(() => {
+      const input = chatInputRef.current;
+      if (input) {
+        input.focus();
+        const len = input.value.length;
+        try {
+          input.setSelectionRange(len, len);
+        } catch {
+          // Ignore selection errors on unsupported inputs
+        }
+      }
+    });
+  };
+
+  const handleChatTextChange = (nextValue: string) => {
+    setChatText(nextValue);
+    const match = nextValue.match(/(?:^|\s)@([^\s@]*)$/);
+    if (match) {
+      setMentionQuery(match[1] ?? '');
+      setShowMentionPicker(true);
+    } else if (showMentionPicker && !nextValue.includes('@')) {
+      setShowMentionPicker(false);
+      setMentionQuery('');
+    }
+  };
+
+  const topSupporters = (() => {
+    const totals = new Map<
+      string,
+      { uid: string; name: string; avatar: string; avatarFrame?: string; isPrimaryOwner?: boolean; coins: number }
+    >();
+    for (const msg of messages) {
+      if (msg.type !== 'gift') continue;
+      const giftInfo = resolveGiftChatMessageDisplay(msg, room, giftCatalog);
+      const amount = giftInfo.coins > 0 ? giftInfo.coins : 0;
+      if (amount <= 0) continue;
+      const existing = totals.get(msg.senderId);
+      if (existing) {
+        existing.coins += amount;
+        if (!existing.avatar && giftInfo.senderAvatar) existing.avatar = giftInfo.senderAvatar;
+      } else {
+        totals.set(msg.senderId, {
+          uid: msg.senderId,
+          name: giftInfo.senderName,
+          avatar: giftInfo.senderAvatar || '',
+          avatarFrame:
+            msg.senderId === currentUser.uid
+              ? currentUser.equippedAvatarFrame || giftInfo.senderAvatarFrame
+              : giftInfo.senderAvatarFrame,
+          isPrimaryOwner: giftInfo.senderIsPrimaryOwner,
+          coins: amount,
+        });
+      }
+    }
+    return Array.from(totals.values())
+      .sort((a, b) => b.coins - a.coins)
+      .slice(0, 10);
+  })();
+
   const renderChatTextWithMentions = (text: string) => {
     if (!text.includes('@')) return text;
     const knownNames = Array.from(
@@ -1043,6 +1179,7 @@ export function VoiceRoomStage({
           room.hostName,
           ...room.seats.filter((s) => s.occupiedByUid).map((s) => s.displayName),
           ...(room.members ?? []).map((m) => m.displayName),
+          ...friends.map((f) => f.displayName),
         ]
           .map((n) => (n || '').trim())
           .filter(Boolean)
@@ -1149,6 +1286,8 @@ export function VoiceRoomStage({
     setChatMediaError('');
     setReplyingTo(null);
     setShowEmojiPicker(false);
+    setShowMentionPicker(false);
+    setMentionQuery('');
   };
 
   const triggerReaction = (emoji: string) => {
@@ -1259,28 +1398,28 @@ export function VoiceRoomStage({
     setShowSettingsModal(false);
   };
 
-  const audioBadge = AUDIO_STATUS_BADGES[audioStatus] ?? AUDIO_STATUS_BADGES.disconnected;
   const compactSeats = room.maxSeats > 8;
   const latestMessage = messages.length > 0 ? messages[messages.length - 1] : null;
   const safeCustomCover = sanitizeDisplayMediaUrl(room.coverImage);
-  const stageBackdropUrl = safeCustomCover || activeTheme.imageUrl;
-  const hasCustomStageCover = Boolean(safeCustomCover && safeCustomCover !== activeTheme.imageUrl);
+  // Room cover photo is strictly for the room identity thumbnail/cards (never overrides the room stage wallpaper!)
+  const roomCoverUrl = safeCustomCover || activeTheme.imageUrl;
+  const stageBackdropUrl = activeTheme.imageUrl;
+  // Keep unused props acknowledged cleanly while voice-connection pill is hidden
+  void AUDIO_STATUS_BADGES;
+  void LiveEqBars;
+  void audioStatus;
+  void audioChannelJoined;
+  void connectedAudioPeersCount;
+  void onToggleAudioChannel;
+  void WifiOff;
 
   return (
     <div
       className="relative flex h-full w-full flex-col overflow-hidden bg-[#060410]"
       data-testid="voice-room-stage"
     >
-      {/* Dynamic Luxury Room Theme (Static or Animated Fantasy) or Custom Cover Backdrop */}
-      {hasCustomStageCover && stageBackdropUrl ? (
-        <img
-          src={stageBackdropUrl}
-          alt=""
-          data-testid="room-stage-backdrop-img"
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full scale-[1.02] object-cover opacity-42 blur-[2px]"
-        />
-      ) : activeTheme.isAnimated && activeTheme.animatedVariant ? (
+      {/* Unified Seamless Room Background across header, mics, announcement, and chat */}
+      {activeTheme.isAnimated && activeTheme.animatedVariant ? (
         <AnimatedRoomBackground variant={activeTheme.animatedVariant} />
       ) : stageBackdropUrl ? (
         <img
@@ -1288,7 +1427,7 @@ export function VoiceRoomStage({
           alt=""
           data-testid="room-stage-backdrop-img"
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover opacity-30 blur-xl"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
         />
       ) : null}
       <div
@@ -1296,16 +1435,12 @@ export function VoiceRoomStage({
         className="pointer-events-none absolute inset-0"
         style={{
           background: activeTheme.gradientCss,
-          opacity: activeTheme.isAnimated && !hasCustomStageCover ? 0.45 : 1,
+          opacity: activeTheme.isAnimated || stageBackdropUrl ? 0.3 : 1,
         }}
       />
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 ${
-          activeTheme.isAnimated && !hasCustomStageCover
-            ? 'bg-[linear-gradient(180deg,rgba(8,6,18,0.28)_0%,rgba(7,5,16,0.52)_55%,rgba(5,3,13,0.88)_100%)]'
-            : 'bg-[linear-gradient(180deg,rgba(8,6,18,0.52)_0%,rgba(7,5,16,0.8)_55%,rgba(5,3,13,0.97)_100%)]'
-        }`}
+        className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(8,5,18,0.44)_0%,rgba(8,5,18,0.34)_38%,rgba(6,4,16,0.52)_72%,rgba(5,3,13,0.74)_100%)]"
       />
 
       {/* Floating Reactions Layer */}
@@ -1324,10 +1459,10 @@ export function VoiceRoomStage({
         ))}
       </div>
 
-      {/* Fixed Top Room Header (calm 2-row royal purple & gold layout) */}
-      <header className="relative z-[40] shrink-0 bg-gradient-to-b from-[#170730]/82 via-[#130628]/52 to-transparent px-3 pt-2 pb-1">
+      {/* Fixed Top Room Header (single clean row: Room Image + Name + Level, Invite, Settings, Report, Leave) */}
+      <header className="relative z-[40] shrink-0 bg-gradient-to-b from-[#0b0419]/62 via-[#0b0419]/28 to-transparent px-3 py-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={onBackToLobby}
@@ -1339,96 +1474,80 @@ export function VoiceRoomStage({
 
             <button
               type="button"
-              onClick={() =>
-                openUserQuickMenu({
-                  uid: room.hostId,
-                  displayName: room.hostName,
-                  avatarUrl: room.hostAvatar,
-                  avatarFrame:
-                    room.hostId === currentUser.uid
-                      ? currentUser.equippedAvatarFrame || room.hostAvatarFrame
-                      : room.hostAvatarFrame,
-                  isPrimaryOwner: hostIsPrimaryOwner,
-                })
-              }
-              aria-label={`خيارات ${room.hostName}`}
-              data-throw-target-uid={room.hostId}
-              className="relative inline-flex aspect-square shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#fde68a_0%,#c7952c_55%,#f6d56f_100%)] p-[1.5px] shadow-[0_0_14px_rgba(235,186,78,0.34)] focus-visible:outline-2 focus-visible:outline-amber-400"
+              onClick={() => setShowRoomInfoModal(true)}
+              data-testid="room-header-info-btn"
+              aria-label={`معلومات غرفة ${room.title}`}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl py-0.5 pl-1 text-right transition-opacity hover:opacity-95 focus-visible:outline-2 focus-visible:outline-amber-400"
             >
-              <Avatar
-                src={room.hostAvatar}
-                name={room.hostName}
-                size="sm"
-                isSpeaking
-                isPrimaryOwner={hostIsPrimaryOwner}
-                avatarFrameId={room.hostId === currentUser.uid ? currentUser.equippedAvatarFrame : room.hostAvatarFrame}
-              />
-              {activeSeatStickers[room.hostId] && (
-                <img
-                  key={`host-stk-${activeSeatStickers[room.hostId].id}`}
-                  src={activeSeatStickers[room.hostId].url}
-                  alt="ملصق"
-                  data-testid="host-sticker-overlay"
-                  decoding="async"
-                  className="anim-seat-sticker pointer-events-none absolute left-1/2 top-1/2 z-40 h-[145%] w-[145%] max-w-none object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.75)]"
-                />
-              )}
-            </button>
-
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <div className="room-title-marquee-wrap min-w-0 max-w-[120px] overflow-hidden sm:max-w-[180px]">
-                  <h1 className="sr-only">{room.title}</h1>
+              <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-[#e5ba56]/65 bg-[#1b0b38] shadow-[0_0_12px_rgba(235,186,78,0.28)]">
+                {roomCoverUrl ? (
+                  <img
+                    src={roomCoverUrl}
+                    alt={room.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
                   <div
-                    aria-hidden="true"
-                    className="room-title-marquee-track font-display text-[13px] font-extrabold leading-tight text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]"
+                    className="flex h-full w-full items-center justify-center"
+                    style={{ background: activeTheme.gradientCss }}
                   >
-                    <span className="whitespace-nowrap pl-6">{room.title}</span>
-                    <span className="whitespace-nowrap pl-6">{room.title}</span>
+                    <Sparkles className="h-4 w-4 text-amber-300" aria-hidden="true" />
                   </div>
-                </div>
-                {room.isLiveBroadcast && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-400/75 bg-rose-500/20 px-2 py-[2px] text-[9.5px] font-bold leading-none text-rose-100 shadow-[0_0_10px_rgba(244,63,94,0.28)]">
-                    <Radio className="h-2.5 w-2.5 text-rose-300" aria-hidden="true" />
-                    مباشر
-                  </span>
                 )}
               </div>
-              <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-slate-200/90">
-                <span className="font-mono-num shrink-0 font-semibold text-[#e6d5ff]">
-                  #{room.roomNumber ?? 10001}
-                </span>
-                <span aria-hidden="true" className="text-[#f2d06b]/60">·</span>
-                <span className="shrink-0 whitespace-nowrap font-semibold text-[#f8e09b]">
-                  <span className="font-mono-num">{room.giftCoinsTotal.toLocaleString('en-US')}</span> دعم
-                </span>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <div className="room-title-marquee-wrap min-w-0 max-w-[130px] overflow-hidden sm:max-w-[190px]">
+                    <h1 className="sr-only">{room.title}</h1>
+                    <div
+                      aria-hidden="true"
+                      className="room-title-marquee-track font-display text-[13px] font-extrabold leading-tight text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]"
+                    >
+                      <span className="whitespace-nowrap pl-6">{room.title}</span>
+                      <span className="whitespace-nowrap pl-6">{room.title}</span>
+                    </div>
+                  </div>
+                  {room.isLiveBroadcast && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-400/75 bg-rose-500/20 px-1.5 py-[2px] text-[9px] font-bold leading-none text-rose-100">
+                      <Radio className="h-2.5 w-2.5 text-rose-300" aria-hidden="true" />
+                      مباشر
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-semibold">
+                  <span className="inline-flex items-center gap-0.5 font-mono-num text-[#fde68a]">
+                    <Sparkles className="h-2.5 w-2.5 text-[#f4d16c]" aria-hidden="true" />
+                    Lv.{levelProgress.level}
+                  </span>
+                </div>
               </div>
-            </div>
+            </button>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowInviteModal(true)}
+              aria-label="دعوة صديق"
+              title="دعوة صديق"
+              data-testid="room-header-invite-btn"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-[#1c0f33]/80 text-[#f4d16c] backdrop-blur-md transition-colors hover:border-[#e5ba56]/55 hover:bg-[#2a154b]"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
             {canEditRoom && (
-              <>
-                <button
-                  type="button"
-                  onClick={onOpenThemeModal}
-                  aria-label="تغيير ثيم الغرفة"
-                  title="ثيم الغرفة"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-[#1c0f33]/80 text-[#f4d16c] backdrop-blur-md transition-colors hover:border-[#e5ba56]/55 hover:bg-[#2a154b]"
-                >
-                  <Palette className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSettingsModal(true)}
-                  aria-label="إعدادات الغرفة"
-                  title="إعدادات الغرفة"
-                  data-testid="room-settings-btn"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-[#1c0f33]/80 text-slate-200 backdrop-blur-md transition-colors hover:border-[#e5ba56]/55 hover:bg-[#2a154b]"
-                >
-                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(true)}
+                aria-label="إعدادات الغرفة"
+                title="إعدادات الغرفة"
+                data-testid="room-settings-btn"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-[#1c0f33]/80 text-slate-200 backdrop-blur-md transition-colors hover:border-[#e5ba56]/55 hover:bg-[#2a154b]"
+              >
+                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             )}
 
             <button
@@ -1456,75 +1575,15 @@ export function VoiceRoomStage({
             </button>
           </div>
         </div>
-
-        {/* Sub-bar: Voice Audio Connection Pill + Room Level + Listeners + Invite */}
-        <div className="mt-1.5 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onToggleAudioChannel}
-            data-testid="audio-channel-toggle-btn"
-            className={`inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[11px] font-bold backdrop-blur-md transition-colors ${audioBadge.tone}`}
-          >
-            {audioChannelJoined ? (
-              <LiveEqBars />
-            ) : (
-              <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{audioBadge.label}</span>
-            {audioChannelJoined && connectedAudioPeersCount > 0 && (
-              <span className="font-mono-num text-[9.5px] opacity-85">
-                ({connectedAudioPeersCount})
-              </span>
-            )}
-          </button>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowLevelsModal(true)}
-              data-testid="room-level-pill"
-              aria-label={`مستوى الغرفة ${levelProgress.level}`}
-              className="inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-full border border-[#e5ba56]/65 bg-gradient-to-b from-[#3d2914]/88 to-[#221409]/92 px-3 text-[11px] font-extrabold text-[#fde68a] shadow-[0_0_12px_rgba(235,186,78,0.18)] backdrop-blur-md transition-colors hover:border-[#f4d16c]"
-            >
-              <Sparkles className="h-3 w-3 text-[#f4d16c]" aria-hidden="true" />
-              <span className="font-mono-num">Lv.{levelProgress.level}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMembersTab('members');
-                setShowMembersModal(true);
-              }}
-              data-testid="room-members-btn"
-              className="inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-full border border-white/14 bg-[#1c0f33]/82 px-3 text-[11px] font-semibold text-white backdrop-blur-md transition-colors hover:border-[#e5ba56]/45 hover:bg-[#271546]"
-            >
-              <Users className="h-3.5 w-3.5 text-[#e5ba56]" aria-hidden="true" />
-              <span className="font-mono-num">
-                {room.listenerCount}/{maxListenersAllowed}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowInviteModal(true)}
-              aria-label="دعوة صديق"
-              className="inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-full border border-white/14 bg-[#1c0f33]/82 px-3 text-[11px] font-semibold text-amber-100 backdrop-blur-md transition-colors hover:border-[#e5ba56]/45 hover:bg-[#271546]"
-            >
-              <Share2 className="h-3 w-3 text-[#f4d16c]" aria-hidden="true" />
-              <span>دعوة</span>
-            </button>
-          </div>
-        </div>
       </header>
 
-      {/* Shared room body: opaque mic stage stacked cleanly above scrollable chat */}
+      {/* Shared room body: seamless transparent mic stage stacked cleanly above scrollable chat */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Opaque Mic Pedestals Stage (nothing from chat/wallpaper bleeds behind mics) */}
+        {/* Transparent Mic Pedestals Stage floating seamlessly over the unified room background */}
         <section
           aria-label="منصة المتحدثين"
           data-testid="isolated-mics-stage"
-          className="relative z-[20] shrink-0 border-b border-[#e5ba56]/28 bg-[linear-gradient(180deg,#1a0a36_0%,#110622_100%)] px-3 pt-1.5 pb-2 shadow-[0_8px_22px_rgba(4,2,12,0.82)]"
+          className="relative z-[20] shrink-0 border-b border-[#e5ba56]/18 bg-transparent px-3 pt-1.5 pb-2"
         >
           <div
             className={`grid grid-cols-4 gap-x-2 ${
@@ -1597,6 +1656,11 @@ export function VoiceRoomStage({
                             className="anim-seat-sticker pointer-events-none absolute left-1/2 top-1/2 z-30 h-[126%] w-[126%] max-w-none object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.65)]"
                           />
                         )}
+                        <PinnedThrowBadge
+                          pinned={pinnedThrowsByUid[seat.occupiedByUid!] ?? null}
+                          size={compactSeats ? 'xs' : 'sm'}
+                          className="-left-2.5 top-1/2 -translate-y-1/2"
+                        />
 
                         {activeSeatSmileys[seat.occupiedByUid!] && (() => {
                           const sInfo = activeSeatSmileys[seat.occupiedByUid!];
@@ -1780,9 +1844,9 @@ export function VoiceRoomStage({
           </div>
         </section>
 
-        {/* Pinned Room Announcement Banner (opaque strip below mic stage) */}
+        {/* Pinned Room Announcement Banner (translucent strip blending with room wallpaper) */}
         {(room.announcement || canEditRoom) && !isGiftShowcaseActive && (
-          <div className="relative z-[20] shrink-0 border-b border-[#e5ba56]/20 bg-[#170930] px-3 py-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.35)]">
+          <div className="relative z-[20] shrink-0 border-b border-[#e5ba56]/18 bg-[#0e0622]/38 px-3 py-1.5 backdrop-blur-sm">
             {showAnnouncementEdit ? (
               <div className="flex items-center gap-1.5">
                 <input
@@ -1977,8 +2041,21 @@ export function VoiceRoomStage({
             </div>
           )}
 
+        {/* Live 2-Member Gift PK Battle Bar (always visible directly over seamless room stage during round) */}
+        {activeEvent && activeEvent.type === 'pk' && !isGiftShowcaseActive && (
+          <div className="relative z-[22] shrink-0 px-2.5 pt-2 pb-0.5">
+            <RoyalPkBattleBar
+              event={activeEvent}
+              canManage={canManageRoomEvents}
+              onGiftCompetitor={(uid) => onOpenGiftDrawer(uid)}
+              onClear={onClearRoomEvent}
+            />
+          </div>
+        )}
+
         {/* Live In-Room Event Banner (shown when a floating Roulette wheel or Mystery Boxes stage is minimized) */}
         {activeEvent &&
+          activeEvent.type !== 'pk' &&
           !isGiftShowcaseActive &&
           onOpenEventModal &&
           hiddenEventId === activeEvent.id &&
@@ -2035,32 +2112,17 @@ export function VoiceRoomStage({
             );
           })()}
 
-        {/* Only Scrollable Region: cleanly sits below the opaque mic stage & announcement bar */}
+        {/* Only Scrollable Region: blends seamlessly with the exact same unified room background */}
         <section
           aria-label="المحادثة وسجل الهدايا المباشر"
-          className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${
+          className={`relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent ${
             isGiftShowcaseActive ? 'z-[42] pointer-events-none' : 'z-10'
           }`}
         >
-        {/* User's equipped chat wallpaper overlay (personal view — full vivid colors, no purple tint) */}
-        {chatWallpaper.imageUrl && !isGiftShowcaseActive ? (
-          <img
-            src={chatWallpaper.imageUrl}
-            alt=""
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-100"
-          />
-        ) : chatWallpaper.style && !isGiftShowcaseActive ? (
-          <div
-            aria-hidden="true"
-            style={chatWallpaper.style}
-            className="pointer-events-none absolute inset-0 z-0 opacity-100"
-          />
-        ) : null}
-
         {/* Floating Royal Event Stage (Roulette Wheel OR Mystery Gift Boxes) over chat feed */}
         <AnimatePresence>
           {activeEvent &&
+            activeEvent.type !== 'pk' &&
             !isGiftShowcaseActive &&
             hiddenEventId !== activeEvent.id && (
               <div
@@ -2125,11 +2187,35 @@ export function VoiceRoomStage({
         {/* Floating VIP-Tiered Room Entry Banner (flush to left edge, slides out progressively) */}
         <AnimatePresence mode="wait">
           {activeEntryBanner && !isGiftShowcaseActive && (() => {
+            const customEntry = activeEntryBanner.entryBannerId
+              ? findCosmeticItem(activeEntryBanner.entryBannerId)
+              : undefined;
+            const entryTopClass = 'top-2';
+            if (customEntry && customEntry.category === 'entry_banner') {
+              return (
+                <motion.div
+                  key={activeEntryBanner.id}
+                  data-testid="room-entry-banner"
+                  data-entry-cosmetic={customEntry.id}
+                  initial={{ x: '-100%', opacity: 0.92 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: '-100%', opacity: 0.9 }}
+                  transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                  className={`pointer-events-none absolute left-2 ${entryTopClass} z-30 w-[min(78vw,278px)]`}
+                >
+                  <CustomEntryBanner
+                    entryStyle={customEntry.entryStyle}
+                    displayName={activeEntryBanner.senderName}
+                    avatarUrl={activeEntryBanner.senderAvatar}
+                    level={activeEntryBanner.level}
+                  />
+                </motion.div>
+              );
+            }
             const entryTier = resolveVipEntryBannerTier(
               activeEntryBanner.vipTier,
               activeEntryBanner.isPrimaryOwner
             );
-            const entryTopClass = 'top-2';
             if (entryTier) {
               return (
                 <motion.div
@@ -2139,14 +2225,15 @@ export function VoiceRoomStage({
                   initial={{ x: '-100%', opacity: 0.92 }}
                   animate={{ x: 0, opacity: 1 }}
                   exit={{ x: '-100%', opacity: 0.9 }}
-                  transition={{ duration: 0.85, ease: [0.16, 1, 0.3, 1] }}
-                  className={`pointer-events-none absolute left-0 ${entryTopClass} z-30 w-[min(92vw,345px)]`}
+                  transition={{ duration: 0.72, ease: [0.16, 1, 0.3, 1] }}
+                  className={`pointer-events-none absolute left-1.5 ${entryTopClass} z-30 w-[min(74vw,258px)]`}
                 >
                   <VipEntryBanner
                     tier={entryTier}
                     displayName={activeEntryBanner.senderName}
                     avatarUrl={activeEntryBanner.senderAvatar}
                     level={activeEntryBanner.level}
+                    compact
                   />
                 </motion.div>
               );
@@ -2160,19 +2247,19 @@ export function VoiceRoomStage({
                 initial={{ x: '-100%', opacity: 0.92 }}
                 animate={{ x: 0, opacity: 1 }}
                 exit={{ x: '-100%', opacity: 0.9 }}
-                transition={{ duration: 0.72, ease: [0.16, 1, 0.3, 1] }}
-                className={`pointer-events-none absolute left-0 ${entryTopClass} z-30 flex h-[40px] max-w-[88%] items-center gap-2 rounded-l-none rounded-r-full border border-l-0 border-white/18 bg-[#22143f]/90 py-1 pl-3 pr-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.4)] backdrop-blur-md`}
+                transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                className={`pointer-events-none absolute left-0 ${entryTopClass} z-30 flex h-[36px] max-w-[78vw] items-center gap-2 rounded-l-none rounded-r-full border border-l-0 border-white/18 bg-[#22143f]/90 py-1 pl-2.5 pr-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.4)] backdrop-blur-md`}
               >
-                <span className="font-mono-num inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-2 py-[2px] text-[10px] font-bold leading-none text-slate-200 tabular-nums">
+                <span className="font-mono-num inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-1.5 py-[2px] text-[9.5px] font-bold leading-none text-slate-200 tabular-nums">
                   Lv.{activeEntryBanner.level}
                 </span>
                 <span
                   dir="rtl"
-                  className="min-w-0 max-w-[180px] truncate whitespace-nowrap text-[12px] font-bold leading-none text-slate-100"
+                  className="min-w-0 max-w-[155px] truncate whitespace-nowrap text-[11px] font-bold leading-none text-slate-100"
                 >
                   {activeEntryBanner.senderName} انضم إلى الغرفة
                 </span>
-                <div className="relative h-7 w-7 shrink-0 overflow-hidden rounded-full border border-white/25 bg-slate-700">
+                <div className="relative h-6 w-6 shrink-0 overflow-hidden rounded-full border border-white/25 bg-slate-700">
                   {sanitizeDisplayMediaUrl(activeEntryBanner.senderAvatar) ? (
                     <img
                       src={sanitizeDisplayMediaUrl(activeEntryBanner.senderAvatar)!}
@@ -2181,7 +2268,7 @@ export function VoiceRoomStage({
                       referrerPolicy="no-referrer"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center text-xs font-extrabold text-white">
+                    <div className="flex h-full w-full items-center justify-center text-[10px] font-extrabold text-white">
                       {(activeEntryBanner.senderName || 'ع').trim().charAt(0)}
                     </div>
                   )}
@@ -2201,7 +2288,7 @@ export function VoiceRoomStage({
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: -12, opacity: 0 }}
               className={`absolute inset-x-3 z-30 space-y-1.5 rounded-2xl border border-[#e5ba56]/55 bg-[#1b0c34]/95 p-2 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-md ${
-                activeEntryBanner ? 'top-[88px]' : 'top-2'
+                activeEntryBanner ? 'top-[64px]' : 'top-2'
               }`}
             >
               {pendingRequests.slice(0, 3).map((req) => (
@@ -2957,7 +3044,7 @@ export function VoiceRoomStage({
       {/* Fixed Bottom Chat Typing Bar Only */}
       <footer
         data-testid="room-fixed-bottom-bar"
-        className="relative z-[42] shrink-0 space-y-1.5 border-t border-[#e5ba56]/22 bg-[linear-gradient(180deg,rgba(26,11,48,0.92)_0%,rgba(14,5,28,0.98)_100%)] px-3 pt-2 pb-2.5 backdrop-blur-md"
+        className="relative z-[42] shrink-0 space-y-1.5 border-t border-[#e5ba56]/18 bg-[linear-gradient(180deg,rgba(20,9,38,0.56)_0%,rgba(10,4,22,0.80)_100%)] px-3 pt-2 pb-2.5 backdrop-blur-md"
       >
         {/* Emoji, Reaction & Owned Sticker Tray */}
         {showEmojiPicker && (
@@ -3257,7 +3344,63 @@ export function VoiceRoomStage({
           </p>
         )}
 
-        <form onSubmit={handleChatSubmit} className="flex items-center gap-2">
+        {showMentionPicker && (
+          <div
+            data-testid="room-mention-picker"
+            className="max-h-48 overflow-y-auto rounded-2xl border border-amber-300/30 bg-[#170930]/95 p-2 shadow-xl backdrop-blur-md"
+          >
+            <div className="mb-1.5 flex items-center justify-between px-1">
+              <span className="text-[10.5px] font-bold text-amber-200">
+                اختر صديقاً أو عضواً لذكره
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMentionPicker(false);
+                  setMentionQuery('');
+                }}
+                aria-label="إغلاق قائمة الذكر"
+                className="inline-flex h-5 w-5 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+            {mentionCandidates.length === 0 ? (
+              <p className="py-2 text-center text-[11px] text-slate-400">
+                لا توجد نتائج مطابقة للبحث
+              </p>
+            ) : (
+              <div className="space-y-1">
+                {mentionCandidates.map((candidate) => (
+                  <button
+                    key={candidate.uid}
+                    type="button"
+                    onClick={() => handleInsertMentionCandidate(candidate.displayName)}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-right transition-colors hover:bg-white/10"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Avatar
+                        src={candidate.avatarUrl}
+                        name={candidate.displayName}
+                        size="xs"
+                        isPrimaryOwner={candidate.isPrimaryOwner}
+                        avatarFrameId={candidate.avatarFrame}
+                      />
+                      <span className="truncate text-xs font-bold text-white">
+                        {candidate.displayName}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-medium text-amber-200/80">
+                      {candidate.source === 'room' ? 'في الغرفة' : 'صديق'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <form onSubmit={handleChatSubmit} className="flex items-center gap-1.5">
           <input
             ref={chatImageInputRef}
             type="file"
@@ -3273,7 +3416,10 @@ export function VoiceRoomStage({
 
           <button
             type="button"
-            onClick={() => setShowEmojiPicker((v) => !v)}
+            onClick={() => {
+              setShowMentionPicker(false);
+              setShowEmojiPicker((v) => !v);
+            }}
             aria-label="إيموجي"
             className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border border-[#e5ba56]/30 bg-[#1f0f39]/90 text-[#f4d16c] transition-colors hover:border-[#f4d16c]/60 hover:bg-[#2b154e]"
           >
@@ -3296,25 +3442,45 @@ export function VoiceRoomStage({
             )}
           </button>
 
-          <label htmlFor="room-chat-input" className="sr-only">
-            اكتب رسالة في الغرفة
-          </label>
-          <input
-            ref={chatInputRef}
-            id="room-chat-input"
-            type="text"
-            value={chatText}
-            onChange={(e) => setChatText(e.target.value)}
-            maxLength={400}
-            placeholder={
-              pendingChatImage
-                ? 'أضف تعليقاً على الصورة أو اضغط إرسال...'
-                : replyingTo
-                  ? `اكتب ردك على ${replyingTo.senderName}...`
-                  : 'اكتب تعليقاً في الغرفة...'
-            }
-            className="h-[44px] min-w-0 flex-1 rounded-full border border-white/14 bg-[#190d30]/92 px-4 text-[12.5px] text-white placeholder:text-slate-300/70 focus:border-[#e5ba56]/65 focus:outline-none"
-          />
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <label htmlFor="room-chat-input" className="sr-only">
+              اكتب رسالة في الغرفة
+            </label>
+            <input
+              ref={chatInputRef}
+              id="room-chat-input"
+              type="text"
+              value={chatText}
+              onChange={(e) => handleChatTextChange(e.target.value)}
+              maxLength={400}
+              placeholder={
+                pendingChatImage
+                  ? 'أضف تعليقاً على الصورة أو اضغط إرسال...'
+                  : replyingTo
+                    ? `اكتب ردك على ${replyingTo.senderName}...`
+                    : 'اكتب تعليقاً في الغرفة...'
+              }
+              className="h-[44px] min-w-0 flex-1 rounded-full border border-white/14 bg-[#190d30]/92 pr-4 pl-10 text-[12.5px] text-white placeholder:text-slate-300/70 focus:border-[#e5ba56]/65 focus:outline-none"
+            />
+            <button
+              type="button"
+              data-testid="room-chat-mention-btn"
+              onClick={() => {
+                setShowEmojiPicker(false);
+                setMentionQuery('');
+                setShowMentionPicker((v) => !v);
+              }}
+              aria-label="ذكر صديق أو عضو"
+              title="ذكر صديق"
+              className={`absolute left-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                showMentionPicker
+                  ? 'bg-amber-400/25 text-amber-200'
+                  : 'text-amber-200/75 hover:bg-white/10 hover:text-amber-200'
+              }`}
+            >
+              <AtSign className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
           <button
             type="submit"
             aria-label="إرسال الرسالة"
@@ -4026,6 +4192,43 @@ export function VoiceRoomStage({
                 </div>
               </div>
 
+              <div>
+                <span className="mb-1 block text-xs text-slate-300">خلفية وثيم الغرفة</span>
+                <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-white/10 bg-[#0A0817] p-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-xl border border-amber-300/25 bg-[#161230]">
+                      {activeTheme.isAnimated && activeTheme.animatedVariant ? (
+                        <AnimatedRoomBackground variant={activeTheme.animatedVariant} compact />
+                      ) : activeTheme.imageUrl ? (
+                        <img
+                          src={activeTheme.imageUrl}
+                          alt={activeTheme.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-full w-full" style={{ background: activeTheme.gradientCss }} />
+                      )}
+                    </div>
+                    <div className="min-w-0 text-[11px]">
+                      <p className="truncate font-bold text-white">{activeTheme.name}</p>
+                      <p className="text-slate-400">اختر من خلفياتك أو خلفيات الحيوانات الخيالية</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="room-settings-theme-btn"
+                    onClick={() => {
+                      setShowSettingsModal(false);
+                      onOpenThemeModal();
+                    }}
+                    className="luxe-gold-btn inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl px-3 text-[11px] font-bold"
+                  >
+                    <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>تغيير الخلفية</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-xs text-slate-300">التصنيف</label>
@@ -4249,6 +4452,219 @@ export function VoiceRoomStage({
               >
                 إلغاء
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Room Info Modal (Room Cover, Level, Members Count, Owner, Top Supporters) */}
+      {showRoomInfoModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`معلومات غرفة ${room.title}`}
+          data-testid="room-info-modal"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/78 backdrop-blur-sm md:items-center md:p-4"
+          onClick={() => setShowRoomInfoModal(false)}
+        >
+          <div
+            className="studio-panel max-h-[86dvh] w-full max-w-[420px] overflow-y-auto rounded-t-3xl p-4 md:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h3 className="font-display text-base font-bold text-white">معلومات الغرفة</h3>
+              <button
+                type="button"
+                onClick={() => setShowRoomInfoModal(false)}
+                aria-label="إغلاق معلومات الغرفة"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/15"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Room Identity */}
+            <div className="mt-3.5 flex items-center gap-3 rounded-2xl border border-amber-300/20 bg-[#120926] p-3">
+              <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-[#e5ba56]/60 bg-[#1b0b38]">
+                {roomCoverUrl ? (
+                  <img
+                    src={roomCoverUrl}
+                    alt={room.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div
+                    className="flex h-full w-full items-center justify-center"
+                    style={{ background: activeTheme.gradientCss }}
+                  >
+                    <Sparkles className="h-5 w-5 text-amber-300" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h4 className="truncate font-display text-sm font-extrabold text-white">
+                  {room.title}
+                </h4>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300">
+                  <span className="font-mono-num text-[#e6d5ff]">#{room.roomNumber ?? 10001}</span>
+                  <span aria-hidden="true" className="text-amber-300/50">·</span>
+                  <span className="font-semibold text-[#fde68a]">
+                    <span className="font-mono-num">{room.giftCoinsTotal.toLocaleString('en-US')}</span> دعم
+                  </span>
+                </div>
+                {room.description && (
+                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{room.description}</p>
+                )}
+              </div>
+            </div>
+
+            {/* Level & Member Count */}
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRoomInfoModal(false);
+                  setShowLevelsModal(true);
+                }}
+                className="flex flex-col items-start rounded-2xl border border-[#e5ba56]/35 bg-[#1a1030] p-3 text-right transition-colors hover:border-[#f4d16c]"
+              >
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#fde68a]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#f4d16c]" aria-hidden="true" />
+                  مستوى الغرفة
+                </span>
+                <span className="mt-1 font-mono-num text-lg font-extrabold text-white">
+                  Lv.{levelProgress.level}
+                </span>
+                <span className="mt-0.5 text-[10px] text-slate-400">عرض تفاصيل المستويات</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRoomInfoModal(false);
+                  setMembersTab('members');
+                  setShowMembersModal(true);
+                }}
+                className="flex flex-col items-start rounded-2xl border border-white/12 bg-[#1a1030] p-3 text-right transition-colors hover:border-violet-400/55"
+              >
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-violet-200">
+                  <Users className="h-3.5 w-3.5 text-[#e5ba56]" aria-hidden="true" />
+                  الأشخاص داخل الغرفة
+                </span>
+                <span className="mt-1 font-mono-num text-lg font-extrabold text-white">
+                  {room.listenerCount}/{maxListenersAllowed}
+                </span>
+                <span className="mt-0.5 text-[10px] text-slate-400">عرض قائمة الأعضاء</span>
+              </button>
+            </div>
+
+            {/* Room Owner */}
+            <div className="mt-3 rounded-2xl border border-white/10 bg-[#120926] p-3">
+              <p className="mb-2 text-[11px] font-bold text-amber-200">مالك الغرفة</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRoomInfoModal(false);
+                  openUserQuickMenu({
+                    uid: room.hostId,
+                    displayName: room.hostName,
+                    avatarUrl: room.hostAvatar,
+                    avatarFrame:
+                      room.hostId === currentUser.uid
+                        ? currentUser.equippedAvatarFrame || room.hostAvatarFrame
+                        : room.hostAvatarFrame,
+                    isPrimaryOwner: hostIsPrimaryOwner,
+                  });
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] p-2 text-right transition-colors hover:bg-white/[0.08]"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Avatar
+                    src={room.hostAvatar}
+                    name={room.hostName}
+                    size="sm"
+                    isPrimaryOwner={hostIsPrimaryOwner}
+                    avatarFrameId={
+                      room.hostId === currentUser.uid
+                        ? currentUser.equippedAvatarFrame || room.hostAvatarFrame
+                        : room.hostAvatarFrame
+                    }
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-extrabold text-white">{room.hostName}</p>
+                    <p className="text-[10px] text-amber-200/80">
+                      {hostIsPrimaryOwner ? 'المالك الرئيسي' : 'صاحب الغرفة'}
+                    </p>
+                  </div>
+                </div>
+                <Crown className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Top Supporters */}
+            <div className="mt-3 rounded-2xl border border-amber-300/20 bg-[#120926] p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-200">
+                  <Crown className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  <span>أفضل الداعمين</span>
+                </p>
+                <span className="font-mono-num text-[10px] text-slate-400">
+                  الإجمالي: {room.giftCoinsTotal.toLocaleString('en-US')}
+                </span>
+              </div>
+
+              {topSupporters.length === 0 ? (
+                <p className="py-4 text-center text-[11px] text-slate-400">
+                  لا توجد هدايا مسجلة في هذه الجلسة بعد.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {topSupporters.map((sup, idx) => (
+                    <button
+                      key={sup.uid}
+                      type="button"
+                      onClick={() => {
+                        setShowRoomInfoModal(false);
+                        openUserQuickMenu({
+                          uid: sup.uid,
+                          displayName: sup.name,
+                          avatarUrl: sup.avatar,
+                          avatarFrame: sup.avatarFrame,
+                          isPrimaryOwner: sup.isPrimaryOwner,
+                        });
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2.5 py-1.5 text-right transition-colors hover:bg-white/[0.08]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono-num text-[10px] font-black ${
+                            idx === 0
+                              ? 'bg-amber-400 text-[#1d1202]'
+                              : idx === 1
+                                ? 'bg-slate-300 text-[#111]'
+                                : idx === 2
+                                  ? 'bg-amber-700 text-amber-100'
+                                  : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <Avatar
+                          src={sup.avatar}
+                          name={sup.name}
+                          size="xs"
+                          isPrimaryOwner={sup.isPrimaryOwner}
+                          avatarFrameId={sup.avatarFrame}
+                        />
+                        <span className="truncate text-xs font-bold text-white">{sup.name}</span>
+                      </div>
+                      <span className="shrink-0 font-mono-num text-[11px] font-extrabold text-[#fde68a]">
+                        {sup.coins.toLocaleString('en-US')}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -4958,6 +5374,7 @@ export function VoiceRoomStage({
         latestEvent={latestThrowEvent}
         sfxMuted={giftPreferences.sfxMuted}
         seenIdsRef={seenThrowIdsRef}
+        onImpactComplete={onThrowImpact}
       />
     </div>
   );

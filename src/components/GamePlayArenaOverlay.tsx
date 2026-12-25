@@ -41,6 +41,7 @@ import type {
   FriendshipRecord,
   GameChatMessage,
   GiftItem,
+  PinnedThrowState,
   PublicUserProfile,
   RoomGamePlayer,
   RoomGameState,
@@ -54,7 +55,7 @@ import { gameSoundFx } from '../three/soundFx';
 import { UnoRoom } from './UnoRoom';
 import { ChessRoom } from './ChessRoom';
 import { GameStickerPicker } from './GameStickerPicker';
-import { ThrowableActionBar, ThrowableStageOverlay } from './ThrowableStageOverlay';
+import { PinnedThrowBadge, ThrowableActionBar, ThrowableStageOverlay } from './ThrowableStageOverlay';
 import { isEmojiOnlyReaction } from './CosmeticVisuals';
 import { getChessPieceAsset } from '../utils/chessAssets';
 import {
@@ -160,6 +161,8 @@ export interface GamePlayArenaOverlayProps {
     stickerUrl?: string
   ) => Promise<{ ok: boolean; error?: string }>;
   latestThrowEvent?: ThrowablePlayEvent | null;
+  pinnedThrowsByUid?: Record<string, PinnedThrowState>;
+  onThrowImpact?: (event: ThrowablePlayEvent) => void;
   onSendThrow?: (payload: {
     gameId: string;
     actionId: string;
@@ -613,6 +616,8 @@ export function GamePlayArenaOverlay({
   onInviteFriendToMatch,
   onSendMatchChat,
   latestThrowEvent = null,
+  pinnedThrowsByUid = {},
+  onThrowImpact,
   onSendThrow,
   onSendFriendRequest,
   onRespondFriendRequest,
@@ -1489,6 +1494,7 @@ export function GamePlayArenaOverlay({
           isSpectating={spectatorMode}
           agoraHasActiveSpeaker={agoraHasActiveSpeaker}
           activeSpeakerUids={activeSpeakerUids}
+          pinnedThrowsByUid={pinnedThrowsByUid}
           onToggleMic={onToggleMic}
           onOpenGifts={
             firstOpponent ? () => openPlayerGiftPicker(firstOpponent) : undefined
@@ -1504,6 +1510,7 @@ export function GamePlayArenaOverlay({
           latestEvent={latestThrowEvent}
           sfxMuted={sfxMuted}
           seenIdsRef={seenThrowIdsRef}
+          onImpactComplete={onThrowImpact}
         />
 
         {selectedProfilePlayer && (() => {
@@ -1846,12 +1853,14 @@ export function GamePlayArenaOverlay({
             setPendingPromotionMove({ from, to });
           }}
           onRequestExitOrForfeit={handleRequestExitOrForfeit}
+          pinnedThrowsByUid={pinnedThrowsByUid}
         />
 
         <ThrowableStageOverlay
           latestEvent={latestThrowEvent}
           sfxMuted={sfxMuted}
           seenIdsRef={seenThrowIdsRef}
+          onImpactComplete={onThrowImpact}
         />
 
         {/* Floating Reactions & Stickers Layer for Chess (synced across all players) */}
@@ -3008,6 +3017,7 @@ export function GamePlayArenaOverlay({
                             />
                           </svg>
                           <div
+                            data-throw-target-uid={p.uid}
                             className={`relative rounded-full p-[2.5px] shadow-md ${
                               isTurn
                                 ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 shadow-[0_0_16px_rgba(251,191,36,0.7)]'
@@ -3022,6 +3032,11 @@ export function GamePlayArenaOverlay({
                                 avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
                               />
                             </div>
+                            <PinnedThrowBadge
+                              pinned={pinnedThrowsByUid[p.uid] ?? null}
+                              size="sm"
+                              className="-left-2.5 top-1/2 -translate-y-1/2"
+                            />
                           </div>
                           {/* Golden Level Shield */}
                           <span
@@ -3284,12 +3299,19 @@ export function GamePlayArenaOverlay({
                       const innerContent = (
                         <>
                           <div className="flex flex-col items-center gap-0.5 text-center">
-                            <Avatar
-                              src={p.avatarUrl}
-                              name={p.displayName}
-                              size="xs"
-                              avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
-                            />
+                            <div className="relative" data-throw-target-uid={p.uid}>
+                              <Avatar
+                                src={p.avatarUrl}
+                                name={p.displayName}
+                                size="xs"
+                                avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
+                              />
+                              <PinnedThrowBadge
+                                pinned={pinnedThrowsByUid[p.uid] ?? null}
+                                size="xs"
+                                className="-left-2 top-1/2 -translate-y-1/2"
+                              />
+                            </div>
                             <span className="max-w-[74px] truncate rounded bg-black/45 px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none text-white">
                               {p.displayName}
                             </span>
@@ -3397,12 +3419,19 @@ export function GamePlayArenaOverlay({
                         isSelf ? 'cursor-default' : 'hover:border-amber-300/45 hover:bg-white/10'
                       }`}
                     >
-                      <Avatar
-                        src={p.avatarUrl}
-                        name={p.displayName}
-                        size="sm"
-                        avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
-                      />
+                      <div className="relative shrink-0" data-throw-target-uid={p.uid}>
+                        <Avatar
+                          src={p.avatarUrl}
+                          name={p.displayName}
+                          size="sm"
+                          avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
+                        />
+                        <PinnedThrowBadge
+                          pinned={pinnedThrowsByUid[p.uid] ?? null}
+                          size="xs"
+                          className="-left-2 top-1/2 -translate-y-1/2"
+                        />
+                      </div>
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-white">{p.displayName}</p>
                         <p className="text-[10px] text-amber-300">
@@ -5334,6 +5363,7 @@ export function GamePlayArenaOverlay({
           latestEvent={latestThrowEvent}
           sfxMuted={sfxMuted}
           seenIdsRef={seenThrowIdsRef}
+          onImpactComplete={onThrowImpact}
         />
       </div>
     </div>

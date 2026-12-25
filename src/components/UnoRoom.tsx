@@ -30,7 +30,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { GameChatMessage, RoomGameState, RoomSeat, UserProfile } from '../types';
+import type { GameChatMessage, PinnedThrowState, RoomGameState, RoomSeat, UserProfile } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay, isEmojiOnlyReaction } from './CosmeticVisuals';
 import {
@@ -52,6 +52,7 @@ import {
 } from '../game-engine/unoEngine';
 import { unoAudioManager, type UnoAudioStateSnapshot } from '../audioManager';
 import { GameStickerPicker } from './GameStickerPicker';
+import { PinnedThrowBadge } from './ThrowableStageOverlay';
 
 export interface UnoRoomProps {
   game: RoomGameState;
@@ -63,6 +64,7 @@ export interface UnoRoomProps {
   agoraHasActiveSpeaker?: boolean;
   activeSpeakerUids?: string[];
   mutedUids?: string[];
+  pinnedThrowsByUid?: Record<string, PinnedThrowState>;
   onToggleMic?: () => void;
   onOpenGifts?: () => void;
   onSelectPlayer?: (player: RoomGameState['players'][number]) => void;
@@ -506,6 +508,7 @@ function OpponentPortrait({
   timerSeconds,
   timerProgress,
   slotIndex,
+  pinnedThrow,
   onSelect,
 }: {
   player: RoomGameState['players'][number];
@@ -519,6 +522,7 @@ function OpponentPortrait({
   timerSeconds: number;
   timerProgress: number;
   slotIndex: number;
+  pinnedThrow?: PinnedThrowState | null;
   onSelect?: () => void;
 }) {
   const showActiveGlow = isSpeaking || (isActiveTurn && !isForfeited);
@@ -542,7 +546,10 @@ function OpponentPortrait({
       ].join(' ')}
     >
       {/* إطار الأفاتار المتوّج بقياس 68px × 68px */}
-      <div className="relative h-[68px] w-[68px] shrink-0">
+      <div
+        className="relative h-[68px] w-[68px] shrink-0"
+        data-throw-target-uid={player.uid}
+      >
         {showActiveGlow && (
           <span
             aria-hidden="true"
@@ -607,6 +614,11 @@ function OpponentPortrait({
             className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
           />
         )}
+        <PinnedThrowBadge
+          pinned={pinnedThrow}
+          size="sm"
+          className="-left-2.5 top-[54%] -translate-y-1/2"
+        />
 
         {/* درع عدد البطاقات (أعلى يمين) */}
         <div className="pointer-events-none absolute -right-2 top-0.5 z-20 flex h-[28px] w-[25px] items-center justify-center">
@@ -683,6 +695,7 @@ function SelfCrownPortrait({
   timerProgress,
   avatarFrameId,
   strictFrame = false,
+  pinnedThrow,
   onSelect,
 }: {
   player: RoomGameState['players'][number] | null;
@@ -694,6 +707,7 @@ function SelfCrownPortrait({
   timerProgress: number;
   avatarFrameId?: string;
   strictFrame?: boolean;
+  pinnedThrow?: PinnedThrowState | null;
   onSelect?: () => void;
 }) {
   const name = player?.displayName || 'أنت';
@@ -703,7 +717,10 @@ function SelfCrownPortrait({
 
   const content = (
     <>
-      <div className="relative h-[84px] w-[78px]">
+      <div
+        className="relative h-[84px] w-[78px]"
+        data-throw-target-uid={player?.uid}
+      >
         {(isSpeaking || isActiveTurn) && (
           <span
             aria-hidden="true"
@@ -767,6 +784,11 @@ function SelfCrownPortrait({
             className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
           />
         )}
+        <PinnedThrowBadge
+          pinned={pinnedThrow}
+          size="md"
+          className="-right-2.5 top-[56%] -translate-y-1/2"
+        />
 
         <span
           aria-label={isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
@@ -828,6 +850,7 @@ export function UnoRoom({
   agoraHasActiveSpeaker = false,
   activeSpeakerUids = [],
   mutedUids = [],
+  pinnedThrowsByUid = {},
   onToggleMic,
   onOpenGifts,
   onSelectPlayer,
@@ -1634,6 +1657,7 @@ export function UnoRoom({
                       timerSeconds={turnSecondsLeft}
                       timerProgress={turnProgress}
                       slotIndex={slotIndex}
+                      pinnedThrow={pinnedThrowsByUid[player.uid] ?? null}
                       onSelect={onSelectPlayer ? () => onSelectPlayer(player) : undefined}
                     />
                   </div>
@@ -1814,6 +1838,9 @@ export function UnoRoom({
               timerProgress={turnProgress}
               avatarFrameId={currentUser.equippedAvatarFrame}
               strictFrame
+              pinnedThrow={
+                seats.bottom?.uid ? pinnedThrowsByUid[seats.bottom.uid] ?? null : null
+              }
               onSelect={
                 onSelectPlayer && seats.bottom
                   ? () => onSelectPlayer(seats.bottom!)

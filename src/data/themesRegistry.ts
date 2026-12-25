@@ -147,6 +147,47 @@ export const ROOM_THEMES_CATALOG: RoomThemeItem[] = [
     isAnimated: true,
     animatedVariant: 'emerald_mist',
   },
+  // Fantasy Animal Wallpapers (usable in both voice rooms and chats)
+  {
+    id: 'theme_fantasy_phoenix',
+    name: 'عنقاء النجوم الذهبية',
+    category: 'gallery',
+    price: 0,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 50% 15%, rgba(245,158,11,0.36), rgba(109,40,217,0.28) 52%, #070412 96%)',
+    imageUrl: '/src/assets/images/fantasy_phoenix_night_1798227507421.jpg',
+    accentHex: '#FBBF24',
+  },
+  {
+    id: 'theme_fantasy_moon_wolf',
+    name: 'ذئب القمر الفضي',
+    category: 'premium',
+    price: 2200,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 50% 12%, rgba(167,139,250,0.34), rgba(30,27,75,0.34) 55%, #060412 96%)',
+    imageUrl: '/src/assets/images/fantasy_moon_wolf_1798227506561.jpg',
+    accentHex: '#C4B5FD',
+  },
+  {
+    id: 'theme_fantasy_peacock',
+    name: 'طاووس الزمرد الملكي',
+    category: 'premium',
+    price: 3000,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 50% 10%, rgba(45,212,191,0.30), rgba(59,130,246,0.26) 52%, #040914 96%)',
+    imageUrl: '/src/assets/images/fantasy_royal_peacock_1798227506517.jpg',
+    accentHex: '#2DD4BF',
+  },
+  {
+    id: 'theme_fantasy_dragon',
+    name: 'تنين المجرة البنفسجي',
+    category: 'customize',
+    price: 4500,
+    gradientCss:
+      'radial-gradient(ellipse 85% 55% at 50% 10%, rgba(192,132,252,0.36), rgba(245,158,11,0.20) 52%, #070312 96%)',
+    imageUrl: '/src/assets/images/fantasy_cosmic_dragon_1798227508667.jpg',
+    accentHex: '#E879F9',
+  },
 ];
 
 export const VIP_PACKAGES: VipPackage[] = [

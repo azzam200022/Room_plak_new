@@ -9,6 +9,10 @@ import type {
   CosmeticItem,
   DirectMessage,
   DominoMatchMode,
+  FeedComment,
+  FeedMediaKind,
+  FeedPost,
+  FeedStory,
   FriendshipRecord,
   GameChatMessage,
   GiftEvent,
@@ -31,6 +35,7 @@ import type {
   RoomLanguage,
   RoomMemberInfo,
   RoomMessage,
+  RoomPkBattleEvent,
   RoomPrivacy,
   RoomThemeItem,
   RoomWheelEvent,
@@ -183,6 +188,8 @@ export interface PersistedStore {
   deletedCosmeticIds?: string[];
   deletedThemeIds?: string[];
   recentOpponentsByUser?: Record<string, RecentOpponent[]>;
+  feedPosts?: FeedPost[];
+  feedStories?: FeedStory[];
 }
 
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -219,32 +226,16 @@ function verifyPasswordHash(password: string, storedHash: string): boolean {
 
 function createSeedStore(): PersistedStore {
   const guest = createDefaultGuestUser();
-  const adminAccount: UserProfile = {
-    uid: 'admin_zzam',
-    displayName: 'إدارة صَوتنا',
-    handle: 'sawtna.admin',
-    avatarUrl: COMMUNITY_USERS[0].avatarUrl,
-    bio: 'المشرف العام لمنصة صَوتنا الصوتية',
-    coins: 95000,
-    totalGiftsSent: 15000,
-    totalGiftsReceived: 22000,
-    level: 50,
-    vipTier: 'royal',
-    isAdmin: true,
-    isPrimaryOwner: true,
-    hasUnlimitedCoins: true,
-    ownedThemes: ROOM_THEMES_CATALOG.map((t) => t.id),
-    favoriteRoomIds: ['room_oud_night'],
-    isOnline: true,
-  };
 
   const users: Record<string, UserProfile> = {
     [guest.uid]: guest,
-    [adminAccount.uid]: adminAccount,
   };
   for (const u of COMMUNITY_USERS) {
     users[u.uid] = {
       ...u,
+      isAdmin: false,
+      isPrimaryOwner: false,
+      hasUnlimitedCoins: false,
       ownedThemes: ['theme_royal_spotlight', 'theme_velvet_oud', 'theme_violet_aurora'],
       favoriteRoomIds: [],
     };
@@ -258,9 +249,7 @@ function createSeedStore(): PersistedStore {
   return {
     primaryOwnerEmail: DEFAULT_PRIMARY_OWNER_EMAIL,
     users,
-    userEmails: {
-      [adminAccount.uid]: DEFAULT_PRIMARY_OWNER_EMAIL,
-    },
+    userEmails: {},
     rooms,
     roomPasswordHashes: {
       room_vip_private_club: hashPassword('1234'),
@@ -295,8 +284,8 @@ function createSeedStore(): PersistedStore {
     auditLogs: [
       {
         id: 'audit_seed_1',
-        actorUid: adminAccount.uid,
-        actorName: adminAccount.displayName,
+        actorUid: 'system',
+        actorName: 'نظام صَوتنا',
         action: 'تأسيس المنصة',
         target: 'نظام الغرف والألعاب صَوتنا',
         createdAt: Date.now() - 1000 * 60 * 120,
@@ -313,6 +302,8 @@ function createSeedStore(): PersistedStore {
     userCredentials: {},
     deletedRoomIds: [],
     deletedGiftIds: [],
+    feedPosts: [],
+    feedStories: [],
   };
 }
 
@@ -393,27 +384,28 @@ class SawtnaStore {
     ADMIN_EMAILS.clear();
     ADMIN_EMAILS.add(parsed.primaryOwnerEmail);
     parsed.userEmails = parsed.userEmails ?? {};
-    if (
-      parsed.primaryOwnerEmail === DEFAULT_PRIMARY_OWNER_EMAIL &&
-      parsed.users['admin_zzam'] &&
-      !parsed.userEmails['admin_zzam']
-    ) {
-      parsed.userEmails['admin_zzam'] = DEFAULT_PRIMARY_OWNER_EMAIL;
+    // Remove duplicate seeded placeholder admin account so ONLY the real owner email account is admin
+    if (parsed.users['admin_zzam']) {
+      delete parsed.users['admin_zzam'];
     }
-    for (const [uid, email] of Object.entries(parsed.userEmails)) {
-      const isOwner = email.toLowerCase() === parsed.primaryOwnerEmail;
-      if (parsed.users[uid]) {
-        if (isOwner) {
-          parsed.users[uid].isAdmin = true;
-          parsed.users[uid].isPrimaryOwner = true;
-          parsed.users[uid].hasUnlimitedCoins = true;
-          parsed.users[uid].vipTier = 'royal';
-          parsed.users[uid].isBanned = false;
-          parsed.users[uid].ownedThemes = ROOM_THEMES_CATALOG.map((t) => t.id);
-        } else {
-          parsed.users[uid].isPrimaryOwner = false;
-          parsed.users[uid].hasUnlimitedCoins = false;
-        }
+    if (parsed.userEmails['admin_zzam']) {
+      delete parsed.userEmails['admin_zzam'];
+    }
+    for (const [uid, u] of Object.entries(parsed.users)) {
+      const email = (parsed.userEmails[uid] || u.email || '').trim().toLowerCase();
+      const isOwner = Boolean(email) && email === parsed.primaryOwnerEmail;
+      if (isOwner) {
+        u.isAdmin = true;
+        u.isPrimaryOwner = true;
+        u.hasUnlimitedCoins = true;
+        u.vipTier = 'royal';
+        u.isBanned = false;
+        u.userCode = '1';
+        u.ownedThemes = ROOM_THEMES_CATALOG.map((t) => t.id);
+      } else {
+        u.isAdmin = false;
+        u.isPrimaryOwner = false;
+        u.hasUnlimitedCoins = false;
       }
     }
     for (const id of Object.keys(parsed.rooms)) {
@@ -450,11 +442,19 @@ class SawtnaStore {
     parsed.deletedCosmeticIds = parsed.deletedCosmeticIds ?? [];
     parsed.deletedThemeIds = parsed.deletedThemeIds ?? [];
     parsed.recentOpponentsByUser = parsed.recentOpponentsByUser ?? {};
+    parsed.feedPosts = Array.isArray(parsed.feedPosts) ? parsed.feedPosts : [];
+    parsed.feedStories = Array.isArray(parsed.feedStories) ? parsed.feedStories : [];
 
-    // Ensure every user has a unique 6-digit userCode starting at 100001
+    // Reserve referral ID '1' exclusively for the primary owner (zzam8160@gmail.com)
     let maxCode = 100000;
-    const usedCodes = new Set<string>();
+    const usedCodes = new Set<string>(['1']);
     for (const u of Object.values(parsed.users)) {
+      const uEmail = (parsed.userEmails?.[u.uid] || u.email || '').trim().toLowerCase();
+      const isPrimary = Boolean(uEmail) && uEmail === parsed.primaryOwnerEmail;
+      if (isPrimary) {
+        u.userCode = '1';
+        continue;
+      }
       const n = Number(u.userCode);
       if (Number.isInteger(n) && n >= 100001 && !usedCodes.has(String(n))) {
         usedCodes.add(String(n));
@@ -753,16 +753,17 @@ class SawtnaStore {
 
   isAppAdmin(uid: string): boolean {
     const u = this.data.users[uid];
-    const email = (this.data.userEmails[uid] ?? '').toLowerCase();
+    if (!u || u.isBanned) return false;
+    const email = (this.data.userEmails[uid] ?? u.email ?? '').trim().toLowerCase();
     const primaryEmail = this.getPrimaryOwnerEmail();
-    return Boolean(!u?.isBanned && (u?.isAdmin || email === primaryEmail));
+    return Boolean(email) && email === primaryEmail;
   }
 
   private isPrimaryAdmin(uid: string): boolean {
+    const u = this.data.users[uid];
     const primaryEmail = this.getPrimaryOwnerEmail();
-    const email = (this.data.userEmails[uid] ?? '').toLowerCase();
-    if (email && email === primaryEmail) return true;
-    return uid === 'admin_zzam' && primaryEmail === DEFAULT_PRIMARY_OWNER_EMAIL;
+    const email = (this.data.userEmails[uid] ?? u?.email ?? '').trim().toLowerCase();
+    return Boolean(email) && email === primaryEmail;
   }
 
   isTrialDemoUser(uid: string): boolean {
@@ -796,7 +797,9 @@ class SawtnaStore {
   }
 
   private decorateUser(user: UserProfile): UserProfile {
-    if (!user.userCode) {
+    if (this.isPrimaryAdmin(user.uid)) {
+      user.userCode = '1';
+    } else if (!user.userCode || user.userCode === '1') {
       user.userCode = this.allocateNextUserCode();
     }
     const now = Date.now();
@@ -1019,20 +1022,11 @@ class SawtnaStore {
   private resolveAppAdminUid(): string {
     const primaryEmail = this.getPrimaryOwnerEmail();
     for (const [uid, email] of Object.entries(this.data.userEmails)) {
-      if (uid !== 'admin_zzam' && email.toLowerCase() === primaryEmail && this.data.users[uid]) {
-        return uid;
-      }
-    }
-    if (primaryEmail === DEFAULT_PRIMARY_OWNER_EMAIL && this.data.users['admin_zzam']) {
-      return 'admin_zzam';
-    }
-    for (const [uid, email] of Object.entries(this.data.userEmails)) {
       if (email.toLowerCase() === primaryEmail && this.data.users[uid]) {
         return uid;
       }
     }
-    const anyAdmin = Object.values(this.data.users).find((u) => u.isAdmin);
-    return anyAdmin?.uid ?? 'admin_zzam';
+    return '';
   }
 
   private pushAudit(actorUid: string, action: string, target: string): void {
@@ -1182,10 +1176,8 @@ class SawtnaStore {
     const existing = this.data.users[uid];
     const primaryEmail = this.getPrimaryOwnerEmail();
     const resolvedEmail = (input.email || this.data.userEmails[uid] || '').toLowerCase();
-    const isPrimaryOwner =
-      resolvedEmail === primaryEmail ||
-      (uid === 'admin_zzam' && primaryEmail === DEFAULT_PRIMARY_OWNER_EMAIL);
-    const isAdmin = Boolean(existing?.isAdmin) || isPrimaryOwner;
+    const isPrimaryOwner = Boolean(resolvedEmail) && resolvedEmail === primaryEmail;
+    const isAdmin = isPrimaryOwner;
 
     if (existing) {
       const updated: UserProfile = {
@@ -1209,7 +1201,7 @@ class SawtnaStore {
 
     const created: UserProfile = {
       uid,
-      userCode: this.allocateNextUserCode(),
+      userCode: isPrimaryOwner ? '1' : this.allocateNextUserCode(),
       displayName: (input.displayName || 'عضو صَوتنا').trim().slice(0, 50),
       handle: (input.handle || `user_${uid.slice(0, 6)}`).replace(/[^a-zA-Z0-9_.]/g, '').slice(0, 32) || 'sawtna.user',
       avatarUrl: (input.avatarUrl || '').slice(0, 500),
@@ -1350,6 +1342,106 @@ class SawtnaStore {
     existing.isOnline = true;
     this.scheduleSave();
     return { ok: true, user: this.decorateUser(existing) };
+  }
+
+  switchUserEmail(
+    uid: string,
+    input: { newEmail: string; currentPassword?: string }
+  ): { ok: boolean; status?: number; user?: UserProfile; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, status: 404, error: 'الحساب غير موجود.' };
+    if (user.isBanned) return { ok: false, status: 403, error: 'الحساب مقيد حالياً.' };
+
+    const newEmail = String(input.newEmail || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail) || newEmail.length > 160) {
+      return { ok: false, status: 400, error: 'يرجى إدخال بريد إلكتروني صحيح.' };
+    }
+
+    const oldEmail = (this.data.userEmails[uid] || user.email || '').trim().toLowerCase();
+    if (oldEmail && oldEmail === newEmail) {
+      return { ok: false, status: 400, error: 'هذا البريد الإلكتروني مرتبط بحسابك بالفعل.' };
+    }
+
+    const usedByOther =
+      Object.entries(this.data.userEmails).some(
+        ([otherUid, e]) => otherUid !== uid && e.trim().toLowerCase() === newEmail
+      ) ||
+      Boolean(this.data.userCredentials?.[newEmail] && this.data.userCredentials[newEmail].uid !== uid);
+    if (usedByOther) {
+      return { ok: false, status: 409, error: 'هذا البريد الإلكتروني مستخدم في حساب آخر.' };
+    }
+
+    const creds = this.data.userCredentials ?? {};
+    const existingCred = oldEmail ? creds[oldEmail] : undefined;
+    if (existingCred) {
+      const provided = String(input.currentPassword || '');
+      if (!provided || !verifyPasswordHash(provided, existingCred.passwordHash)) {
+        return { ok: false, status: 401, error: 'كلمة المرور الحالية غير صحيحة لتأكيد تبديل البريد.' };
+      }
+      delete creds[oldEmail];
+      creds[newEmail] = { ...existingCred, email: newEmail };
+      this.data.userCredentials = creds;
+    }
+
+    const wasPrimaryOwner = this.isPrimaryAdmin(uid);
+    this.data.userEmails[uid] = newEmail;
+    user.email = newEmail;
+
+    // Transfer primary admin ownership seamlessly when the owner switches their Gmail
+    if (wasPrimaryOwner) {
+      this.data.primaryOwnerEmail = newEmail;
+      ADMIN_EMAILS.clear();
+      ADMIN_EMAILS.add(newEmail);
+      user.isAdmin = true;
+      user.isPrimaryOwner = true;
+      user.hasUnlimitedCoins = true;
+      user.userCode = '1';
+      this.pushAudit(uid, 'تبديل بريد المالك الرئيسي', `${oldEmail || 'غير محدد'} → ${newEmail}`);
+    }
+
+    this.persistNow();
+    return { ok: true, user: this.decorateUser(user) };
+  }
+
+  changeUserPassword(
+    uid: string,
+    input: { currentPassword?: string; newPassword: string }
+  ): { ok: boolean; status?: number; user?: UserProfile; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, status: 404, error: 'الحساب غير موجود.' };
+    if (user.isBanned) return { ok: false, status: 403, error: 'الحساب مقيد حالياً.' };
+
+    const email = (this.data.userEmails[uid] || user.email || '').trim().toLowerCase();
+    if (!email) {
+      return { ok: false, status: 400, error: 'يرجى ربط بريد إلكتروني بحسابك أولاً.' };
+    }
+
+    const newPassword = String(input.newPassword || '');
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return { ok: false, status: 400, error: 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.' };
+    }
+
+    const creds = this.data.userCredentials ?? {};
+    const existingCred = creds[email];
+    if (existingCred) {
+      const provided = String(input.currentPassword || '');
+      if (!provided || !verifyPasswordHash(provided, existingCred.passwordHash)) {
+        return { ok: false, status: 401, error: 'كلمة المرور الحالية غير صحيحة.' };
+      }
+    }
+
+    this.data.userCredentials = {
+      ...creds,
+      [email]: {
+        uid,
+        email,
+        passwordHash: hashPassword(newPassword),
+        createdAt: existingCred?.createdAt ?? Date.now(),
+      },
+    };
+    this.pushAudit(uid, existingCred ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور جديدة', email);
+    this.persistNow();
+    return { ok: true, user: this.decorateUser(user) };
   }
 
   getBootstrap(uid: string) {
@@ -1856,6 +1948,7 @@ class SawtnaStore {
       senderAvatar: user.avatarUrl,
       senderLevel: user.level,
       senderVipTier: isOwnerAccount ? 'royal' : (user.vipTier || 'none'),
+      senderEntryBanner: user.equippedEntryBanner,
       isPrimaryOwner: isOwnerAccount,
       text: `انضم ${user.displayName} إلى الغرفة`,
       type: 'join',
@@ -2549,7 +2642,6 @@ class SawtnaStore {
           this.isAppAdmin(actorUid)
         ) {
           room.backgroundId = theme.id;
-          room.coverImage = theme.imageUrl;
         }
       }
     }
@@ -2561,8 +2653,7 @@ class SawtnaStore {
       if (coverCheck.value) {
         room.coverImage = coverCheck.value;
       } else {
-        const theme = ROOM_THEMES_CATALOG.find((t) => t.id === room.backgroundId) ?? ROOM_THEMES_CATALOG[0];
-        room.coverImage = theme.imageUrl;
+        room.coverImage = undefined;
       }
     }
     let systemMessage: RoomMessage | undefined;
@@ -2968,6 +3059,7 @@ class SawtnaStore {
     walletTransactions?: WalletTransaction[];
     notifications?: AppNotification[];
     creditedUsers?: UserProfile[];
+    updatedEvent?: RoomEventState;
     deductedAmount?: number;
     remainingCoins?: number;
   } {
@@ -3160,6 +3252,22 @@ class SawtnaStore {
         createdMsgs.push(gmsg);
       }
 
+      if (room && perRecipientCost > 0) {
+        const activeEv = this.data.activeEventByRoom?.[room.id];
+        if (activeEv && activeEv.type === 'pk' && activeEv.status === 'playing') {
+          const nowTs = Date.now();
+          if (nowTs < activeEv.endsAt) {
+            if (activeEv.competitorA.uid === target.uid) {
+              activeEv.competitorA.score += perRecipientCost;
+              activeEv.updatedAt = nowTs;
+            } else if (activeEv.competitorB.uid === target.uid) {
+              activeEv.competitorB.score += perRecipientCost;
+              activeEv.updatedAt = nowTs;
+            }
+          }
+        }
+      }
+
       if (effectiveGameId && this.data.gamesById[effectiveGameId]) {
         const gameSplitText = isRoomOwnerPresent
           ? `تقسيم ÷3: مستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
@@ -3234,6 +3342,19 @@ class SawtnaStore {
       .filter((u): u is UserProfile => Boolean(u))
       .map((u) => this.decorateUser(u));
 
+    let updatedEvent: RoomEventState | undefined;
+    if (room) {
+      const ev = this.data.activeEventByRoom?.[room.id];
+      if (ev && ev.type === 'pk' && ev.status === 'playing') {
+        const touchesCompetitor = targets.some(
+          (t) => t.uid === ev.competitorA.uid || t.uid === ev.competitorB.uid
+        );
+        if (touchesCompetitor) {
+          updatedEvent = this.sanitizeRoomEvent(ev);
+        }
+      }
+    }
+
     this.data.giftEvents = this.data.giftEvents.slice(0, 300);
     this.persistNow();
     return {
@@ -3247,6 +3368,7 @@ class SawtnaStore {
       walletTransactions: this.data.walletTransactionsByUser[sender.uid] ?? senderTxs,
       notifications,
       creditedUsers,
+      updatedEvent,
       deductedAmount,
       remainingCoins: sender.coins,
     };
@@ -3328,7 +3450,6 @@ class SawtnaStore {
       const room = this.data.rooms[roomId];
       if (room && this.hasRoomPerm(room, uid, 'edit_room')) {
         room.backgroundId = theme.id;
-        room.coverImage = theme.imageUrl;
         updatedRoom = this.decorateRoom(room);
       }
     }
@@ -3456,6 +3577,7 @@ class SawtnaStore {
     else if (item.category === 'verify_badge') user.equippedVerifyBadge = item.id;
     else if (item.category === 'chat_frame') user.equippedChatFrame = item.id;
     else if (item.category === 'chat_wallpaper') user.equippedChatWallpaper = item.id;
+    else if (item.category === 'entry_banner') user.equippedEntryBanner = item.id;
 
     this.persistNow();
     return {
@@ -3469,7 +3591,7 @@ class SawtnaStore {
 
   equipCosmetic(
     uid: string,
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
     itemId: string
   ): { ok: boolean; user?: UserProfile; error?: string } {
     const user = this.data.users[uid];
@@ -3478,14 +3600,29 @@ class SawtnaStore {
 
     const cleanId = String(itemId || '').trim();
     if (cleanId) {
-      const item = this.findLiveCosmetic(cleanId);
-      if (!item || item.category !== category) {
-        return { ok: false, error: 'العنصر غير صالح لهذا القسم.' };
-      }
       const isUnlimitedOwner = this.isPrimaryAdmin(uid);
-      const owned = user.ownedCosmetics ?? [];
-      if (!isUnlimitedOwner && !owned.includes(cleanId)) {
-        return { ok: false, error: 'يجب شراء هذا العنصر أولاً قبل تفعيله.' };
+      const item = this.findLiveCosmetic(cleanId);
+      if (item && item.category === category) {
+        const owned = user.ownedCosmetics ?? [];
+        if (!isUnlimitedOwner && item.price > 0 && !owned.includes(cleanId)) {
+          return { ok: false, error: 'يجب شراء هذا العنصر أولاً قبل تفعيله.' };
+        }
+      } else if (category === 'chat_wallpaper') {
+        const theme = this.getStoreThemesCatalog(false).find((t) => t.id === cleanId);
+        if (!theme) {
+          return { ok: false, error: 'الخلفية غير صالحة أو غير متاحة.' };
+        }
+        const ownedThemes = user.ownedThemes ?? [];
+        const canUseTheme =
+          theme.price === 0 ||
+          user.vipTier === 'royal' ||
+          isUnlimitedOwner ||
+          ownedThemes.includes(cleanId);
+        if (!canUseTheme) {
+          return { ok: false, error: 'يجب امتلاك هذه الخلفية أولاً قبل استخدامها في الدردشة.' };
+        }
+      } else {
+        return { ok: false, error: 'العنصر غير صالح لهذا القسم.' };
       }
     }
 
@@ -3493,6 +3630,7 @@ class SawtnaStore {
     else if (category === 'verify_badge') user.equippedVerifyBadge = cleanId || undefined;
     else if (category === 'chat_frame') user.equippedChatFrame = cleanId || undefined;
     else if (category === 'chat_wallpaper') user.equippedChatWallpaper = cleanId || undefined;
+    else if (category === 'entry_banner') user.equippedEntryBanner = cleanId || undefined;
 
     this.persistNow();
     return { ok: true, user: this.decorateUser(user) };
@@ -4499,6 +4637,7 @@ class SawtnaStore {
       'verify_badge',
       'chat_frame',
       'chat_wallpaper',
+      'entry_banner',
       'sticker_pack',
     ]);
     if (!validCategories.has(payload.category)) {
@@ -5338,6 +5477,19 @@ class SawtnaStore {
           : { winningBoxIndex: undefined }),
       };
     }
+    if (ev.type === 'pk') {
+      return {
+        ...ev,
+        competitorA: {
+          ...ev.competitorA,
+          avatarFrame: this.data.users[ev.competitorA.uid]?.equippedAvatarFrame ?? ev.competitorA.avatarFrame,
+        },
+        competitorB: {
+          ...ev.competitorB,
+          avatarFrame: this.data.users[ev.competitorB.uid]?.equippedAvatarFrame ?? ev.competitorB.avatarFrame,
+        },
+      };
+    }
     return {
       ...ev,
       participants: ev.participants.map((p) => ({
@@ -5357,7 +5509,55 @@ class SawtnaStore {
 
   getActiveEventForRoom(roomId: string): RoomEventState | null {
     const ev = this.data.activeEventByRoom?.[roomId];
-    return ev ? this.sanitizeRoomEvent(ev) : null;
+    if (!ev) return null;
+    if (ev.type === 'pk' && ev.status === 'playing' && Date.now() >= ev.endsAt) {
+      this.finishPkBattleEvent(roomId);
+      const finished = this.data.activeEventByRoom?.[roomId];
+      return finished ? this.sanitizeRoomEvent(finished) : null;
+    }
+    return this.sanitizeRoomEvent(ev);
+  }
+
+  finishPkBattleEvent(roomId: string): {
+    ok: boolean;
+    event?: RoomEventState;
+    roomMessage?: RoomMessage;
+  } {
+    const ev = this.data.activeEventByRoom?.[roomId];
+    if (!ev || ev.type !== 'pk' || ev.status === 'finished') {
+      return { ok: false };
+    }
+    const now = Date.now();
+    ev.status = 'finished';
+    ev.finishedAt = now;
+    ev.updatedAt = now;
+
+    let resultText = '';
+    if (ev.competitorA.score > ev.competitorB.score) {
+      ev.winnerUid = ev.competitorA.uid;
+      ev.winnerName = ev.competitorA.displayName;
+      ev.isTie = false;
+      resultText = `انتهت منافسة الهدايا! الفائز هو ${ev.competitorA.displayName} (${ev.competitorA.score.toLocaleString('en-US')} مقابل ${ev.competitorB.score.toLocaleString('en-US')} نقطة) 🏆`;
+    } else if (ev.competitorB.score > ev.competitorA.score) {
+      ev.winnerUid = ev.competitorB.uid;
+      ev.winnerName = ev.competitorB.displayName;
+      ev.isTie = false;
+      resultText = `انتهت منافسة الهدايا! الفائز هو ${ev.competitorB.displayName} (${ev.competitorB.score.toLocaleString('en-US')} مقابل ${ev.competitorA.score.toLocaleString('en-US')} نقطة) 🏆`;
+    } else {
+      ev.isTie = true;
+      ev.winnerUid = undefined;
+      ev.winnerName = undefined;
+      resultText = `انتهت منافسة الهدايا بالتعادل بين ${ev.competitorA.displayName} و ${ev.competitorB.displayName} (${ev.competitorA.score.toLocaleString('en-US')} نقطة لكل منهما)!`;
+    }
+
+    const roomMessage = this.appendRoomMessage(roomId, {
+      senderId: 'system',
+      senderName: 'منافسة الهدايا',
+      text: resultText,
+      type: 'system',
+    });
+    this.scheduleSave();
+    return { ok: true, event: this.sanitizeRoomEvent(ev), roomMessage };
   }
 
   createRoomEvent(
@@ -5372,6 +5572,8 @@ class SawtnaStore {
       totalBoxes?: number;
       giftId?: string;
       recipientUid?: string;
+      competitorAUid?: string;
+      competitorBUid?: string;
     }
   ): {
     ok: boolean;
@@ -5588,6 +5790,59 @@ class SawtnaStore {
         senderId: 'system',
         senderName: 'فعالية الغرفة',
         text: `بدأ ${actor.displayName} فعالية الصناديق (${totalBoxes} صندوقاً) وتخفي داخل أحدها هدية «${gift.name}»!`,
+        type: 'system',
+      });
+      this.scheduleSave();
+      return { ok: true, event: this.sanitizeRoomEvent(ev), roomMessage, syncedUids };
+    }
+
+    if (payload.type === 'pk') {
+      const uidA = String(payload.competitorAUid || '').trim();
+      const uidB = String(payload.competitorBUid || '').trim();
+      if (!uidA || !uidB || uidA === uidB) {
+        return { ok: false, error: 'يرجى اختيار عضوين مختلفين لبدء المنافسة.' };
+      }
+      const resolveCompetitor = (targetUid: string) => {
+        const user = this.data.users[targetUid];
+        const seat = room.seats.find((s) => s.occupiedByUid === targetUid);
+        const listener = room.listeners.find((l) => l.uid === targetUid);
+        const member = room.members?.find((m) => m.uid === targetUid);
+        const name = user?.displayName || seat?.displayName || listener?.displayName || member?.displayName;
+        if (!name) return null;
+        return {
+          uid: targetUid,
+          displayName: name,
+          avatarUrl: user?.avatarUrl || seat?.avatarUrl || listener?.avatarUrl || member?.avatarUrl || '',
+          avatarFrame: user?.equippedAvatarFrame || seat?.avatarFrame || member?.avatarFrame,
+          score: 0,
+        };
+      };
+      const compA = resolveCompetitor(uidA);
+      const compB = resolveCompetitor(uidB);
+      if (!compA || !compB) {
+        return { ok: false, error: 'يجب اختيار عضوين موجودين داخل الغرفة.' };
+      }
+      const durationSeconds = 120;
+      const ev: RoomPkBattleEvent = {
+        type: 'pk',
+        id: `ev_pk_${now}_${randomBytes(3).toString('hex')}`,
+        roomId,
+        hostUid: actor.uid,
+        hostName: actor.displayName,
+        status: 'playing',
+        durationSeconds,
+        startedAt: now,
+        endsAt: now + durationSeconds * 1000,
+        competitorA: compA,
+        competitorB: compB,
+        createdAt: now,
+        updatedAt: now,
+      };
+      events[roomId] = ev;
+      const roomMessage = this.appendRoomMessage(roomId, {
+        senderId: 'system',
+        senderName: 'منافسة الهدايا',
+        text: `بدأت جولة منافسة الهدايا (دقيقتان) بين ${compA.displayName} و ${compB.displayName}! أكثر شخص يجمع نقاط من الهدايا يفوز 🏆`,
         type: 'system',
       });
       this.scheduleSave();
@@ -6149,6 +6404,353 @@ class SawtnaStore {
     room.customSounds = current.filter((s) => s.id !== soundId);
     this.scheduleSave();
     return { ok: true, removed: target, room: this.getRoom(roomId) };
+  }
+
+  /* ==================== SOCIAL FEED, STORIES & FEED GIFTS ==================== */
+
+  private enrichFeedComment(comment: FeedComment): FeedComment {
+    const author = this.data.users[comment.authorUid];
+    if (!author) return comment;
+    return {
+      ...comment,
+      authorName: author.displayName || comment.authorName,
+      authorAvatar: author.avatarUrl || comment.authorAvatar,
+      authorFrame: resolveEffectiveAvatarFrame(author),
+      authorVerifyBadge: author.equippedVerifyBadge,
+      authorIsPrimaryOwner: this.isPrimaryAdmin(author.uid),
+    };
+  }
+
+  private enrichFeedPost(post: FeedPost, viewerUid?: string): FeedPost {
+    const author = this.data.users[post.authorUid];
+    const likeUids = Array.isArray(post.likeUids) ? post.likeUids : [];
+    const comments = Array.isArray(post.comments)
+      ? post.comments.map((c) => this.enrichFeedComment(c))
+      : [];
+    return {
+      ...post,
+      authorName: author?.displayName || post.authorName,
+      authorAvatar: author?.avatarUrl || post.authorAvatar,
+      authorFrame: author ? resolveEffectiveAvatarFrame(author) : post.authorFrame,
+      authorVerifyBadge: author?.equippedVerifyBadge ?? post.authorVerifyBadge,
+      authorIsPrimaryOwner: this.isPrimaryAdmin(post.authorUid),
+      likeUids,
+      likesCount: likeUids.length,
+      likedByMe: viewerUid ? likeUids.includes(viewerUid) : false,
+      comments,
+      giftsTotal: Number(post.giftsTotal) || 0,
+      giftsCount: Number(post.giftsCount) || 0,
+    };
+  }
+
+  private enrichFeedStory(story: FeedStory): FeedStory {
+    const author = this.data.users[story.authorUid];
+    return {
+      ...story,
+      authorName: author?.displayName || story.authorName,
+      authorAvatar: author?.avatarUrl || story.authorAvatar,
+      authorFrame: author ? resolveEffectiveAvatarFrame(author) : story.authorFrame,
+      authorVerifyBadge: author?.equippedVerifyBadge ?? story.authorVerifyBadge,
+      authorIsPrimaryOwner: this.isPrimaryAdmin(story.authorUid),
+    };
+  }
+
+  private isSafeFeedMediaUrl(url: string): boolean {
+    const clean = String(url || '').trim();
+    return clean.startsWith('/uploads/feed/') && !clean.includes('..');
+  }
+
+  getFeedSnapshot(viewerUid: string): { posts: FeedPost[]; stories: FeedStory[] } {
+    const now = Date.now();
+    const rawStories = Array.isArray(this.data.feedStories) ? this.data.feedStories : [];
+    const activeStories = rawStories.filter((s) => s.expiresAt > now);
+    if (activeStories.length !== rawStories.length) {
+      this.data.feedStories = activeStories;
+      this.scheduleSave();
+    }
+    const rawPosts = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    return {
+      posts: rawPosts
+        .slice()
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 120)
+        .map((p) => this.enrichFeedPost(p, viewerUid)),
+      stories: activeStories
+        .slice()
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 80)
+        .map((s) => this.enrichFeedStory(s)),
+    };
+  }
+
+  createFeedPost(
+    uid: string,
+    payload: { mediaKind: FeedMediaKind; mediaUrl: string; caption?: string }
+  ): { ok: boolean; post?: FeedPost; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) {
+      return { ok: false, error: 'حسابك غير مصرح له بالنشر.' };
+    }
+    if (!this.isSafeFeedMediaUrl(payload.mediaUrl)) {
+      return { ok: false, error: 'رابط الملف غير صالح. يرجى رفع صورة أو فيديو من جهازك.' };
+    }
+    const mediaKind: FeedMediaKind =
+      payload.mediaKind === 'reel' || payload.mediaKind === 'video' ? payload.mediaKind : 'image';
+    const caption = String(payload.caption || '').trim().slice(0, 600);
+    const post: FeedPost = {
+      id: `post_${Date.now()}_${randomBytes(3).toString('hex')}`,
+      authorUid: uid,
+      authorName: user.displayName,
+      authorAvatar: user.avatarUrl,
+      authorFrame: resolveEffectiveAvatarFrame(user),
+      authorVerifyBadge: user.equippedVerifyBadge,
+      authorIsPrimaryOwner: this.isPrimaryAdmin(uid),
+      mediaKind,
+      mediaUrl: payload.mediaUrl.trim(),
+      caption,
+      likeUids: [],
+      comments: [],
+      giftsTotal: 0,
+      giftsCount: 0,
+      createdAt: Date.now(),
+    };
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    this.data.feedPosts = [post, ...list].slice(0, 200);
+    this.scheduleSave();
+    return { ok: true, post: this.enrichFeedPost(post, uid) };
+  }
+
+  deleteFeedPost(
+    uid: string,
+    postId: string
+  ): { ok: boolean; deletedUrl?: string; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const target = list.find((p) => p.id === postId);
+    if (!target) return { ok: false, error: 'المنشور غير موجود.' };
+    if (target.authorUid !== uid && !user.isAdmin && !this.isPrimaryAdmin(uid)) {
+      return { ok: false, error: 'لا تملك صلاحية حذف هذا المنشور.' };
+    }
+    this.data.feedPosts = list.filter((p) => p.id !== postId);
+    this.scheduleSave();
+    return { ok: true, deletedUrl: target.mediaUrl };
+  }
+
+  toggleFeedPostLike(
+    uid: string,
+    postId: string
+  ): { ok: boolean; post?: FeedPost; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'غير مصرح لك بالتفاعل.' };
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const target = list.find((p) => p.id === postId);
+    if (!target) return { ok: false, error: 'المنشور غير موجود.' };
+    const likes = Array.isArray(target.likeUids) ? target.likeUids : [];
+    if (likes.includes(uid)) {
+      target.likeUids = likes.filter((id) => id !== uid);
+    } else {
+      target.likeUids = [...likes, uid];
+    }
+    this.scheduleSave();
+    return { ok: true, post: this.enrichFeedPost(target, uid) };
+  }
+
+  addFeedComment(
+    uid: string,
+    postId: string,
+    rawText: string
+  ): { ok: boolean; post?: FeedPost; comment?: FeedComment; notification?: AppNotification; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'حسابك غير مصرح له بالتعليق.' };
+    const text = String(rawText || '').trim().slice(0, 320);
+    if (!text) return { ok: false, error: 'يرجى كتابة نص التعليق.' };
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const target = list.find((p) => p.id === postId);
+    if (!target) return { ok: false, error: 'المنشور غير موجود.' };
+    const comment: FeedComment = {
+      id: `cmt_${Date.now()}_${randomBytes(3).toString('hex')}`,
+      authorUid: uid,
+      authorName: user.displayName,
+      authorAvatar: user.avatarUrl,
+      authorFrame: resolveEffectiveAvatarFrame(user),
+      authorVerifyBadge: user.equippedVerifyBadge,
+      authorIsPrimaryOwner: this.isPrimaryAdmin(uid),
+      text,
+      createdAt: Date.now(),
+    };
+    const comments = Array.isArray(target.comments) ? target.comments : [];
+    target.comments = [...comments, comment].slice(-200);
+    let notification: AppNotification | undefined;
+    if (target.authorUid !== uid && this.data.users[target.authorUid]) {
+      notification = this.pushNotification(target.authorUid, {
+        type: 'message',
+        title: `علّق ${user.displayName} على منشورك`,
+        body: text.slice(0, 90),
+        fromUid: uid,
+        fromName: user.displayName,
+      });
+    }
+    this.scheduleSave();
+    return { ok: true, post: this.enrichFeedPost(target, uid), comment, notification };
+  }
+
+  deleteFeedComment(
+    uid: string,
+    postId: string,
+    commentId: string
+  ): { ok: boolean; post?: FeedPost; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const target = list.find((p) => p.id === postId);
+    if (!target) return { ok: false, error: 'المنشور غير موجود.' };
+    const comments = Array.isArray(target.comments) ? target.comments : [];
+    const comment = comments.find((c) => c.id === commentId);
+    if (!comment) return { ok: false, error: 'التعليق غير موجود.' };
+    const canDelete =
+      comment.authorUid === uid ||
+      target.authorUid === uid ||
+      user.isAdmin ||
+      this.isPrimaryAdmin(uid);
+    if (!canDelete) return { ok: false, error: 'لا تملك صلاحية حذف هذا التعليق.' };
+    target.comments = comments.filter((c) => c.id !== commentId);
+    this.scheduleSave();
+    return { ok: true, post: this.enrichFeedPost(target, uid) };
+  }
+
+  createFeedStory(
+    uid: string,
+    payload: { mediaKind: 'image' | 'video'; mediaUrl: string; caption?: string }
+  ): { ok: boolean; story?: FeedStory; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'حسابك غير مصرح له بنشر ستوري.' };
+    if (!this.isSafeFeedMediaUrl(payload.mediaUrl)) {
+      return { ok: false, error: 'رابط الملف غير صالح. يرجى رفع صورة أو فيديو من جهازك.' };
+    }
+    const now = Date.now();
+    const story: FeedStory = {
+      id: `story_${now}_${randomBytes(3).toString('hex')}`,
+      authorUid: uid,
+      authorName: user.displayName,
+      authorAvatar: user.avatarUrl,
+      authorFrame: resolveEffectiveAvatarFrame(user),
+      authorVerifyBadge: user.equippedVerifyBadge,
+      authorIsPrimaryOwner: this.isPrimaryAdmin(uid),
+      mediaKind: payload.mediaKind === 'video' ? 'video' : 'image',
+      mediaUrl: payload.mediaUrl.trim(),
+      caption: String(payload.caption || '').trim().slice(0, 180),
+      createdAt: now,
+      expiresAt: now + 24 * 60 * 60 * 1000,
+    };
+    const list = (Array.isArray(this.data.feedStories) ? this.data.feedStories : []).filter(
+      (s) => s.expiresAt > now
+    );
+    this.data.feedStories = [story, ...list].slice(0, 120);
+    this.scheduleSave();
+    return { ok: true, story: this.enrichFeedStory(story) };
+  }
+
+  deleteFeedStory(
+    uid: string,
+    storyId: string
+  ): { ok: boolean; deletedUrl?: string; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    const list = Array.isArray(this.data.feedStories) ? this.data.feedStories : [];
+    const target = list.find((s) => s.id === storyId);
+    if (!target) return { ok: false, error: 'الستوري غير موجود.' };
+    if (target.authorUid !== uid && !user.isAdmin && !this.isPrimaryAdmin(uid)) {
+      return { ok: false, error: 'لا تملك صلاحية حذف هذا الستوري.' };
+    }
+    this.data.feedStories = list.filter((s) => s.id !== storyId);
+    this.scheduleSave();
+    return { ok: true, deletedUrl: target.mediaUrl };
+  }
+
+  sendFeedGift(payload: {
+    senderUid: string;
+    recipientUid: string;
+    giftId: string;
+    quantity: number;
+    postId?: string;
+    storyId?: string;
+  }): {
+    ok: boolean;
+    sender?: UserProfile;
+    recipient?: UserProfile;
+    post?: FeedPost;
+    gift?: GiftItem;
+    totalCost?: number;
+    notification?: AppNotification;
+    error?: string;
+  } {
+    const sender = this.data.users[payload.senderUid];
+    if (!sender || sender.isBanned) return { ok: false, error: 'حسابك غير مصرح له بإرسال الهدايا.' };
+    const recipient = this.data.users[payload.recipientUid];
+    if (!recipient) return { ok: false, error: 'صاحب المنشور غير موجود.' };
+    if (sender.uid === recipient.uid) {
+      return { ok: false, error: 'لا يمكنك إرسال هدية لنفسك.' };
+    }
+    const gift = this.data.giftCatalog.find((g) => g.id === payload.giftId && g.enabled !== false);
+    if (!gift) return { ok: false, error: 'الهدية غير متاحة حالياً.' };
+    const qty = Math.max(1, Math.min(99, Math.floor(Number(payload.quantity) || 1)));
+    const totalCost = Math.max(1, Math.floor(gift.price) * qty);
+    const isUnlimited = this.isPrimaryAdmin(sender.uid) || Boolean(sender.hasUnlimitedCoins);
+    if (!isUnlimited && (Number(sender.coins) || 0) < totalCost) {
+      return { ok: false, error: 'رصيدك لا يكفي لإرسال هذه الهدية.' };
+    }
+
+    if (!isUnlimited) {
+      sender.coins = Math.max(0, (Number(sender.coins) || 0) - totalCost);
+    }
+    sender.totalGiftsSent = (Number(sender.totalGiftsSent) || 0) + totalCost;
+    recipient.coins = (Number(recipient.coins) || 0) + totalCost;
+    recipient.totalGiftsReceived = (Number(recipient.totalGiftsReceived) || 0) + totalCost;
+
+    const label = payload.storyId ? 'ستوري' : 'منشور';
+    this.appendWalletTx(sender.uid, {
+      kind: 'gift_sent',
+      title: `هدية ${gift.name} ×${qty} على ${label} ${recipient.displayName}`,
+      amount: -totalCost,
+      counterpartyName: recipient.displayName,
+    });
+    this.appendWalletTx(recipient.uid, {
+      kind: 'gift_received',
+      title: `استلمت هدية ${gift.name} ×${qty} على ${label}ك من ${sender.displayName}`,
+      amount: totalCost,
+      counterpartyName: sender.displayName,
+    });
+
+    let updatedPost: FeedPost | undefined;
+    if (payload.postId) {
+      const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+      const post = list.find((p) => p.id === payload.postId);
+      if (post) {
+        post.giftsTotal = (Number(post.giftsTotal) || 0) + totalCost;
+        post.giftsCount = (Number(post.giftsCount) || 0) + qty;
+        updatedPost = this.enrichFeedPost(post, sender.uid);
+      }
+    }
+
+    const notification = this.pushNotification(recipient.uid, {
+      type: 'gift',
+      title: `أرسل لك ${sender.displayName} هدية ${gift.name} ×${qty}!`,
+      body: `على ${label}ك بقيمة ${totalCost.toLocaleString('en-US')} عملة`,
+      fromUid: sender.uid,
+      fromName: sender.displayName,
+    });
+
+    this.scheduleSave();
+    return {
+      ok: true,
+      sender: { ...sender },
+      recipient: { ...recipient },
+      post: updatedPost,
+      gift,
+      totalCost,
+      notification,
+    };
   }
 }
 

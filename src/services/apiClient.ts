@@ -4,6 +4,10 @@ import type {
   CosmeticItem,
   DirectMessage,
   DominoMatchMode,
+  FeedComment,
+  FeedMediaKind,
+  FeedPost,
+  FeedStory,
   FriendshipRecord,
   GameChatMessage,
   GiftItem,
@@ -317,7 +321,7 @@ export function purchaseCosmeticApi(uid: string, itemId: string) {
 
 export function equipCosmeticApi(
   uid: string,
-  category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper',
+  category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
   itemId: string
 ) {
   return apiFetch<{
@@ -932,6 +936,8 @@ export function createRoomEventApi(
     totalBoxes?: number;
     giftId?: string;
     recipientUid?: string;
+    competitorAUid?: string;
+    competitorBUid?: string;
   }
 ): Promise<{ ok: true; event: RoomEventState }> {
   return apiFetch<{ ok: true; event: RoomEventState }>(
@@ -1004,4 +1010,146 @@ export function clearRoomEventApi(uid: string, roomId: string): Promise<{ ok: tr
   );
 }
 
+/* ==================== SOCIAL FEED, STORIES & FEED GIFTS ==================== */
 
+export async function uploadFeedMediaApi(
+  uid: string,
+  file: File
+): Promise<{ ok: true; url: string; kind: 'image' | 'video' }> {
+  const res = await fetch('/api/uploads/media', {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-sawtna-uid': uid,
+    },
+    body: file,
+  });
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    url?: string;
+    kind?: 'image' | 'video';
+    error?: string;
+  } | null;
+  if (!res.ok || !data?.ok || !data.url) {
+    throw new Error(data?.error || 'فشل رفع الملف، يرجى المحاولة مرة أخرى.');
+  }
+  return { ok: true, url: data.url, kind: data.kind === 'video' ? 'video' : 'image' };
+}
+
+export function fetchFeedApi(
+  uid: string
+): Promise<{ ok: true; posts: FeedPost[]; stories: FeedStory[] }> {
+  return apiFetch<{ ok: true; posts: FeedPost[]; stories: FeedStory[] }>('/api/feed', uid);
+}
+
+export function createFeedPostApi(
+  uid: string,
+  payload: { mediaKind: FeedMediaKind; mediaUrl: string; caption?: string }
+): Promise<{ ok: true; post: FeedPost }> {
+  return apiFetch<{ ok: true; post: FeedPost }>('/api/feed/posts', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteFeedPostApi(uid: string, postId: string): Promise<{ ok: true }> {
+  return apiFetch<{ ok: true }>(`/api/feed/posts/${encodeURIComponent(postId)}`, uid, {
+    method: 'DELETE',
+  });
+}
+
+export function toggleFeedLikeApi(
+  uid: string,
+  postId: string
+): Promise<{ ok: true; post: FeedPost }> {
+  return apiFetch<{ ok: true; post: FeedPost }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/like`,
+    uid,
+    { method: 'POST' }
+  );
+}
+
+export function addFeedCommentApi(
+  uid: string,
+  postId: string,
+  text: string
+): Promise<{ ok: true; post: FeedPost; comment?: FeedComment }> {
+  return apiFetch<{ ok: true; post: FeedPost; comment?: FeedComment }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/comments`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }
+  );
+}
+
+export function deleteFeedCommentApi(
+  uid: string,
+  postId: string,
+  commentId: string
+): Promise<{ ok: true; post: FeedPost }> {
+  return apiFetch<{ ok: true; post: FeedPost }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`,
+    uid,
+    { method: 'DELETE' }
+  );
+}
+
+export function createFeedStoryApi(
+  uid: string,
+  payload: { mediaKind: 'image' | 'video'; mediaUrl: string; caption?: string }
+): Promise<{ ok: true; story: FeedStory }> {
+  return apiFetch<{ ok: true; story: FeedStory }>('/api/feed/stories', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteFeedStoryApi(uid: string, storyId: string): Promise<{ ok: true }> {
+  return apiFetch<{ ok: true }>(`/api/feed/stories/${encodeURIComponent(storyId)}`, uid, {
+    method: 'DELETE',
+  });
+}
+
+export function sendFeedGiftApi(
+  uid: string,
+  payload: {
+    recipientUid: string;
+    giftId: string;
+    quantity: number;
+    postId?: string;
+    storyId?: string;
+  }
+): Promise<{ ok: true; sender: UserProfile; post?: FeedPost; totalCost?: number; gift?: GiftItem }> {
+  return apiFetch<{
+    ok: true;
+    sender: UserProfile;
+    post?: FeedPost;
+    totalCost?: number;
+    gift?: GiftItem;
+  }>('/api/feed/gift', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function switchAccountEmailApi(
+  uid: string,
+  payload: { newEmail: string; currentPassword?: string }
+): Promise<{ ok: true; user: UserProfile }> {
+  return apiFetch<{ ok: true; user: UserProfile }>('/api/account/email', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function changeAccountPasswordApi(
+  uid: string,
+  payload: { currentPassword?: string; newPassword: string }
+): Promise<{ ok: true; user?: UserProfile }> {
+  return apiFetch<{ ok: true; user?: UserProfile }>('/api/account/password', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
