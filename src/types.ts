@@ -14,7 +14,7 @@ export type RoomCategory =
 export type RoomPrivacy = 'public' | 'private';
 export type RoomLanguage = 'ar' | 'en' | 'mixed';
 
-export type RoomRole = 'owner' | 'moderator' | 'speaker' | 'listener';
+export type RoomRole = 'owner' | 'co_owner' | 'moderator' | 'vip_member' | 'speaker' | 'listener';
 
 export type ModeratorPermission =
   | 'mute_speakers'
@@ -40,9 +40,13 @@ export interface UserProfile {
   avatarUrl: string;
   bio: string;
   coins: number;
+  gems?: number;
+  isAgent?: boolean;
+  agentId?: string;
   totalGiftsSent: number;
   totalGiftsReceived: number;
   level: number;
+  userXp?: number;
   vipTier?: 'none' | 'silver' | 'gold' | 'royal';
   isAdmin?: boolean;
   isPrimaryOwner?: boolean;
@@ -63,6 +67,9 @@ export interface UserProfile {
   isOnline?: boolean;
   currentRoomId?: string | null;
   currentRoomTitle?: string | null;
+  allowFriendRoomFollow?: boolean;
+  allowFriendGameSpectate?: boolean;
+  blockedUids?: string[];
 }
 
 export interface RoomSeat {
@@ -75,6 +82,7 @@ export interface RoomSeat {
   isSpeaking?: boolean;
   isHost?: boolean;
   isModerator?: boolean;
+  roomRole?: RoomRole;
   isPrimaryOwner?: boolean;
   avatarFrame?: string;
   tempAvatarFrameId?: string;
@@ -217,6 +225,7 @@ export interface RoomMessage {
   recipientAvatar?: string;
   recipientAvatarFrame?: string;
   replyTo?: RoomMessageReply;
+  isDeleted?: boolean;
   createdAt: number;
 }
 
@@ -399,22 +408,43 @@ export interface DirectMessage {
   createdAt: number;
 }
 
+export type CurrencyType = 'coins' | 'gems';
+
+export type WalletTxKind =
+  | 'gift_sent'
+  | 'gift_received'
+  | 'topup'
+  | 'daily_reward'
+  | 'game_reward'
+  | 'theme_purchase'
+  | 'vip_purchase'
+  | 'cosmetic_purchase'
+  | 'admin_adjust'
+  | 'gem_code_redeem'
+  | 'gem_agent_direct'
+  | 'gem_transfer_sent'
+  | 'gem_transfer_received'
+  | 'gem_transfer_to_agent'
+  | 'gem_purchase';
+
 export interface WalletTransaction {
   id: string;
   uid?: string;
-  kind:
-    | 'gift_sent'
-    | 'gift_received'
-    | 'topup'
-    | 'daily_reward'
-    | 'game_reward'
-    | 'theme_purchase'
-    | 'vip_purchase'
-    | 'cosmetic_purchase';
+  currency?: CurrencyType;
+  kind: WalletTxKind;
   title: string;
   amount: number;
   balanceAfter?: number;
+  counterpartyUid?: string;
   counterpartyName?: string;
+  counterpartyCode?: string;
+  agentId?: string;
+  agentCode?: string;
+  agentName?: string;
+  rechargeCode?: string;
+  grossAmount?: number;
+  feeAmount?: number;
+  note?: string;
   idempotencyKey?: string;
   createdAt: number;
 }
@@ -457,6 +487,7 @@ export interface PublicUserProfile {
   recentGiftsReceived: PublicUserGiftSummary[];
   friendshipStatus: 'self' | 'none' | 'pending_sent' | 'pending_received' | 'accepted';
   friendshipId?: string;
+  isBlockedByMe?: boolean;
 }
 
 export type UserActivityCategory = 'all' | 'wallet' | 'games' | 'rooms' | 'social' | 'account';
@@ -749,6 +780,7 @@ export interface RoomPkBattleEvent {
 export type RoomEventState = RoomWheelEvent | RoomBoxesEvent | RoomPkBattleEvent;
 
 export type FeedMediaKind = 'image' | 'video' | 'reel';
+export type FeedPostVisibility = 'public' | 'friends' | 'selected_friends';
 
 export interface FeedComment {
   id: string;
@@ -773,8 +805,11 @@ export interface FeedPost {
   mediaKind: FeedMediaKind;
   mediaUrl: string;
   caption: string;
+  visibility?: FeedPostVisibility;
+  allowedUids?: string[];
   likeUids: string[];
   likedByMe?: boolean;
+  savedByMe?: boolean;
   likesCount?: number;
   comments: FeedComment[];
   giftsTotal: number;
@@ -796,3 +831,236 @@ export interface FeedStory {
   createdAt: number;
   expiresAt: number;
 }
+
+export interface UserProgressState {
+  dailyDate: string;
+  dailyCounts: Record<string, number>;
+  dailyClaimedIds: string[];
+  totals: Record<string, number>;
+  achievementsClaimedIds: string[];
+}
+
+export interface DailyTaskStatus {
+  id: string;
+  title: string;
+  description: string;
+  icon: 'checkin' | 'mic' | 'chat' | 'camera' | 'heart' | 'gift' | 'gamepad';
+  current: number;
+  target: number;
+  rewardCoins: number;
+  rewardXp: number;
+  completed: boolean;
+  claimed: boolean;
+}
+
+export interface AchievementStatus {
+  id: string;
+  title: string;
+  description: string;
+  icon: 'mic' | 'chat' | 'camera' | 'sparkles' | 'heart' | 'gift' | 'crown' | 'gamepad' | 'star' | 'trophy';
+  tier: 'bronze' | 'silver' | 'gold' | 'royal';
+  current: number;
+  target: number;
+  rewardCoins: number;
+  rewardXp: number;
+  completed: boolean;
+  claimed: boolean;
+}
+
+export interface ProgressionSnapshot {
+  dailyDate: string;
+  level: number;
+  xp: number;
+  currentLevelMinXp: number;
+  nextLevelXp: number | null;
+  xpToNextLevel: number;
+  progressPct: number;
+  rankTitle: string;
+  rankColor: string;
+  dailyTasks: DailyTaskStatus[];
+  achievements: AchievementStatus[];
+  unclaimedDailyCount: number;
+  unclaimedAchievementsCount: number;
+  unclaimedTotalCount: number;
+}
+
+export interface AgentProfile {
+  id: string;
+  uid: string;
+  agentCode: string;
+  name: string;
+  phone: string;
+  governorate: string;
+  avatarUrl: string;
+  gemsBalance: number;
+  totalCodesIssued: number;
+  totalCodesSold: number;
+  totalDirectCharged: number;
+  totalReceivedFromUsers: number;
+  isActive: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PublicAgentInfo {
+  id: string;
+  uid: string;
+  agentCode: string;
+  name: string;
+  phone: string;
+  governorate: string;
+  avatarUrl: string;
+  isActive: boolean;
+}
+
+export type GemCodeStatus = 'available' | 'redeemed' | 'cancelled';
+
+export interface GemRechargeCode {
+  id: string;
+  code: string;
+  gemsAmount: number;
+  agentId: string;
+  agentCode: string;
+  agentName: string;
+  deductedFromAgent: boolean;
+  status: GemCodeStatus;
+  createdByUid: string;
+  createdAt: number;
+  expiresAt?: number;
+  redeemedByUid?: string;
+  redeemedByName?: string;
+  redeemedByCode?: string;
+  redeemedAt?: number;
+  cancelledAt?: number;
+  note?: string;
+}
+
+export type AgentLedgerKind =
+  | 'admin_topup'
+  | 'admin_deduct'
+  | 'code_issued'
+  | 'code_cancelled_refund'
+  | 'code_sold'
+  | 'direct_charge'
+  | 'user_transfer_in';
+
+export interface AgentLedgerEntry {
+  id: string;
+  agentId: string;
+  agentCode: string;
+  agentName: string;
+  kind: AgentLedgerKind;
+  amount: number;
+  balanceAfter: number;
+  counterpartyUid?: string;
+  counterpartyName?: string;
+  counterpartyCode?: string;
+  rechargeCode?: string;
+  note?: string;
+  createdAt: number;
+}
+
+export interface AgentPortalPayload {
+  agent: AgentProfile;
+  codes: GemRechargeCode[];
+  ledger: AgentLedgerEntry[];
+  summary: {
+    availableCodesCount: number;
+    availableCodesValue: number;
+    redeemedCodesCount: number;
+    redeemedCodesValue: number;
+    totalDirectCharged: number;
+    totalReceivedFromUsers: number;
+  };
+}
+
+export interface AdminAgentsOverview {
+  agents: Array<
+    AgentProfile & {
+      userHandle?: string;
+      userCode?: string;
+      userEmail?: string;
+      availableCodesCount: number;
+      redeemedCodesCount: number;
+    }
+  >;
+  codes: GemRechargeCode[];
+  ledger: AgentLedgerEntry[];
+  totals: {
+    totalAgents: number;
+    activeAgents: number;
+    totalAgentBalance: number;
+    totalCodesAvailable: number;
+    totalCodesAvailableValue: number;
+    totalCodesSoldValue: number;
+    totalDirectChargedValue: number;
+    totalReceivedFromUsersValue: number;
+  };
+}
+
+export interface LookupUserPreview {
+  uid: string;
+  userCode?: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string;
+  isAgent: boolean;
+  agentId?: string;
+  agentCode?: string;
+  agentName?: string;
+  agentGovernorate?: string;
+}
+
+export interface CurrencySourceSummaryItem {
+  kind: string;
+  label: string;
+  totalIn: number;
+  totalOut: number;
+  count: number;
+}
+
+export interface UserCurrencySourceBreakdown {
+  currency: CurrencyType;
+  balance: number;
+  totalIn: number;
+  totalOut: number;
+  bySource: CurrencySourceSummaryItem[];
+}
+
+export interface UserCurrencyAuditResponse {
+  user: UserProfile;
+  coinsSummary: UserCurrencySourceBreakdown;
+  gemsSummary: UserCurrencySourceBreakdown;
+  transactions: WalletTransaction[];
+}
+
+export type MemberActivityCategory =
+  | 'auth'
+  | 'room'
+  | 'chat'
+  | 'gift'
+  | 'economy'
+  | 'social'
+  | 'feed'
+  | 'game'
+  | 'report'
+  | 'admin';
+
+export interface MemberActivityEntry {
+  id: string;
+  category: MemberActivityCategory;
+  actorUid: string;
+  actorName: string;
+  actorCode?: string;
+  actorAvatar?: string;
+  action: string;
+  details: string;
+  targetUid?: string;
+  targetName?: string;
+  roomId?: string;
+  roomTitle?: string;
+  meta?: Record<string, string | number | boolean>;
+  createdAt: number;
+}
+
+

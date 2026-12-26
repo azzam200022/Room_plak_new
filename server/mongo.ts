@@ -127,6 +127,9 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
     const socialSlice = byId.get('social') || {};
     const moderationSlice = byId.get('moderation') || {};
     const gamesSlice = byId.get('games') || {};
+    const feedSlice = byId.get('feed') || {};
+    const progressSlice = byId.get('progress') || {};
+    const gemsAgentsSlice = byId.get('gems_agents') || {};
 
     if (!usersSlice.users || !roomsSlice.rooms) {
       return null;
@@ -161,10 +164,16 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
       userCredentials: (config.userCredentials as PersistedStore['userCredentials']) ?? {},
       deletedRoomIds: (config.deletedRoomIds as PersistedStore['deletedRoomIds']) ?? [],
       deletedGiftIds: (config.deletedGiftIds as PersistedStore['deletedGiftIds']) ?? [],
+      deletedCosmeticIds: (catalogSlice.deletedCosmeticIds as PersistedStore['deletedCosmeticIds']) ?? [],
+      deletedThemeIds: (catalogSlice.deletedThemeIds as PersistedStore['deletedThemeIds']) ?? [],
+      storeCosmetics: (catalogSlice.storeCosmetics as PersistedStore['storeCosmetics']) ?? undefined,
+      storeThemes: (catalogSlice.storeThemes as PersistedStore['storeThemes']) ?? undefined,
       users: usersSlice.users as PersistedStore['users'],
       rooms: roomsSlice.rooms as PersistedStore['rooms'],
       activeGameIdByRoom:
         (roomsSlice.activeGameIdByRoom as PersistedStore['activeGameIdByRoom']) ?? {},
+      activeEventByRoom:
+        (roomsSlice.activeEventByRoom as PersistedStore['activeEventByRoom']) ?? {},
       giftCatalog: (catalogSlice.giftCatalog as PersistedStore['giftCatalog']) ?? [],
       giftEvents: (catalogSlice.giftEvents as PersistedStore['giftEvents']) ?? [],
       walletTransactionsByUser:
@@ -173,9 +182,26 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
       directMessages: (socialSlice.directMessages as PersistedStore['directMessages']) ?? [],
       notificationsByUser:
         (socialSlice.notificationsByUser as PersistedStore['notificationsByUser']) ?? {},
+      recentOpponentsByUser:
+        (socialSlice.recentOpponentsByUser as PersistedStore['recentOpponentsByUser']) ?? {},
+      blockedUidsByUser:
+        (socialSlice.blockedUidsByUser as PersistedStore['blockedUidsByUser']) ?? {},
       reports: (moderationSlice.reports as PersistedStore['reports']) ?? [],
       auditLogs: (moderationSlice.auditLogs as PersistedStore['auditLogs']) ?? [],
+      activityLogs: (moderationSlice.activityLogs as PersistedStore['activityLogs']) ?? [],
       gamesById: (gamesSlice.gamesById as PersistedStore['gamesById']) ?? {},
+      feedPosts: (feedSlice.feedPosts as PersistedStore['feedPosts']) ?? [],
+      feedStories: (feedSlice.feedStories as PersistedStore['feedStories']) ?? [],
+      savedPostIdsByUser:
+        (feedSlice.savedPostIdsByUser as PersistedStore['savedPostIdsByUser']) ?? {},
+      userProgressByUser:
+        (progressSlice.userProgressByUser as PersistedStore['userProgressByUser']) ?? {},
+      agentsById:
+        (gemsAgentsSlice.agentsById as PersistedStore['agentsById']) ?? {},
+      gemCodesById:
+        (gemsAgentsSlice.gemCodesById as PersistedStore['gemCodesById']) ?? {},
+      agentLedgerByAgentId:
+        (gemsAgentsSlice.agentLedgerByAgentId as PersistedStore['agentLedgerByAgentId']) ?? {},
       messagesByRoom,
     };
   } catch (err) {
@@ -225,6 +251,7 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       payload: {
         rooms: target.rooms,
         activeGameIdByRoom: target.activeGameIdByRoom,
+        activeEventByRoom: target.activeEventByRoom ?? {},
       },
     },
     {
@@ -233,6 +260,10 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       payload: {
         giftCatalog: target.giftCatalog,
         giftEvents: target.giftEvents.slice(-250),
+        storeCosmetics: target.storeCosmetics ?? [],
+        storeThemes: target.storeThemes ?? [],
+        deletedCosmeticIds: target.deletedCosmeticIds ?? [],
+        deletedThemeIds: target.deletedThemeIds ?? [],
       },
     },
     {
@@ -249,6 +280,8 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
         friendships: target.friendships,
         directMessages: target.directMessages.slice(-400),
         notificationsByUser: target.notificationsByUser,
+        recentOpponentsByUser: target.recentOpponentsByUser ?? {},
+        blockedUidsByUser: target.blockedUidsByUser ?? {},
       },
     },
     {
@@ -257,6 +290,7 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       payload: {
         reports: target.reports.slice(-250),
         auditLogs: target.auditLogs.slice(-250),
+        activityLogs: (target.activityLogs ?? []).slice(0, 1000),
       },
     },
     {
@@ -264,6 +298,34 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       updatedAt: now,
       payload: {
         gamesById: target.gamesById,
+      },
+    },
+    {
+      _id: 'feed',
+      updatedAt: now,
+      payload: {
+        // Posts & reels are permanent — never auto-expired
+        feedPosts: (target.feedPosts ?? []).slice(0, 500),
+        feedStories: (target.feedStories ?? [])
+          .filter((s) => s.expiresAt > now)
+          .slice(0, 120),
+        savedPostIdsByUser: target.savedPostIdsByUser ?? {},
+      },
+    },
+    {
+      _id: 'progress',
+      updatedAt: now,
+      payload: {
+        userProgressByUser: target.userProgressByUser ?? {},
+      },
+    },
+    {
+      _id: 'gems_agents',
+      updatedAt: now,
+      payload: {
+        agentsById: target.agentsById ?? {},
+        gemCodesById: target.gemCodesById ?? {},
+        agentLedgerByAgentId: target.agentLedgerByAgentId ?? {},
       },
     },
   ];

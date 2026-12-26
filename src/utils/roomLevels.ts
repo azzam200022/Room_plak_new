@@ -114,7 +114,8 @@ function resolveUnlockSummary(level: number, seats: RoomSeatTier, listeners: num
 
 export function getXpForRoomLevel(level: number): number {
   const clamped = Math.max(MIN_ROOM_LEVEL, Math.min(MAX_ROOM_LEVEL, Math.floor(level)));
-  return 100 * (clamped - 1) * clamped;
+  if (clamped <= 1) return 0;
+  return Math.round(800 * Math.pow(clamped - 1, 2.2));
 }
 
 export const ROOM_LEVEL_DEFINITIONS: RoomLevelDefinition[] = Array.from(

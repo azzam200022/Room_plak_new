@@ -11,12 +11,14 @@ import {
   Clapperboard,
   Coins,
   Gamepad2,
+  Gem,
   Headphones,
   Lock,
   Mic,
   MicOff,
   Plus,
   ShoppingBag,
+  Trophy,
   User,
   Users,
   X,
@@ -38,6 +40,7 @@ import type {
   AppNotification,
   AppTab,
   CosmeticItem,
+  CurrencyType,
   DirectMessage,
   DominoMatchMode,
   FeedPost,
@@ -49,6 +52,7 @@ import type {
   GiftPreferences,
   ModeratorPermission,
   OnlineGameInvite,
+  ProgressionSnapshot,
   RecentOpponent,
   RoomCategory,
   RoomGameState,
@@ -92,6 +96,7 @@ import {
   fetchFeedApi,
   fetchGameViewApi,
   fetchOnlineGamesApi,
+  fetchProgressionApi,
   fetchRecentOpponentsApi,
   changeAccountPasswordApi,
   switchAccountEmailApi,
@@ -123,6 +128,9 @@ import {
   submitReportApi,
   syncSessionApi,
   updateOnlineGameVisibilityApi,
+  updateFriendPrivacyApi,
+  blockUserApi,
+  unblockUserApi,
   updateProfileApi,
   updateRoomApi,
   verifyRoomPasswordApi,
@@ -181,9 +189,12 @@ import { GamesHubView } from './components/GamesHubView';
 import { SocialFeedView } from './components/SocialFeedView';
 import { StoreView } from './components/StoreView';
 import { ProfileView } from './components/ProfileView';
+import { QuestsAchievementsView } from './components/QuestsAchievementsView';
 import { PublicProfileModal } from './components/PublicProfileModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { GemsHubModal } from './components/GemsHubModal';
+import { AgentPortalModal } from './components/AgentPortalModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
 import { OwnerEmblem } from './components/OwnerEmblem';
@@ -253,6 +264,13 @@ function AppShell() {
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedStories, setFeedStories] = useState<FeedStory[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
+  const [progressionSnapshot, setProgressionSnapshot] = useState<ProgressionSnapshot | null>(null);
+  const [showQuestsModal, setShowQuestsModal] = useState(false);
+  const [showGemsHubModal, setShowGemsHubModal] = useState(false);
+  const [showAgentPortalModal, setShowAgentPortalModal] = useState(false);
+  const [agentsRefreshTick, setAgentsRefreshTick] = useState(0);
+  const [agentPortalRefreshTick, setAgentPortalRefreshTick] = useState(0);
+  const [latestAdminActivity, setLatestAdminActivity] = useState<import('./types').MemberActivityEntry | null>(null);
   const [categories, setCategories] = useState<Exclude<RoomCategory, 'الكل'>[]>(DEFAULT_CATEGORIES);
   const [walletTransactions, setWalletTransactions] =
     useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
@@ -848,9 +866,25 @@ function AppShell() {
           } else if (type === 'chat:deleted' && data.roomId && data.messageId) {
             const rid = String(data.roomId);
             const mid = String(data.messageId);
+            const updatedMsg = data.message as RoomMessage | undefined;
             setMessagesByRoom((prev) => ({
               ...prev,
-              [rid]: (prev[rid] ?? []).filter((m) => m.id !== mid),
+              [rid]: (prev[rid] ?? []).map((m) =>
+                m.id === mid
+                  ? updatedMsg
+                    ? { ...m, ...updatedMsg, isDeleted: true, text: 'تم مسح الرسالة' }
+                    : {
+                        ...m,
+                        isDeleted: true,
+                        text: 'تم مسح الرسالة',
+                        type: 'chat' as const,
+                        imageUrl: undefined,
+                        stickerUrl: undefined,
+                        smileyId: undefined,
+                        replyTo: undefined,
+                      }
+                  : m
+              ),
             }));
           } else if (type === 'gift:received' && data.giftEvent) {
             launchCelebrationRef.current(data.giftEvent as GiftEvent);
@@ -1022,7 +1056,14 @@ function AppShell() {
             setFeedPosts((prev) =>
               prev.some((p) => p.id === incoming.id)
                 ? prev
-                : [{ ...incoming, likedByMe: incoming.likeUids?.includes(myUid) ?? false }, ...prev]
+                : [
+                    {
+                      ...incoming,
+                      likedByMe: incoming.likeUids?.includes(myUid) ?? false,
+                      savedByMe: Boolean(incoming.savedByMe),
+                    },
+                    ...prev,
+                  ]
             );
           } else if (type === 'feed:post-updated' && data.post) {
             const incoming = data.post as FeedPost;
@@ -1030,7 +1071,15 @@ function AppShell() {
             setFeedPosts((prev) =>
               prev.map((p) =>
                 p.id === incoming.id
-                  ? { ...incoming, likedByMe: incoming.likeUids?.includes(myUid) ?? false }
+                  ? {
+                      ...incoming,
+                      likedByMe: incoming.likeUids?.includes(myUid) ?? false,
+                      savedByMe: p.savedByMe ?? incoming.savedByMe ?? false,
+                      allowedUids:
+                        incoming.authorUid === myUid
+                          ? incoming.allowedUids ?? p.allowedUids
+                          : undefined,
+                    }
                   : p
               )
             );
@@ -1051,11 +1100,59 @@ function AppShell() {
             const fromName = String(data.fromName || 'صديق');
             const roomTitle = String(data.roomTitle || 'غرفة صوتية');
             showToastRef.current(`دعوة جديدة من ${fromName} للانضمام إلى ${roomTitle}`);
+          } else if (type === 'friendship:removed') {
+            const otherUid = typeof data.otherUid === 'string' ? data.otherUid : '';
+            const removedIds = Array.isArray(data.removedFriendshipIds)
+              ? new Set(data.removedFriendshipIds.map(String))
+              : null;
+            setFriendships((prev) =>
+              prev.filter((f) => {
+                if (removedIds && removedIds.has(f.id)) return false;
+                if (otherUid && f.participants.includes(otherUid)) return false;
+                return true;
+              })
+            );
+            if (otherUid) {
+              setActiveChatFriendUid((curr) => (curr === otherUid ? null : curr));
+              setFriendOnlineGames((prev) =>
+                prev.filter((g) => !g.players.some((p) => p.uid === otherUid))
+              );
+            }
+          } else if (type === 'friend:privacy-updated' && typeof data.uid === 'string') {
+            const targetUid = data.uid;
+            const allowFollow = data.allowFriendRoomFollow !== false;
+            const allowSpectate = data.allowFriendGameSpectate !== false;
+            setCommunityUsers((prev) =>
+              prev.map((u) =>
+                u.uid === targetUid
+                  ? {
+                      ...u,
+                      allowFriendRoomFollow: allowFollow,
+                      allowFriendGameSpectate: allowSpectate,
+                      ...(allowFollow ? {} : { currentRoomId: null, currentRoomTitle: null }),
+                    }
+                  : u
+              )
+            );
+            if (!allowSpectate) {
+              setFriendOnlineGames((prev) =>
+                prev.filter((g) => !g.players.some((p) => p.uid === targetUid))
+              );
+            }
+            if (targetUid !== currentUserRef.current.uid) {
+              void loadBootstrap(currentUserRef.current.uid);
+            }
           } else if (type === 'user:updated' && data.user) {
             const updatedUser = data.user as UserProfile;
             if (updatedUser.uid === currentUserRef.current.uid) {
               setCurrentUser((prev) => ({ ...prev, ...updatedUser }));
             }
+          } else if (type === 'gems:agents-updated') {
+            setAgentsRefreshTick((t) => t + 1);
+          } else if (type === 'agent:portal-updated') {
+            setAgentPortalRefreshTick((t) => t + 1);
+          } else if (type === 'admin:activity' && data.entry) {
+            setLatestAdminActivity(data.entry as import('./types').MemberActivityEntry);
           } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
             setGiftCatalog(data.giftCatalog as GiftItem[]);
           } else if (type === 'store:updated') {
@@ -1611,8 +1708,9 @@ function AppShell() {
   };
 
   const handleModerateMember = async (payload: {
-    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator';
+    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator' | 'set_rank';
     targetUid: string;
+    role?: 'co_owner' | 'moderator' | 'vip_member' | 'listener';
     permissions?: ModeratorPermission[];
     reason?: string;
   }) => {
@@ -1620,7 +1718,17 @@ function AppShell() {
     try {
       const res = await moderateMemberApi(currentUser.uid, activeRoomId, payload);
       setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
-      showToast('تم تحديث صلاحيات وإدارة العضو');
+      if (payload.action === 'set_rank') {
+        const labelMap: Record<string, string> = {
+          co_owner: 'نائب مدير',
+          moderator: 'مشرف',
+          vip_member: 'عضو مميز',
+          listener: 'عضو',
+        };
+        showToast(`تم تغيير رتبة العضو إلى "${labelMap[payload.role || 'listener'] || 'عضو'}"`);
+      } else {
+        showToast('تم تحديث صلاحيات وإدارة العضو');
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر تنفيذ الإجراء');
     }
@@ -1750,7 +1858,20 @@ function AppShell() {
       await deleteMessageApi(currentUser.uid, activeRoomId, msgId);
       setMessagesByRoom((prev) => ({
         ...prev,
-        [activeRoomId]: (prev[activeRoomId] ?? []).filter((m) => m.id !== msgId),
+        [activeRoomId]: (prev[activeRoomId] ?? []).map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                isDeleted: true,
+                text: 'تم مسح الرسالة',
+                type: 'chat' as const,
+                imageUrl: undefined,
+                stickerUrl: undefined,
+                smileyId: undefined,
+                replyTo: undefined,
+              }
+            : m
+        ),
       }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر حذف الرسالة');
@@ -2177,10 +2298,11 @@ function AppShell() {
   };
 
   const handlePurchaseVip = async (
-    packageId: string
-  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
+    packageId: string,
+    payWith: CurrencyType = 'coins'
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }> => {
     try {
-      const res = await purchaseVipApi(currentUser.uid, packageId);
+      const res = await purchaseVipApi(currentUser.uid, packageId, payWith);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
@@ -2188,25 +2310,30 @@ function AppShell() {
       const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      const remainingGems =
+        typeof res.remainingGems === 'number' ? res.remainingGems : res.user.gems ?? 0;
       showToast(
-        formatGiftActionSummary({
-          actionLabel: 'مبارك! تم تفعيل باقة VIP',
-          deductedAmount,
-          remainingCoins,
-          hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
-        })
+        payWith === 'gems' && !hasUserUnlimitedCoins(res.user)
+          ? `مبارك! تم تفعيل باقة VIP · المتبقي: ${remainingGems.toLocaleString('en-US')} جوهرة`
+          : formatGiftActionSummary({
+              actionLabel: 'مبارك! تم تفعيل باقة VIP',
+              deductedAmount,
+              remainingCoins,
+              hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
+            })
       );
-      return { ok: true, deductedAmount, remainingCoins };
+      return { ok: true, deductedAmount, remainingCoins, remainingGems };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الباقة.' };
     }
   };
 
   const handlePurchaseThemeFromStore = async (
-    themeId: string
-  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
+    themeId: string,
+    payWith: CurrencyType = 'coins'
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }> => {
     try {
-      const res = await purchaseThemeApi(currentUser.uid, themeId);
+      const res = await purchaseThemeApi(currentUser.uid, themeId, undefined, payWith);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
@@ -2214,25 +2341,30 @@ function AppShell() {
       const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      const remainingGems =
+        typeof res.remainingGems === 'number' ? res.remainingGems : res.user.gems ?? 0;
       showToast(
-        formatGiftActionSummary({
-          actionLabel: 'تم شراء الخلفية وإضافتها إلى مجموعتك',
-          deductedAmount,
-          remainingCoins,
-          hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
-        })
+        payWith === 'gems' && !hasUserUnlimitedCoins(res.user)
+          ? `تم شراء الخلفية · المتبقي: ${remainingGems.toLocaleString('en-US')} جوهرة`
+          : formatGiftActionSummary({
+              actionLabel: 'تم شراء الخلفية وإضافتها إلى مجموعتك',
+              deductedAmount,
+              remainingCoins,
+              hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
+            })
       );
-      return { ok: true, deductedAmount, remainingCoins };
+      return { ok: true, deductedAmount, remainingCoins, remainingGems };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الخلفية.' };
     }
   };
 
   const handlePurchaseCosmetic = async (
-    itemId: string
-  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }> => {
+    itemId: string,
+    payWith: CurrencyType = 'coins'
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }> => {
     try {
-      const res = await purchaseCosmeticApi(currentUser.uid, itemId);
+      const res = await purchaseCosmeticApi(currentUser.uid, itemId, payWith);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
@@ -2240,15 +2372,19 @@ function AppShell() {
       const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
+      const remainingGems =
+        typeof res.remainingGems === 'number' ? res.remainingGems : res.user.gems ?? 0;
       showToast(
-        formatGiftActionSummary({
-          actionLabel: 'تمت إضافة العنصر إلى مجموعتك وتفعيله بنجاح',
-          deductedAmount,
-          remainingCoins,
-          hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
-        })
+        payWith === 'gems' && !hasUserUnlimitedCoins(res.user)
+          ? `تم الشراء وتفعيل العنصر · المتبقي: ${remainingGems.toLocaleString('en-US')} جوهرة`
+          : formatGiftActionSummary({
+              actionLabel: 'تمت إضافة العنصر إلى مجموعتك وتفعيله بنجاح',
+              deductedAmount,
+              remainingCoins,
+              hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
+            })
       );
-      return { ok: true, deductedAmount, remainingCoins };
+      return { ok: true, deductedAmount, remainingCoins, remainingGems };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إتمام الشراء.' };
     }
@@ -2331,6 +2467,68 @@ function AppShell() {
       showToast(decision === 'accepted' ? 'تم قبول طلب الصداقة' : 'تم رفض الطلب');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر الرد على الطلب');
+    }
+  };
+
+  const handleUpdateFriendPrivacy = async (patch: {
+    allowFriendRoomFollow?: boolean;
+    allowFriendGameSpectate?: boolean;
+  }) => {
+    try {
+      const res = await updateFriendPrivacyApi(currentUser.uid, patch);
+      setCurrentUser((prev) => ({ ...prev, ...res.user }));
+      if (typeof patch.allowFriendRoomFollow === 'boolean') {
+        showToast(
+          patch.allowFriendRoomFollow
+            ? 'أصبح بإمكان أصدقائك رؤية الغرفة التي تتواجد بها'
+            : 'تم إلغاء التتبع — لن يرى أصدقاؤك الغرفة التي تتواجد بها'
+        );
+      } else if (typeof patch.allowFriendGameSpectate === 'boolean') {
+        showToast(
+          patch.allowFriendGameSpectate
+            ? 'أصبح بإمكان أصدقائك مشاهدة مبارياتك'
+            : 'تم إلغاء المشاهدة — لن يتمكن أصدقاؤك من مشاهدة مبارياتك'
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر تحديث إعدادات الخصوصية');
+    }
+  };
+
+  const handleBlockUser = async (targetUid: string, targetName?: string) => {
+    try {
+      const res = await blockUserApi(currentUser.uid, targetUid);
+      setCurrentUser((prev) => ({
+        ...prev,
+        ...res.user,
+        blockedUids: res.blockedUids,
+      }));
+      setFriendships((prev) =>
+        prev.filter((f) => !f.participants.includes(targetUid))
+      );
+      setFriendOnlineGames((prev) =>
+        prev.filter((g) => !g.players.some((p) => p.uid === targetUid))
+      );
+      if (activeChatFriendUid === targetUid) {
+        setActiveChatFriendUid(null);
+      }
+      showToast(targetName ? `تم حظر ${targetName}` : 'تم حظر المستخدم');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر حظر المستخدم');
+    }
+  };
+
+  const handleUnblockUser = async (targetUid: string, targetName?: string) => {
+    try {
+      const res = await unblockUserApi(currentUser.uid, targetUid);
+      setCurrentUser((prev) => ({
+        ...prev,
+        ...res.user,
+        blockedUids: res.blockedUids,
+      }));
+      showToast(targetName ? `تم إلغاء حظر ${targetName}` : 'تم إلغاء الحظر');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إلغاء الحظر');
     }
   };
 
@@ -2555,9 +2753,9 @@ function AppShell() {
     }
   };
 
-  const handleUpdateProfile = async (displayName: string, bio: string) => {
+  const handleUpdateProfile = async (displayName: string, bio: string, avatarUrl?: string) => {
     try {
-      const res = await updateProfileApi(currentUser.uid, displayName, bio);
+      const res = await updateProfileApi(currentUser.uid, displayName, bio, avatarUrl);
       setCurrentUser(res.user);
       logUserAction({
         category: 'account',
@@ -2755,6 +2953,24 @@ function AppShell() {
       refreshFeed();
     }
   }, [activeTab, currentUser.uid, refreshFeed]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !currentUser.uid) return;
+    let active = true;
+    const loadProgress = () => {
+      void fetchProgressionApi(currentUser.uid)
+        .then((res) => {
+          if (active) setProgressionSnapshot(res.snapshot);
+        })
+        .catch(() => {});
+    };
+    loadProgress();
+    const timer = window.setInterval(loadProgress, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isAuthenticated, currentUser.uid, activeTab]);
 
   const handleSelectBottomTab = (tabId: AppTab) => {
     setActiveTab(tabId);
@@ -3073,29 +3289,60 @@ function AppShell() {
                   </span>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="topbar-gems-btn"
+                    onClick={() => setShowGemsHubModal(true)}
+                    aria-label="رصيد الجواهر وشحن الوكلاء"
+                    className="inline-flex h-[32px] items-center gap-1 rounded-full border border-teal-300/55 bg-[#0c222e]/95 pl-0.5 pr-1.5 text-[11px] font-extrabold text-teal-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.4)] transition-colors hover:border-teal-300 whitespace-nowrap"
+                  >
+                    <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-200 via-cyan-400 to-sky-600 text-[#04262e]">
+                      <Gem className="h-3 w-3" aria-hidden="true" />
+                    </span>
+                    <span className="font-mono-num tabular-nums text-[11px] font-black tracking-tight" data-testid="topbar-gems-balance">
+                      {Math.max(0, Math.floor(Number(currentUser.gems) || 0)).toLocaleString('en-US')}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-teal-200 to-cyan-500 text-[#04262e]"
+                    >
+                      <Plus className="h-3 w-3 stroke-[3]" />
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => handleSelectBottomTab('store')}
                     aria-label="رصيد العملات والمتجر"
-                    className="inline-flex h-[34px] items-center gap-1.5 rounded-full border border-amber-300/50 bg-[#180734]/95 pl-1 pr-2 text-xs font-extrabold text-amber-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_2px_8px_rgba(0,0,0,0.3)] transition-colors hover:border-amber-300/80 whitespace-nowrap"
+                    className="inline-flex h-[32px] items-center gap-1 rounded-full border border-amber-300/50 bg-[#180734]/95 pl-1 pr-1.5 text-[11px] font-extrabold text-amber-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.45)] transition-colors hover:border-amber-300/80 whitespace-nowrap"
                   >
                     {isUserPrimaryOwner(currentUser) ? (
                       <OwnerEmblem variant="icon" />
                     ) : (
-                      <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-[#451d02] shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
-                        <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-[#451d02]">
+                        <Coins className="h-3 w-3" aria-hidden="true" />
                       </span>
                     )}
-                    <span className="font-mono-num text-[12px] font-black tracking-tight" data-testid="topbar-coins-balance">
-                      {formatUserCoins(currentUser, { withLabel: true })}
+                    <span className="font-mono-num tabular-nums text-[11px] font-black tracking-tight" data-testid="topbar-coins-balance">
+                      {formatUserCoins(currentUser)}
                     </span>
-                    <span
-                      aria-hidden="true"
-                      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 text-[#3c1a03] shadow-[0_1px_3px_rgba(0,0,0,0.45)]"
-                    >
-                      <Plus className="h-3.5 w-3.5 stroke-[3]" />
-                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="topbar-quests-btn"
+                    onClick={() => setShowQuestsModal(true)}
+                    aria-label="المهام والإنجازات"
+                    title="المهام والإنجازات"
+                    className="relative flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-amber-300/35 bg-[#180734]/85 text-amber-300 transition-all hover:scale-105 hover:border-amber-300/70 active:scale-95"
+                  >
+                    <Trophy className="h-[16px] w-[16px]" aria-hidden="true" />
+                    {(progressionSnapshot?.unclaimedTotalCount ?? 0) > 0 && (
+                      <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-1 text-[9px] font-black text-white shadow">
+                        {progressionSnapshot?.unclaimedTotalCount}
+                      </span>
+                    )}
                   </button>
 
                   <button
@@ -3104,13 +3351,13 @@ function AppShell() {
                     onClick={() => handleSelectBottomTab('store')}
                     aria-label="المتجر"
                     title="المتجر"
-                    className={`relative flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border transition-all hover:scale-105 active:scale-95 ${
+                    className={`relative flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border transition-all hover:scale-105 active:scale-95 ${
                       activeTab === 'store'
                         ? 'border-amber-300 bg-amber-400/25 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
                         : 'border-amber-300/35 bg-[#180734]/85 text-amber-300 hover:border-amber-300/70'
                     }`}
                   >
-                    <ShoppingBag className="h-[18px] w-[18px]" aria-hidden="true" />
+                    <ShoppingBag className="h-[16px] w-[16px]" aria-hidden="true" />
                   </button>
 
                   <button
@@ -3118,9 +3365,9 @@ function AppShell() {
                     data-testid="open-notifications-btn"
                     onClick={() => setShowNotificationsModal(true)}
                     aria-label="الإشعارات"
-                    className="relative flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-amber-300 transition-transform hover:scale-105 active:scale-95"
+                    className="relative flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full text-amber-300 transition-transform hover:scale-105 active:scale-95"
                   >
-                    <Bell className="h-[22px] w-[22px] fill-amber-300/85 text-amber-200 drop-shadow-[0_2px_6px_rgba(251,191,36,0.45)]" aria-hidden="true" />
+                    <Bell className="h-[19px] w-[19px] fill-amber-300/85 text-amber-200 drop-shadow-[0_2px_6px_rgba(251,191,36,0.45)]" aria-hidden="true" />
                     {unreadNotificationsCount > 0 && (
                       <span className="font-mono-num absolute right-0 top-0 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-1 text-[9px] font-black text-white shadow">
                         {unreadNotificationsCount}
@@ -3133,12 +3380,12 @@ function AppShell() {
                       type="button"
                       data-testid="open-create-room-btn"
                       onClick={() => setShowCreateRoomModal(true)}
-                      className="inline-flex h-[34px] shrink-0 items-center gap-1 rounded-xl border border-amber-100/75 bg-gradient-to-b from-[#fde07d] via-[#eab33e] to-[#c48118] px-2.5 text-[12px] font-black text-[#311502] shadow-[0_4px_12px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.55)] transition-transform active:scale-95 whitespace-nowrap"
+                      aria-label="إنشاء غرفة"
+                      title="إنشاء غرفة"
+                      className="inline-flex h-[32px] shrink-0 items-center gap-1 rounded-xl border border-amber-100/75 bg-gradient-to-b from-[#fde07d] via-[#eab33e] to-[#c48118] px-2 text-[11px] font-black text-[#311502] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-transform active:scale-95 whitespace-nowrap"
                     >
-                      <span>إنشاء</span>
-                      <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-[#3b1a04] text-amber-200">
-                        <Plus className="h-3 w-3 stroke-[3]" aria-hidden="true" />
-                      </span>
+                      <span className="hidden sm:inline">إنشاء</span>
+                      <Plus className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -3196,6 +3443,9 @@ function AppShell() {
                   onJoinRoom={handleRequestEnterRoom}
                   onSpectateGame={(gameId) => void handleSpectateGame(gameId)}
                   onVisitProfile={(uid) => setViewingProfileUid(uid)}
+                  onUpdateFriendPrivacy={(patch) => void handleUpdateFriendPrivacy(patch)}
+                  onBlockUser={(uid, name) => void handleBlockUser(uid, name)}
+                  onUnblockUser={(uid, name) => void handleUnblockUser(uid, name)}
                 />
               ) : activeTab === 'games' ? (
                 <GamesHubView
@@ -3238,6 +3488,7 @@ function AppShell() {
                   onVisitProfile={(uid) => setViewingProfileUid(uid)}
                   onShowToast={showToast}
                   onRefresh={refreshFeed}
+                  friends={friendsList}
                 />
               ) : activeTab === 'store' ? (
                 <StoreView
@@ -3263,6 +3514,7 @@ function AppShell() {
                     setStoreThemes(nextThemes);
                   }}
                   onPreviewGift={(gift) => handlePreviewGift(gift)}
+                  latestActivity={latestAdminActivity}
                 />
               ) : (
                 <ProfileView
@@ -3308,12 +3560,24 @@ function AppShell() {
                   onOpenAdminDashboard={
                     currentUser.isAdmin ? () => handleSelectBottomTab('admin') : undefined
                   }
-                  onUpdateProfile={(name, bio) => void handleUpdateProfile(name, bio)}
+                  onOpenGemsHub={() => setShowGemsHubModal(true)}
+                  onOpenAgentPortal={
+                    currentUser.isAgent ? () => setShowAgentPortalModal(true) : undefined
+                  }
+                  onUpdateProfile={(name, bio, avatarUrl) =>
+                    void handleUpdateProfile(name, bio, avatarUrl)
+                  }
                   onClaimDailyReward={() => void handleClaimDailyReward()}
                   onPreviewGift={(gift) => handlePreviewGift(gift)}
                   onEnterRoom={handleRequestEnterRoom}
                   onReopenRoom={handleReopenRoom}
                   onOpenCreateRoom={() => setShowCreateRoomModal(true)}
+                  progressionSnapshot={progressionSnapshot}
+                  onProgressionUpdated={setProgressionSnapshot}
+                  onUserUpdated={(updated) => setCurrentUser((prev) => ({ ...prev, ...updated }))}
+                  storeCosmetics={storeCosmetics}
+                  onEquipCosmetic={handleEquipCosmetic}
+                  onNotify={showToast}
                 />
               )}
             </main>
@@ -3996,6 +4260,38 @@ function AppShell() {
         notifications={notifications}
         onMarkRead={handleMarkNotificationsRead}
         onOpenRoom={(rid) => handleRequestEnterRoom(rid)}
+      />
+
+      {showQuestsModal && (
+        <QuestsAchievementsView
+          isModal
+          currentUser={currentUser}
+          initialSnapshot={progressionSnapshot}
+          onUserUpdated={(updated) => setCurrentUser((prev) => ({ ...prev, ...updated }))}
+          onSnapshotUpdated={setProgressionSnapshot}
+          onNotify={showToast}
+          onClose={() => setShowQuestsModal(false)}
+        />
+      )}
+
+      <GemsHubModal
+        open={showGemsHubModal}
+        currentUser={currentUser}
+        transactions={walletTransactions}
+        agentsRefreshTick={agentsRefreshTick}
+        onClose={() => setShowGemsHubModal(false)}
+        onUserUpdated={(updated) => setCurrentUser((prev) => ({ ...prev, ...updated }))}
+        onTransactionAdded={(tx) => setWalletTransactions((prev) => [tx, ...prev])}
+        onOpenAgentPortal={() => setShowAgentPortalModal(true)}
+        showToast={showToast}
+      />
+
+      <AgentPortalModal
+        open={showAgentPortalModal}
+        currentUser={currentUser}
+        refreshTick={agentPortalRefreshTick}
+        onClose={() => setShowAgentPortalModal(false)}
+        showToast={showToast}
       />
 
       <PublicProfileModal

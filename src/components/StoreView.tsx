@@ -2,15 +2,17 @@ import { useState } from 'react';
 import {
   BadgeCheck,
   Check,
+  Coins,
   Crown,
   DoorOpen,
+  Gem,
   Image as ImageIcon,
   MessageSquare,
   Palette,
   Sparkles,
   Sticker,
 } from 'lucide-react';
-import type { CosmeticCategory, CosmeticItem, RoomThemeItem, UserProfile } from '../types';
+import type { CosmeticCategory, CosmeticItem, CurrencyType, RoomThemeItem, UserProfile } from '../types';
 import { getLiveRoomThemesCatalog, VIP_PACKAGES } from '../data/themesRegistry';
 import { getCosmeticsByCategory } from '../data/cosmeticsRegistry';
 import { formatUserCoins, isUserPrimaryOwner } from '../utils/ownerPrivileges';
@@ -25,14 +27,17 @@ interface StoreViewProps {
   storeCosmetics?: CosmeticItem[];
   storeThemes?: RoomThemeItem[];
   onPurchaseVip: (
-    packageId: string
-  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
+    packageId: string,
+    payWith?: CurrencyType
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }>;
   onPurchaseTheme: (
-    themeId: string
-  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
+    themeId: string,
+    payWith?: CurrencyType
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }>;
   onPurchaseCosmetic: (
-    itemId: string
-  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number }>;
+    itemId: string,
+    payWith?: CurrencyType
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }>;
   onEquipCosmetic: (
     category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
     itemId: string
@@ -70,8 +75,10 @@ export function StoreView({
   onEquipCosmetic,
 }: StoreViewProps) {
   const [subTab, setSubTab] = useState<StoreTab>('vip');
+  const [payWith, setPayWith] = useState<CurrencyType>('coins');
   const [statusMsg, setStatusMsg] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const myGems = Math.max(0, Math.floor(Number(currentUser.gems) || 0));
 
   const ownedThemeSet = new Set(currentUser.ownedThemes ?? []);
   const ownedCosmeticSet = new Set(currentUser.ownedCosmetics ?? []);
@@ -125,20 +132,29 @@ export function StoreView({
         return;
       }
 
-      const res = await onPurchaseCosmetic(item.id);
+      const res = await onPurchaseCosmetic(item.id, payWith);
       if (!res.ok) {
         setStatusMsg(res.error || 'تعذر إتمام الشراء.');
         return;
       }
-      const remCoins =
-        typeof res.remainingCoins === 'number'
-          ? res.remainingCoins
-          : Math.max(0, currentUser.coins - item.price);
-      setStatusMsg(
-        isUnlimited
-          ? `تم الحصول على "${item.name}" · الرصيد: ∞ بلا حدود`
-          : `تم شراء "${item.name}" · تم خصم ${(res.deductedAmount ?? item.price).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
-      );
+      if (payWith === 'gems') {
+        const remGems = typeof res.remainingGems === 'number' ? res.remainingGems : Math.max(0, myGems - item.price);
+        setStatusMsg(
+          isUnlimited
+            ? `تم الحصول على "${item.name}" · الرصيد: ∞ بلا حدود`
+            : `تم شراء "${item.name}" بـ ${(res.deductedAmount ?? item.price).toLocaleString('en-US')} جوهرة · المتبقي: ${remGems.toLocaleString('en-US')} جوهرة`
+        );
+      } else {
+        const remCoins =
+          typeof res.remainingCoins === 'number'
+            ? res.remainingCoins
+            : Math.max(0, currentUser.coins - item.price);
+        setStatusMsg(
+          isUnlimited
+            ? `تم الحصول على "${item.name}" · الرصيد: ∞ بلا حدود`
+            : `تم شراء "${item.name}" · تم خصم ${(res.deductedAmount ?? item.price).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
+        );
+      }
     } finally {
       setBusyId(null);
     }
@@ -148,14 +164,15 @@ export function StoreView({
     const owned = isUnlimited || ownedCosmeticSet.has(item.id);
     const equippable = item.category !== 'sticker_pack';
     const isEquipped = equippable && getEquippedForCategory(item.category) === item.id;
-    const canAfford = isUnlimited || owned || currentUser.coins >= item.price;
-    const remainingAfter = Math.max(0, currentUser.coins - item.price);
+    const activeBalance = payWith === 'gems' ? myGems : currentUser.coins;
+    const canAfford = isUnlimited || owned || activeBalance >= item.price;
+    const remainingAfter = Math.max(0, activeBalance - item.price);
 
     return (
       <div className="mt-2.5 flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2 text-[10.5px]">
-          <span className="font-mono-num font-bold text-amber-300">
-            {item.price.toLocaleString('en-US')} عملة
+          <span className={`font-mono-num font-bold ${payWith === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
+            {item.price.toLocaleString('en-US')} {payWith === 'gems' ? 'جوهرة' : 'عملة'}
           </span>
           {!owned && !isUnlimited && (
             <span className={`font-mono-num truncate text-[10px] ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
@@ -209,11 +226,32 @@ export function StoreView({
               VIP، إطارات، توثيق، خلفيات دردشة وغرف، وملصقات حصرية
             </p>
           </div>
-          <div className="rounded-2xl border border-amber-400/35 bg-[#161230] px-3 py-2 text-center shrink-0">
-            <p className="text-[10px] text-amber-200/80">رصيدك</p>
-            <p className="font-mono-num text-sm font-black text-amber-300" data-testid="store-coins-balance">
-              {formatUserCoins(currentUser, { withLabel: true })}
-            </p>
+          <div className="flex flex-col items-end gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#12062a] p-1">
+              <button
+                type="button"
+                onClick={() => setPayWith('coins')}
+                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[10px] font-bold transition-colors ${
+                  payWith === 'coins' ? 'bg-amber-400/25 text-amber-200' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Coins className="h-3 w-3" />
+                <span className="font-mono-num">{formatUserCoins(currentUser)}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayWith('gems')}
+                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[10px] font-bold transition-colors ${
+                  payWith === 'gems' ? 'bg-teal-400/25 text-teal-200' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Gem className="h-3 w-3" />
+                <span className="font-mono-num">{myGems.toLocaleString('en-US')}</span>
+              </button>
+            </div>
+            <span className="text-[10px] text-slate-300/80" data-testid="store-coins-balance">
+              الدفع بـ {payWith === 'gems' ? 'الجواهر' : 'العملات'}
+            </span>
           </div>
         </div>
 
@@ -260,8 +298,9 @@ export function StoreView({
             const currentRank = isUnlimited ? 3 : tierRank[currentUser.vipTier || 'none'] ?? 0;
             const pkgRank = tierRank[pkg.tier] ?? 1;
             const isHigherOwned = !isOwned && currentRank > pkgRank;
-            const canAfford = isUnlimited || currentUser.coins >= pkg.priceCoins;
-            const remainingAfter = Math.max(0, currentUser.coins - pkg.priceCoins);
+            const activeBalance = payWith === 'gems' ? myGems : currentUser.coins;
+            const canAfford = isUnlimited || activeBalance >= pkg.priceCoins;
+            const remainingAfter = Math.max(0, activeBalance - pkg.priceCoins);
             return (
               <div
                 key={pkg.id}
@@ -306,19 +345,23 @@ export function StoreView({
                     type="button"
                     disabled={isOwned || (!canAfford && !isUnlimited)}
                     onClick={async () => {
-                      const res = await onPurchaseVip(pkg.id);
+                      const res = await onPurchaseVip(pkg.id, payWith);
                       if (!res.ok) {
                         setStatusMsg(res.error || 'تعذر تفعيل الباقة.');
                         return;
                       }
-                      const remCoins =
-                        typeof res.remainingCoins === 'number'
-                          ? res.remainingCoins
-                          : Math.max(0, currentUser.coins - pkg.priceCoins);
+                      const remValue =
+                        payWith === 'gems'
+                          ? typeof res.remainingGems === 'number'
+                            ? res.remainingGems
+                            : Math.max(0, myGems - pkg.priceCoins)
+                          : typeof res.remainingCoins === 'number'
+                            ? res.remainingCoins
+                            : Math.max(0, currentUser.coins - pkg.priceCoins);
                       setStatusMsg(
                         isUnlimited
                           ? `تم تفعيل ${pkg.name} لحسابك! الرصيد: ∞ بلا حدود`
-                          : `تم تفعيل ${pkg.name} · تم خصم ${(res.deductedAmount ?? pkg.priceCoins).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
+                          : `تم تفعيل ${pkg.name} · المتبقي: ${remValue.toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'عملة'}`
                       );
                     }}
                     className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-extrabold disabled:opacity-55 ${
@@ -560,7 +603,8 @@ export function StoreView({
         <div className="grid grid-cols-2 gap-3" data-testid="store-themes-grid">
           {liveThemes.map((theme) => {
             const isOwned = theme.price === 0 || isRoyalVip || ownedThemeSet.has(theme.id);
-            const canAfford = isUnlimited || isOwned || currentUser.coins >= theme.price;
+            const activeBalance = payWith === 'gems' ? myGems : currentUser.coins;
+            const canAfford = isUnlimited || isOwned || activeBalance >= theme.price;
             return (
               <div
                 key={theme.id}
@@ -598,19 +642,23 @@ export function StoreView({
                   type="button"
                   disabled={isOwned || (!canAfford && !isUnlimited)}
                   onClick={async () => {
-                    const res = await onPurchaseTheme(theme.id);
+                    const res = await onPurchaseTheme(theme.id, payWith);
                     if (!res.ok) {
                       setStatusMsg(res.error || 'تعذر شراء الخلفية.');
                       return;
                     }
-                    const remCoins =
-                      typeof res.remainingCoins === 'number'
-                        ? res.remainingCoins
-                        : Math.max(0, currentUser.coins - theme.price);
+                    const remValue =
+                      payWith === 'gems'
+                        ? typeof res.remainingGems === 'number'
+                          ? res.remainingGems
+                          : Math.max(0, myGems - theme.price)
+                        : typeof res.remainingCoins === 'number'
+                          ? res.remainingCoins
+                          : Math.max(0, currentUser.coins - theme.price);
                     setStatusMsg(
                       isUnlimited
                         ? `تم امتلاك خلفية "${theme.name}" · الرصيد: ∞ بلا حدود`
-                        : `تم امتلاك "${theme.name}" · تم خصم ${(res.deductedAmount ?? theme.price).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
+                        : `تم امتلاك "${theme.name}" · تم خصم ${(res.deductedAmount ?? theme.price).toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'عملة'} · المتبقي: ${remValue.toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'عملة'}`
                     );
                   }}
                   className={`mt-2 min-h-[34px] w-full rounded-xl text-[11px] font-extrabold disabled:opacity-50 ${

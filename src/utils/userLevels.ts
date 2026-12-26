@@ -1,0 +1,63 @@
+export const MIN_USER_LEVEL = 1;
+export const MAX_USER_LEVEL = 60;
+
+export interface UserLevelProgress {
+  level: number;
+  xp: number;
+  currentLevelMinXp: number;
+  nextLevelXp: number | null;
+  xpToNextLevel: number;
+  progressPct: number;
+  title: string;
+  badgeColor: string;
+}
+
+export function getXpForUserLevel(level: number): number {
+  const clamped = Math.max(MIN_USER_LEVEL, Math.min(MAX_USER_LEVEL, Math.floor(level)));
+  if (clamped <= 1) return 0;
+  // Steep progressive curve: easy entry (Lv.2 = 500 XP), genuinely hard at higher tiers
+  // Lv.5 ≈ 14,912 | Lv.10 ≈ 108,828 | Lv.15 ≈ 321,346 | Lv.20 ≈ 681,028 | Lv.30 ≈ 1,980,750
+  return Math.round(500 * Math.pow(clamped - 1, 2.45));
+}
+
+export function resolveUserRank(level: number): { title: string; badgeColor: string } {
+  if (level >= 50) return { title: 'أسطورة صَوتنا', badgeColor: '#FDE68A' };
+  if (level >= 40) return { title: 'إمبراطور الصوت', badgeColor: '#FBBF24' };
+  if (level >= 30) return { title: 'سفير النخبة', badgeColor: '#F59E0B' };
+  if (level >= 20) return { title: 'نجم ملكي', badgeColor: '#C084FC' };
+  if (level >= 15) return { title: 'متألق ماسي', badgeColor: '#38BDF8' };
+  if (level >= 10) return { title: 'فارس ذهبي', badgeColor: '#FCD34D' };
+  if (level >= 5) return { title: 'عضو متميز', badgeColor: '#CBD5E1' };
+  return { title: 'عضو جديد', badgeColor: '#A78BFA' };
+}
+
+export function calculateUserLevelFromXp(rawXp: number): UserLevelProgress {
+  const xp = Math.max(0, Math.floor(Number.isFinite(rawXp) ? rawXp : 0));
+  let level = MIN_USER_LEVEL;
+  for (let l = MIN_USER_LEVEL + 1; l <= MAX_USER_LEVEL; l++) {
+    if (xp >= getXpForUserLevel(l)) {
+      level = l;
+    } else {
+      break;
+    }
+  }
+  const currentLevelMinXp = getXpForUserLevel(level);
+  const nextLevelXp = level < MAX_USER_LEVEL ? getXpForUserLevel(level + 1) : null;
+  const span = nextLevelXp !== null ? nextLevelXp - currentLevelMinXp : 0;
+  const progressPct =
+    nextLevelXp !== null
+      ? Math.min(100, Math.max(0, Math.round(((xp - currentLevelMinXp) / Math.max(1, span)) * 100)))
+      : 100;
+  const { title, badgeColor } = resolveUserRank(level);
+
+  return {
+    level,
+    xp,
+    currentLevelMinXp,
+    nextLevelXp,
+    xpToNextLevel: nextLevelXp !== null ? Math.max(0, nextLevelXp - xp) : 0,
+    progressPct,
+    title,
+    badgeColor,
+  };
+}

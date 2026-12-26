@@ -1,19 +1,28 @@
 import type {
+  AdminAgentsOverview,
+  AgentLedgerEntry,
+  AgentPortalPayload,
+  AgentProfile,
   AppNotification,
   CosmeticCategory,
   CosmeticItem,
+  CurrencyType,
   DirectMessage,
   DominoMatchMode,
   FeedComment,
   FeedMediaKind,
   FeedPost,
+  FeedPostVisibility,
   FeedStory,
   FriendshipRecord,
   GameChatMessage,
+  GemRechargeCode,
   GiftItem,
+  LookupUserPreview,
   ModerationReport,
   ModeratorPermission,
   OnlineGameInvite,
+  PublicAgentInfo,
   PublicUserProfile,
   RecentOpponent,
   RoomCategory,
@@ -25,6 +34,7 @@ import type {
   RoomMessage,
   RoomPrivacy,
   RoomThemeItem,
+  UserCurrencyAuditResponse,
   UserProfile,
   VoiceRoom,
   WalletTransaction,
@@ -122,10 +132,15 @@ export function loginWithEmailApi(payload: {
   });
 }
 
-export function updateProfileApi(uid: string, displayName: string, bio: string): Promise<{ ok: true; user: UserProfile }> {
+export function updateProfileApi(
+  uid: string,
+  displayName: string,
+  bio: string,
+  avatarUrl?: string
+): Promise<{ ok: true; user: UserProfile }> {
   return apiFetch('/api/profile', uid, {
     method: 'PATCH',
-    body: JSON.stringify({ displayName, bio }),
+    body: JSON.stringify({ displayName, bio, ...(avatarUrl ? { avatarUrl } : {}) }),
   });
 }
 
@@ -198,8 +213,9 @@ export function moderateMemberApi(
   uid: string,
   roomId: string,
   payload: {
-    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator';
+    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator' | 'set_rank';
     targetUid: string;
+    role?: 'co_owner' | 'moderator' | 'vip_member' | 'listener';
     permissions?: ModeratorPermission[];
     reason?: string;
   }
@@ -279,7 +295,12 @@ export function claimDailyRewardApi(uid: string) {
   });
 }
 
-export function purchaseThemeApi(uid: string, themeId: string, roomId?: string) {
+export function purchaseThemeApi(
+  uid: string,
+  themeId: string,
+  roomId?: string,
+  payWith: CurrencyType = 'coins'
+) {
   return apiFetch<{
     ok: true;
     user: UserProfile;
@@ -287,35 +308,46 @@ export function purchaseThemeApi(uid: string, themeId: string, roomId?: string) 
     tx?: WalletTransaction;
     deductedAmount?: number;
     remainingCoins?: number;
+    remainingGems?: number;
   }>('/api/themes/purchase', uid, {
     method: 'POST',
-    body: JSON.stringify({ themeId, roomId }),
+    body: JSON.stringify({ themeId, roomId, payWith }),
   });
 }
 
-export function purchaseVipApi(uid: string, packageId: string) {
+export function purchaseVipApi(
+  uid: string,
+  packageId: string,
+  payWith: CurrencyType = 'coins'
+) {
   return apiFetch<{
     ok: true;
     user: UserProfile;
     tx?: WalletTransaction;
     deductedAmount?: number;
     remainingCoins?: number;
+    remainingGems?: number;
   }>('/api/vip/purchase', uid, {
     method: 'POST',
-    body: JSON.stringify({ packageId }),
+    body: JSON.stringify({ packageId, payWith }),
   });
 }
 
-export function purchaseCosmeticApi(uid: string, itemId: string) {
+export function purchaseCosmeticApi(
+  uid: string,
+  itemId: string,
+  payWith: CurrencyType = 'coins'
+) {
   return apiFetch<{
     ok: true;
     user: UserProfile;
     tx?: WalletTransaction;
     deductedAmount?: number;
     remainingCoins?: number;
+    remainingGems?: number;
   }>('/api/cosmetics/purchase', uid, {
     method: 'POST',
-    body: JSON.stringify({ itemId }),
+    body: JSON.stringify({ itemId, payWith }),
   });
 }
 
@@ -589,6 +621,7 @@ export interface AdminDashboardPayload {
     target: string;
     createdAt: number;
   }>;
+  activityLogs?: import('../types').MemberActivityEntry[];
 }
 
 export function fetchAdminSecurityStatusApi(uid: string, adminToken?: string) {
@@ -629,6 +662,26 @@ export function fetchAdminDashboardApi(uid: string, adminToken: string) {
   return apiFetch<AdminDashboardPayload>('/api/admin/dashboard', uid, {
     headers: { 'x-admin-token': adminToken },
   });
+}
+
+export function fetchAdminActivityLogsApi(
+  uid: string,
+  adminToken: string,
+  opts?: { category?: string; targetUid?: string; q?: string; limit?: number }
+) {
+  const params = new URLSearchParams();
+  if (opts?.category && opts.category !== 'all') params.set('category', opts.category);
+  if (opts?.targetUid) params.set('uid', opts.targetUid);
+  if (opts?.q) params.set('q', opts.q);
+  if (opts?.limit) params.set('limit', String(opts.limit));
+  const qs = params.toString();
+  return apiFetch<{ ok: true; logs: import('../types').MemberActivityEntry[] }>(
+    `/api/admin/activity-logs${qs ? `?${qs}` : ''}`,
+    uid,
+    {
+      headers: { 'x-admin-token': adminToken },
+    }
+  );
 }
 
 export function executeAdminActionApi(
@@ -1044,12 +1097,50 @@ export function fetchFeedApi(
 
 export function createFeedPostApi(
   uid: string,
-  payload: { mediaKind: FeedMediaKind; mediaUrl: string; caption?: string }
+  payload: {
+    mediaKind: FeedMediaKind;
+    mediaUrl: string;
+    caption?: string;
+    visibility?: FeedPostVisibility;
+    allowedUids?: string[];
+  }
 ): Promise<{ ok: true; post: FeedPost }> {
   return apiFetch<{ ok: true; post: FeedPost }>('/api/feed/posts', uid, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export function updateFeedPostPrivacyApi(
+  uid: string,
+  postId: string,
+  payload: { visibility: FeedPostVisibility; allowedUids?: string[] }
+): Promise<{ ok: true; post: FeedPost }> {
+  return apiFetch<{ ok: true; post: FeedPost }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/privacy`,
+    uid,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function toggleSaveFeedPostApi(
+  uid: string,
+  postId: string
+): Promise<{ ok: true; saved: boolean; savedPostIds: string[] }> {
+  return apiFetch<{ ok: true; saved: boolean; savedPostIds: string[] }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/save`,
+    uid,
+    { method: 'POST' }
+  );
+}
+
+export function fetchSavedFeedPostsApi(
+  uid: string
+): Promise<{ ok: true; posts: FeedPost[] }> {
+  return apiFetch<{ ok: true; posts: FeedPost[] }>('/api/feed/saved', uid);
 }
 
 export function deleteFeedPostApi(uid: string, postId: string): Promise<{ ok: true }> {
@@ -1153,3 +1244,268 @@ export function changeAccountPasswordApi(
     body: JSON.stringify(payload),
   });
 }
+
+/* ==================== DAILY QUESTS & ACHIEVEMENTS ==================== */
+
+export function fetchProgressionApi(
+  uid: string
+): Promise<{ ok: true; snapshot: import('../types').ProgressionSnapshot }> {
+  return apiFetch<{ ok: true; snapshot: import('../types').ProgressionSnapshot }>(
+    '/api/progress',
+    uid
+  );
+}
+
+export function claimDailyTaskApi(
+  uid: string,
+  taskId: string
+): Promise<{
+  ok: true;
+  user: UserProfile;
+  snapshot: import('../types').ProgressionSnapshot;
+  rewardCoins: number;
+  rewardXp: number;
+}> {
+  return apiFetch('/api/progress/daily/claim', uid, {
+    method: 'POST',
+    body: JSON.stringify({ taskId }),
+  });
+}
+
+export function claimAchievementApi(
+  uid: string,
+  achievementId: string
+): Promise<{
+  ok: true;
+  user: UserProfile;
+  snapshot: import('../types').ProgressionSnapshot;
+  rewardCoins: number;
+  rewardXp: number;
+}> {
+  return apiFetch('/api/progress/achievements/claim', uid, {
+    method: 'POST',
+    body: JSON.stringify({ achievementId }),
+  });
+}
+
+/* ==================== FRIEND PRIVACY & BLOCK ==================== */
+
+export function updateFriendPrivacyApi(
+  uid: string,
+  payload: { allowFriendRoomFollow?: boolean; allowFriendGameSpectate?: boolean }
+): Promise<{ ok: true; user: UserProfile }> {
+  return apiFetch('/api/privacy/friends', uid, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchBlockedUsersApi(
+  uid: string
+): Promise<{ ok: true; users: UserProfile[]; blockedUids: string[] }> {
+  return apiFetch('/api/friends/blocked', uid);
+}
+
+export function blockUserApi(
+  uid: string,
+  targetUid: string
+): Promise<{
+  ok: true;
+  blockedUids: string[];
+  removedFriendshipIds: string[];
+  user: UserProfile;
+}> {
+  return apiFetch('/api/friends/block', uid, {
+    method: 'POST',
+    body: JSON.stringify({ targetUid }),
+  });
+}
+
+export function unblockUserApi(
+  uid: string,
+  targetUid: string
+): Promise<{ ok: true; blockedUids: string[]; user: UserProfile }> {
+  return apiFetch(`/api/friends/block/${encodeURIComponent(targetUid)}`, uid, {
+    method: 'DELETE',
+  });
+}
+
+// ==================== GEMS, AGENTS & CURRENCY AUDIT ====================
+
+export function fetchPublicAgentsApi(
+  uid: string
+): Promise<{ ok: true; agents: PublicAgentInfo[]; governorates: string[] }> {
+  return apiFetch('/api/gems/agents', uid);
+}
+
+export function lookupGemUserApi(
+  uid: string,
+  query: string
+): Promise<{ ok: true; user: LookupUserPreview | null }> {
+  return apiFetch(`/api/gems/lookup-user?q=${encodeURIComponent(query)}`, uid);
+}
+
+export function redeemGemCodeApi(
+  uid: string,
+  code: string
+): Promise<{
+  ok: true;
+  user: UserProfile;
+  tx: WalletTransaction;
+  gemsAdded: number;
+  agentName: string;
+  code: string;
+}> {
+  return apiFetch('/api/gems/redeem', uid, {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+}
+
+export function transferGemsApi(
+  uid: string,
+  targetIdentifier: string,
+  amount: number,
+  note?: string
+): Promise<{
+  ok: true;
+  sender: UserProfile;
+  recipient: UserProfile;
+  isToAgent: boolean;
+  grossAmount: number;
+  feeAmount: number;
+  netAmount: number;
+  tx: WalletTransaction;
+}> {
+  return apiFetch('/api/gems/transfer', uid, {
+    method: 'POST',
+    body: JSON.stringify({ targetIdentifier, amount, note }),
+  });
+}
+
+export function fetchAgentPortalApi(uid: string): Promise<{ ok: true } & AgentPortalPayload> {
+  return apiFetch('/api/agent/portal', uid);
+}
+
+export function agentDirectChargeApi(
+  uid: string,
+  targetIdentifier: string,
+  amount: number,
+  note?: string
+): Promise<{
+  ok: true;
+  agent: AgentProfile;
+  targetUser: UserProfile;
+  tx: WalletTransaction;
+}> {
+  return apiFetch('/api/agent/direct-charge', uid, {
+    method: 'POST',
+    body: JSON.stringify({ targetIdentifier, amount, note }),
+  });
+}
+
+export function fetchAdminAgentsApi(
+  uid: string,
+  adminToken: string
+): Promise<{ ok: true } & AdminAgentsOverview> {
+  return apiFetch('/api/admin/agents', uid, {
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function adminUpsertAgentApi(
+  uid: string,
+  adminToken: string,
+  payload: {
+    agentId?: string;
+    userIdentifier?: string;
+    name: string;
+    phone: string;
+    governorate: string;
+    avatarUrl?: string;
+    agentCode?: string;
+    isActive?: boolean;
+    initialBalance?: number;
+  }
+): Promise<{
+  ok: true;
+  agent: AgentProfile;
+  user?: UserProfile;
+  overview: AdminAgentsOverview;
+}> {
+  return apiFetch('/api/admin/agents', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminAdjustAgentBalanceApi(
+  uid: string,
+  adminToken: string,
+  agentId: string,
+  amount: number,
+  note?: string
+): Promise<{
+  ok: true;
+  agent: AgentProfile;
+  entry: AgentLedgerEntry;
+  overview: AdminAgentsOverview;
+}> {
+  return apiFetch(`/api/admin/agents/${encodeURIComponent(agentId)}/balance`, uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify({ amount, note }),
+  });
+}
+
+export function adminCreateGemCodesApi(
+  uid: string,
+  adminToken: string,
+  payload: {
+    agentId: string;
+    gemsAmount: number;
+    count: number;
+    expiresInDays?: number;
+    deductFromAgent?: boolean;
+    note?: string;
+  }
+): Promise<{
+  ok: true;
+  codes: GemRechargeCode[];
+  agent: AgentProfile;
+  overview: AdminAgentsOverview;
+}> {
+  return apiFetch('/api/admin/agents/codes', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminCancelGemCodeApi(
+  uid: string,
+  adminToken: string,
+  codeId: string
+): Promise<{
+  ok: true;
+  code: GemRechargeCode;
+  agent?: AgentProfile;
+  overview: AdminAgentsOverview;
+}> {
+  return apiFetch(`/api/admin/agents/codes/${encodeURIComponent(codeId)}/cancel`, uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function fetchAdminUserCurrencyAuditApi(
+  uid: string,
+  adminToken: string,
+  targetUid: string
+): Promise<{ ok: true; audit: UserCurrencyAuditResponse }> {
+  return apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}/currency-audit`, uid, {
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  Bookmark,
   Camera,
   Check,
   ChevronLeft,
@@ -9,9 +11,11 @@ import {
   Coins,
   Film,
   Gift,
+  Globe,
   Heart,
   Image as ImageIcon,
   Loader2,
+  Lock,
   MessageCircle,
   Play,
   Plus,
@@ -19,11 +23,19 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import type { FeedMediaKind, FeedPost, FeedStory, GiftItem, UserProfile } from '../types';
+import type {
+  FeedMediaKind,
+  FeedPost,
+  FeedPostVisibility,
+  FeedStory,
+  GiftItem,
+  UserProfile,
+} from '../types';
 import {
   addFeedCommentApi,
   createFeedPostApi,
@@ -33,11 +45,19 @@ import {
   deleteFeedStoryApi,
   sendFeedGiftApi,
   toggleFeedLikeApi,
+  toggleSaveFeedPostApi,
+  updateFeedPostPrivacyApi,
   uploadFeedMediaApi,
 } from '../services/apiClient';
 import { OwnerEmblem } from './OwnerEmblem';
 import { UserVerifyBadge } from './CosmeticVisuals';
 import { formatUserCoins, hasUserUnlimitedCoins } from '../utils/ownerPrivileges';
+
+interface FeedFriendOption {
+  uid: string;
+  displayName: string;
+  avatarUrl?: string;
+}
 
 interface SocialFeedViewProps {
   currentUser: UserProfile;
@@ -45,12 +65,22 @@ interface SocialFeedViewProps {
   stories: FeedStory[];
   loading: boolean;
   giftCatalog: GiftItem[];
+  friends?: FeedFriendOption[];
   onPostsChange: (updater: (prev: FeedPost[]) => FeedPost[]) => void;
   onStoriesChange: (updater: (prev: FeedStory[]) => FeedStory[]) => void;
   onUserUpdated: (user: UserProfile) => void;
   onVisitProfile: (uid: string) => void;
   onShowToast: (message: string) => void;
   onRefresh: () => void;
+}
+
+function getVisibilityMeta(vis?: FeedPostVisibility): {
+  label: string;
+  Icon: typeof Globe;
+} {
+  if (vis === 'friends') return { label: 'الأصدقاء', Icon: Users };
+  if (vis === 'selected_friends') return { label: 'أشخاص محددون', Icon: Lock };
+  return { label: 'عام', Icon: Globe };
 }
 
 type FeedFilter = 'all' | 'image' | 'reel' | 'video';
@@ -74,8 +104,10 @@ function ReelSlide({
   currentUser,
   onToggleMute,
   onToggleLike,
+  onToggleSave,
   onOpenComments,
   onOpenGift,
+  onEditPrivacy,
   onDeletePost,
   onVisitProfile,
 }: {
@@ -85,8 +117,10 @@ function ReelSlide({
   currentUser: UserProfile;
   onToggleMute: () => void;
   onToggleLike: (post: FeedPost) => void;
+  onToggleSave: (post: FeedPost) => void;
   onOpenComments: (postId: string) => void;
   onOpenGift: (post: FeedPost) => void;
+  onEditPrivacy: (post: FeedPost) => void;
   onDeletePost: (post: FeedPost) => void;
   onVisitProfile: (uid: string) => void;
 }) {
@@ -191,12 +225,34 @@ function ReelSlide({
 
         <button
           type="button"
+          onClick={() => onToggleSave(post)}
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white backdrop-blur-md active:scale-90 transition-transform"
+          aria-label={post.savedByMe ? 'إلغاء الحفظ' : 'حفظ'}
+        >
+          <Bookmark
+            className={`h-4 w-4 ${post.savedByMe ? 'fill-amber-300 text-amber-300' : ''}`}
+          />
+        </button>
+
+        <button
+          type="button"
           onClick={onToggleMute}
           className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white backdrop-blur-md"
           aria-label={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
         >
           {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
         </button>
+
+        {isMine && (
+          <button
+            type="button"
+            onClick={() => onEditPrivacy(post)}
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-amber-300/35 bg-black/45 text-amber-200 backdrop-blur-md"
+            aria-label="الخصوصية"
+          >
+            <Lock className="h-4 w-4" />
+          </button>
+        )}
 
         {canDelete && (
           <button
@@ -254,6 +310,7 @@ export function SocialFeedView({
   stories,
   loading,
   giftCatalog,
+  friends = [],
   onPostsChange,
   onStoriesChange,
   onUserUpdated,
@@ -269,9 +326,19 @@ export function SocialFeedView({
   const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string>('');
   const [mediaConfirmed, setMediaConfirmed] = useState(false);
   const [composerCaption, setComposerCaption] = useState('');
+  const [composerVisibility, setComposerVisibility] = useState<FeedPostVisibility>('public');
+  const [composerAllowedUids, setComposerAllowedUids] = useState<string[]>([]);
   const [composerBusy, setComposerBusy] = useState(false);
   const [composerError, setComposerError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [deleteConfirmPost, setDeleteConfirmPost] = useState<FeedPost | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const [privacyEditPost, setPrivacyEditPost] = useState<FeedPost | null>(null);
+  const [privacyDraft, setPrivacyDraft] = useState<FeedPostVisibility>('public');
+  const [privacyAllowedDraft, setPrivacyAllowedDraft] = useState<string[]>([]);
+  const [privacyBusy, setPrivacyBusy] = useState(false);
 
   const [commentPostId, setCommentPostId] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
@@ -406,6 +473,8 @@ export function SocialFeedView({
       setComposerTarget(target);
       setComposerError('');
       setComposerCaption('');
+      setComposerVisibility('public');
+      setComposerAllowedUids([]);
       clearStagedMedia();
       setShowComposer(true);
     },
@@ -416,6 +485,8 @@ export function SocialFeedView({
     if (composerBusy) return;
     setShowComposer(false);
     setComposerCaption('');
+    setComposerVisibility('public');
+    setComposerAllowedUids([]);
     setComposerError('');
     clearStagedMedia();
   }, [composerBusy, clearStagedMedia]);
@@ -483,6 +554,8 @@ export function SocialFeedView({
           mediaKind,
           mediaUrl: uploaded.url,
           caption: composerCaption.trim(),
+          visibility: composerVisibility,
+          allowedUids: composerVisibility === 'selected_friends' ? composerAllowedUids : undefined,
         });
         onPostsChange((prev) =>
           prev.some((p) => p.id === created.post.id) ? prev : [created.post, ...prev]
@@ -497,6 +570,8 @@ export function SocialFeedView({
       }
       setShowComposer(false);
       setComposerCaption('');
+      setComposerVisibility('public');
+      setComposerAllowedUids([]);
       clearStagedMedia();
     } catch (err) {
       setComposerError(err instanceof Error ? err.message : 'تعذر النشر، حاول مرة أخرى.');
@@ -514,16 +589,72 @@ export function SocialFeedView({
     }
   };
 
-  const handleDeletePost = async (post: FeedPost) => {
+  const handleToggleSave = async (post: FeedPost) => {
+    try {
+      const res = await toggleSaveFeedPostApi(currentUser.uid, post.id);
+      onPostsChange((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, savedByMe: res.saved } : p))
+      );
+      onShowToast(res.saved ? 'تم حفظ المنشور في المحفوظات بملفك الشخصي' : 'تمت إزالة المنشور من المحفوظات');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'تعذر تحديث الحفظ');
+    }
+  };
+
+  const openPrivacyEditor = (post: FeedPost) => {
+    setPrivacyEditPost(post);
+    setPrivacyDraft(post.visibility || 'public');
+    setPrivacyAllowedDraft(Array.isArray(post.allowedUids) ? post.allowedUids : []);
+  };
+
+  const handleSavePrivacy = async () => {
+    if (!privacyEditPost || privacyBusy) return;
+    if (privacyDraft === 'selected_friends' && privacyAllowedDraft.length === 0) {
+      onShowToast('اختر صديقاً واحداً على الأقل أو اختر عام / الأصدقاء');
+      return;
+    }
+    setPrivacyBusy(true);
+    try {
+      const res = await updateFeedPostPrivacyApi(currentUser.uid, privacyEditPost.id, {
+        visibility: privacyDraft,
+        allowedUids: privacyDraft === 'selected_friends' ? privacyAllowedDraft : undefined,
+      });
+      onPostsChange((prev) => prev.map((p) => (p.id === privacyEditPost.id ? res.post : p)));
+      setPrivacyEditPost(null);
+      onShowToast('تم تحديث خصوصية المنشور');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'تعذر تحديث الخصوصية');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
+
+  const handleDeletePost = (post: FeedPost) => {
+    setDeleteConfirmPost(post);
+  };
+
+  const confirmDeletePost = async () => {
+    if (!deleteConfirmPost || deleteBusy) return;
+    const post = deleteConfirmPost;
+    setDeleteBusy(true);
     try {
       await deleteFeedPostApi(currentUser.uid, post.id);
       onPostsChange((prev) => prev.filter((p) => p.id !== post.id));
       if (activeReelId === post.id) {
         setActiveReelId(null);
       }
-      onShowToast('تم حذف المنشور');
+      setDeleteConfirmPost(null);
+      onShowToast(
+        post.mediaKind === 'reel'
+          ? 'تم حذف الريلز'
+          : post.mediaKind === 'video'
+            ? 'تم حذف الفيديو'
+            : 'تم حذف المنشور'
+      );
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'تعذر حذف المنشور');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -805,7 +936,7 @@ export function SocialFeedView({
                           <UserVerifyBadge badgeId={post.authorVerifyBadge} size="sm" />
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-purple-200/70">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold text-purple-200/70">
                         <span>{formatRelativeTime(post.createdAt)}</span>
                         <span>•</span>
                         <span>
@@ -815,21 +946,43 @@ export function SocialFeedView({
                               ? 'فيديو'
                               : 'صورة'}
                         </span>
+                        <span>•</span>
+                        {(() => {
+                          const visMeta = getVisibilityMeta(post.visibility);
+                          const VisIcon = visMeta.Icon;
+                          return (
+                            <span className="inline-flex items-center gap-0.5 text-amber-200/80">
+                              <VisIcon className="h-3 w-3" />
+                              {visMeta.label}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                   </button>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1">
                     {post.giftsTotal > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10.5px] font-extrabold text-amber-200">
                         <Gift className="h-3 w-3" />
                         {post.giftsTotal.toLocaleString('en-US')}
                       </span>
                     )}
+                    {isMine && (
+                      <button
+                        type="button"
+                        onClick={() => openPrivacyEditor(post)}
+                        aria-label="تعديل خصوصية المنشور"
+                        title="الخصوصية"
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-amber-200/80 transition-colors hover:bg-amber-400/15 hover:text-amber-200"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     {canDelete && (
                       <button
                         type="button"
-                        onClick={() => void handleDeletePost(post)}
+                        onClick={() => handleDeletePost(post)}
                         aria-label="حذف المنشور"
                         className="flex h-8 w-8 items-center justify-center rounded-full text-purple-200/70 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
                       >
@@ -910,6 +1063,22 @@ export function SocialFeedView({
                     >
                       <MessageCircle className="h-4 w-4 text-amber-200" />
                       <span className="font-mono-num">{commentsCount}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid={`save-post-${post.id}`}
+                      onClick={() => void handleToggleSave(post)}
+                      aria-label={post.savedByMe ? 'إزالة من المحفوظات' : 'حفظ المنشور'}
+                      className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-extrabold transition-all active:scale-95 ${
+                        post.savedByMe
+                          ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
+                          : 'border-white/10 bg-white/5 text-purple-100 hover:bg-white/10'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`h-4 w-4 ${post.savedByMe ? 'fill-amber-300 text-amber-300' : ''}`}
+                      />
                     </button>
                   </div>
 
@@ -1005,6 +1174,7 @@ export function SocialFeedView({
                   currentUser={currentUser}
                   onToggleMute={() => setReelsMuted((m) => !m)}
                   onToggleLike={(p) => void handleToggleLike(p)}
+                  onToggleSave={(p) => void handleToggleSave(p)}
                   onOpenComments={(pid) => {
                     setCommentPostId(pid);
                     setCommentDraft('');
@@ -1016,7 +1186,8 @@ export function SocialFeedView({
                       postId: p.id,
                     })
                   }
-                  onDeletePost={(p) => void handleDeletePost(p)}
+                  onEditPrivacy={(p) => openPrivacyEditor(p)}
+                  onDeletePost={(p) => handleDeletePost(p)}
                   onVisitProfile={(uid) => {
                     setReelsViewerOpen(false);
                     onVisitProfile(uid);
@@ -1201,10 +1372,103 @@ export function SocialFeedView({
                     />
                   </div>
 
+                  {composerTarget !== 'story' && (
+                    <div className="space-y-2 rounded-2xl border border-white/10 bg-black/20 p-3">
+                      <span className="block text-xs font-bold text-amber-200">خصوصية النشر</span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'public', label: 'عام', Icon: Globe },
+                            { id: 'friends', label: 'الأصدقاء', Icon: Users },
+                            { id: 'selected_friends', label: 'أشخاص محددون', Icon: Lock },
+                          ] as const
+                        ).map(({ id, label, Icon }) => {
+                          const active = composerVisibility === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setComposerVisibility(id)}
+                              className={`flex min-h-[38px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-extrabold transition-all ${
+                                active
+                                  ? 'border-amber-300 bg-amber-400/20 text-amber-100'
+                                  : 'border-white/10 bg-white/5 text-purple-100/75'
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5" />
+                              <span className="truncate">{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {composerVisibility === 'selected_friends' && (
+                        <div className="max-h-[140px] space-y-1.5 overflow-y-auto pt-1">
+                          {friends.length === 0 ? (
+                            <p className="text-[11px] text-purple-200/70">
+                              لا يوجد أصدقاء مضافون بعد لتحديدهم.
+                            </p>
+                          ) : (
+                            friends.map((fr) => {
+                              const checked = composerAllowedUids.includes(fr.uid);
+                              return (
+                                <button
+                                  key={fr.uid}
+                                  type="button"
+                                  onClick={() =>
+                                    setComposerAllowedUids((prev) =>
+                                      prev.includes(fr.uid)
+                                        ? prev.filter((id) => id !== fr.uid)
+                                        : [...prev, fr.uid]
+                                    )
+                                  }
+                                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-right text-xs transition-colors ${
+                                    checked
+                                      ? 'border-amber-300/60 bg-amber-400/15 text-amber-100'
+                                      : 'border-white/10 bg-white/5 text-purple-100/85'
+                                  }`}
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    {fr.avatarUrl ? (
+                                      <img
+                                        src={fr.avatarUrl}
+                                        alt={fr.displayName}
+                                        className="h-6 w-6 rounded-full object-cover"
+                                      />
+                                    ) : (
+                                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-purple-800 text-[10px] font-bold">
+                                        {fr.displayName.slice(0, 1)}
+                                      </span>
+                                    )}
+                                    <span className="truncate font-bold">{fr.displayName}</span>
+                                  </div>
+                                  <span
+                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                      checked
+                                        ? 'border-amber-300 bg-amber-400 text-[#2b1202]'
+                                        : 'border-white/25'
+                                    }`}
+                                  >
+                                    {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     data-testid="feed-publish-btn"
-                    disabled={composerBusy}
+                    disabled={
+                      composerBusy ||
+                      (composerTarget !== 'story' &&
+                        composerVisibility === 'selected_friends' &&
+                        composerAllowedUids.length === 0)
+                    }
                     onClick={() => void handlePublish()}
                     className="luxe-gold-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl text-sm font-black disabled:opacity-50"
                   >
@@ -1617,6 +1881,178 @@ export function SocialFeedView({
                 </button>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== DELETE CONFIRMATION MODAL ==================== */}
+      {deleteConfirmPost && (
+        <div
+          data-testid="feed-delete-confirm-modal"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-[360px] rounded-3xl border border-rose-400/45 bg-gradient-to-b from-[#2b1156] to-[#14072b] p-5 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/40 bg-rose-500/20 text-rose-300">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <h3 className="font-display text-base font-black text-amber-100">
+              تأكيد حذف{' '}
+              {deleteConfirmPost.mediaKind === 'reel'
+                ? 'الريلز'
+                : deleteConfirmPost.mediaKind === 'video'
+                  ? 'الفيديو'
+                  : 'المنشور'}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-purple-100/85">
+              تنبيه: سيتم حذف هذا{' '}
+              {deleteConfirmPost.mediaKind === 'reel'
+                ? 'الريلز'
+                : deleteConfirmPost.mediaKind === 'video'
+                  ? 'الفيديو'
+                  : 'المنشور'}{' '}
+              نهائياً مع جميع تعليقاته وإعجاباته ولا يمكن التراجع عن ذلك. هل تريد المتابعة؟
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void confirmDeletePost()}
+                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-black text-white transition-colors hover:bg-rose-500 disabled:opacity-50"
+              >
+                {deleteBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    <span>نعم، حذف</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteConfirmPost(null)}
+                className="flex min-h-[42px] items-center justify-center rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-extrabold text-purple-100 hover:bg-white/15"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== EDIT PRIVACY MODAL ==================== */}
+      {privacyEditPost && (
+        <div
+          data-testid="feed-privacy-modal"
+          className="fixed inset-0 z-[90] flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div className="w-full max-w-[400px] rounded-t-3xl border border-amber-300/40 bg-gradient-to-b from-[#2b1156] to-[#14072b] p-4 shadow-2xl sm:rounded-3xl">
+            <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2.5">
+              <h3 className="font-display text-sm font-black text-amber-100">
+                تعديل خصوصية المنشور
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPrivacyEditPost(null)}
+                aria-label="إغلاق"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-amber-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'public', label: 'عام', Icon: Globe },
+                  { id: 'friends', label: 'الأصدقاء', Icon: Users },
+                  { id: 'selected_friends', label: 'أشخاص محددون', Icon: Lock },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = privacyDraft === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setPrivacyDraft(id)}
+                    className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10.5px] font-extrabold transition-all ${
+                      active
+                        ? 'border-amber-300 bg-amber-400/20 text-amber-100'
+                        : 'border-white/10 bg-white/5 text-purple-100/75'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {privacyDraft === 'selected_friends' && (
+              <div className="mt-3 max-h-[180px] space-y-1.5 overflow-y-auto rounded-2xl border border-white/10 bg-black/20 p-2.5">
+                {friends.length === 0 ? (
+                  <p className="text-center text-[11px] text-purple-200/70">
+                    لا يوجد أصدقاء مضافون لتحديدهم.
+                  </p>
+                ) : (
+                  friends.map((fr) => {
+                    const checked = privacyAllowedDraft.includes(fr.uid);
+                    return (
+                      <button
+                        key={fr.uid}
+                        type="button"
+                        onClick={() =>
+                          setPrivacyAllowedDraft((prev) =>
+                            prev.includes(fr.uid)
+                              ? prev.filter((id) => id !== fr.uid)
+                              : [...prev, fr.uid]
+                          )
+                        }
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-right text-xs transition-colors ${
+                          checked
+                            ? 'border-amber-300/60 bg-amber-400/15 text-amber-100'
+                            : 'border-white/10 bg-white/5 text-purple-100/85'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          {fr.avatarUrl ? (
+                            <img
+                              src={fr.avatarUrl}
+                              alt={fr.displayName}
+                              className="h-6 w-6 rounded-full object-cover"
+                            />
+                          ) : (
+                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-purple-800 text-[10px] font-bold">
+                              {fr.displayName.slice(0, 1)}
+                            </span>
+                          )}
+                          <span className="truncate font-bold">{fr.displayName}</span>
+                        </div>
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                            checked
+                              ? 'border-amber-300 bg-amber-400 text-[#2b1202]'
+                              : 'border-white/25'
+                          }`}
+                        >
+                          {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={privacyBusy}
+              onClick={() => void handleSavePrivacy()}
+              className="luxe-gold-btn mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl text-sm font-black disabled:opacity-50"
+            >
+              {privacyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <span>حفظ الخصوصية</span>}
+            </button>
           </div>
         </div>
       )}

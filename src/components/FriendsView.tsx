@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
+  Ban,
   Check,
   ChevronLeft,
   Clock,
   Eye,
+  EyeOff,
   Gamepad2,
   Headphones,
   Loader2,
   MessageSquare,
+  Radio,
   Search,
   User,
   UserPlus,
@@ -21,7 +24,7 @@ import type {
   UserProfile,
   VoiceRoom,
 } from '../types';
-import { searchUsersApi } from '../services/apiClient';
+import { fetchBlockedUsersApi, searchUsersApi } from '../services/apiClient';
 import { Avatar } from './Avatar';
 import { UserVerifyBadge } from './CosmeticVisuals';
 import { OwnerEmblem } from './OwnerEmblem';
@@ -42,9 +45,15 @@ interface FriendsViewProps {
   onJoinRoom: (roomId: string) => void;
   onSpectateGame?: (gameId: string) => void;
   onVisitProfile?: (uid: string) => void;
+  onUpdateFriendPrivacy?: (patch: {
+    allowFriendRoomFollow?: boolean;
+    allowFriendGameSpectate?: boolean;
+  }) => void;
+  onBlockUser?: (targetUid: string, targetName?: string) => void;
+  onUnblockUser?: (targetUid: string, targetName?: string) => void;
 }
 
-type FriendsSubTab = 'friends' | 'requests' | 'recent' | 'discover';
+type FriendsSubTab = 'friends' | 'requests' | 'recent' | 'discover' | 'blocked';
 
 const GAME_TYPE_LABEL: Record<string, string> = {
   uno: 'أونو',
@@ -96,13 +105,44 @@ export function FriendsView({
   onJoinRoom,
   onSpectateGame,
   onVisitProfile,
+  onUpdateFriendPrivacy,
+  onBlockUser,
+  onUnblockUser,
 }: FriendsViewProps) {
   const [subTab, setSubTab] = useState<FriendsSubTab>('friends');
   const [searchQuery, setSearchQuery] = useState('');
   const [remoteResults, setRemoteResults] = useState<UserProfile[] | null>(null);
   const [searchingRemote, setSearchingRemote] = useState(false);
+  const [blockConfirmTarget, setBlockConfirmTarget] = useState<{
+    uid: string;
+    displayName: string;
+  } | null>(null);
+  const [blockedUsersList, setBlockedUsersList] = useState<UserProfile[]>([]);
+  const [blockedLoading, setBlockedLoading] = useState(false);
 
   const normalizedSearch = searchQuery.trim().replace(/^#/, '');
+  const blockedUidSet = new Set(currentUser.blockedUids ?? []);
+  const allowRoomFollow = currentUser.allowFriendRoomFollow !== false;
+  const allowGameSpectate = currentUser.allowFriendGameSpectate !== false;
+
+  useEffect(() => {
+    if (subTab !== 'blocked') return;
+    let cancelled = false;
+    setBlockedLoading(true);
+    fetchBlockedUsersApi(currentUser.uid)
+      .then((res) => {
+        if (!cancelled) {
+          setBlockedUsersList(res.users);
+          setBlockedLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBlockedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, currentUser.uid, currentUser.blockedUids?.length]);
 
   useEffect(() => {
     if (subTab !== 'discover' || !normalizedSearch) {
@@ -200,7 +240,7 @@ export function FriendsView({
   });
 
   const localDiscoverCandidates = communityUsers.filter((u) => {
-    if (u.uid === currentUser.uid) return false;
+    if (u.uid === currentUser.uid || blockedUidSet.has(u.uid)) return false;
     if (!friendSearchLower) return true;
     return (
       u.displayName.toLowerCase().includes(friendSearchLower) ||
@@ -215,7 +255,7 @@ export function FriendsView({
     if (!friendSearchLower || !remoteResults) return localDiscoverCandidates;
     const merged = new Map<string, UserProfile>();
     for (const u of [...remoteResults, ...localDiscoverCandidates]) {
-      if (u.uid !== currentUser.uid) merged.set(u.uid, u);
+      if (u.uid !== currentUser.uid && !blockedUidSet.has(u.uid)) merged.set(u.uid, u);
     }
     return Array.from(merged.values());
   })();
@@ -247,30 +287,30 @@ export function FriendsView({
           </p>
         </div>
 
-        <div className="mt-3.5 grid grid-cols-4 gap-1 rounded-2xl border border-amber-300/20 bg-[#1a0838]/90 p-1">
+        <div className="mt-3.5 grid grid-cols-5 gap-1 rounded-2xl border border-amber-300/20 bg-[#1a0838]/90 p-1">
           <button
             type="button"
             data-testid="friends-tab-friends"
             onClick={() => setSubTab('friends')}
-            className={`min-h-[38px] rounded-xl px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-[36px] rounded-xl px-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
               subTab === 'friends'
                 ? 'bg-[#1C173B] text-amber-200 border border-amber-300/25 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            المحادثات (<span className="font-mono-num">{friendsList.length}</span>)
+            الأصدقاء ({friendsList.length})
           </button>
           <button
             type="button"
             data-testid="friends-tab-requests"
             onClick={() => setSubTab('requests')}
-            className={`min-h-[38px] rounded-xl px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-[36px] rounded-xl px-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
               subTab === 'requests'
                 ? 'bg-[#1C173B] text-amber-200 border border-amber-300/25 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            الطلبات (<span className="font-mono-num">{incomingRequests.length}</span>)
+            الطلبات ({incomingRequests.length})
           </button>
           <button
             type="button"
@@ -279,19 +319,19 @@ export function FriendsView({
               setSubTab('recent');
               onRefreshRecentOpponents?.();
             }}
-            className={`min-h-[38px] rounded-xl px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-[36px] rounded-xl px-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
               subTab === 'recent'
                 ? 'bg-[#1C173B] text-amber-200 border border-amber-300/25 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            مؤخراً (<span className="font-mono-num">{shownRecentOpponents.length}</span>)
+            مؤخراً ({shownRecentOpponents.length})
           </button>
           <button
             type="button"
             data-testid="friends-tab-discover"
             onClick={() => setSubTab('discover')}
-            className={`min-h-[38px] rounded-xl px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-[36px] rounded-xl px-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
               subTab === 'discover'
                 ? 'bg-[#1C173B] text-amber-200 border border-amber-300/25 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
@@ -299,7 +339,74 @@ export function FriendsView({
           >
             اكتشف
           </button>
+          <button
+            type="button"
+            data-testid="friends-tab-blocked"
+            onClick={() => setSubTab('blocked')}
+            className={`min-h-[36px] rounded-xl px-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'blocked'
+                ? 'bg-[#1C173B] text-rose-200 border border-rose-400/35 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            المحظورون{blockedUidSet.size > 0 ? ` (${blockedUidSet.size})` : ''}
+          </button>
         </div>
+
+        {/* Friend tracking & spectating privacy switches */}
+        {onUpdateFriendPrivacy && (
+          <div className="mt-3 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowRoomFollow}
+              data-testid="toggle-allow-room-follow"
+              onClick={() =>
+                onUpdateFriendPrivacy({ allowFriendRoomFollow: !allowRoomFollow })
+              }
+              className={`flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 text-[10.5px] font-bold transition-colors ${
+                allowRoomFollow
+                  ? 'border-amber-300/35 bg-amber-400/12 text-amber-100'
+                  : 'border-rose-400/35 bg-rose-500/12 text-rose-200'
+              }`}
+            >
+              <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                <Radio className="h-3 w-3 shrink-0" />
+                <span className="truncate">تتبع الغرفة</span>
+              </span>
+              <span className="shrink-0 text-[9.5px]">
+                {allowRoomFollow ? 'مسموح' : 'مخفي'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowGameSpectate}
+              data-testid="toggle-allow-game-spectate"
+              onClick={() =>
+                onUpdateFriendPrivacy({ allowFriendGameSpectate: !allowGameSpectate })
+              }
+              className={`flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 text-[10.5px] font-bold transition-colors ${
+                allowGameSpectate
+                  ? 'border-sky-300/35 bg-sky-500/12 text-sky-100'
+                  : 'border-rose-400/35 bg-rose-500/12 text-rose-200'
+              }`}
+            >
+              <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                {allowGameSpectate ? (
+                  <Eye className="h-3 w-3 shrink-0" />
+                ) : (
+                  <EyeOff className="h-3 w-3 shrink-0" />
+                )}
+                <span className="truncate">مشاهدة اللعب</span>
+              </span>
+              <span className="shrink-0 text-[9.5px]">
+                {allowGameSpectate ? 'مسموح' : 'مغلق'}
+              </span>
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Search Bar (shared cleanly for Friends & Discover, supports userCode ID) */}
@@ -359,12 +466,20 @@ export function FriendsView({
           ) : (
             <div className="studio-panel overflow-hidden rounded-3xl divide-y divide-white/[0.06]">
               {filteredFriends.map((friend) => {
-                const friendRoom = friend.currentRoomId
-                  ? rooms.find((r) => r.id === friend.currentRoomId)
-                  : null;
-                const friendMatch = friendGames.find((g) =>
-                  g.players.some((p) => p.uid === friend.uid)
-                );
+                const canSeeFriendRoom =
+                  friend.allowFriendRoomFollow !== false && !blockedUidSet.has(friend.uid);
+                const friendRoom =
+                  canSeeFriendRoom && friend.currentRoomId
+                    ? rooms.find((r) => r.id === friend.currentRoomId) ?? null
+                    : null;
+                const friendRoomLabel =
+                  canSeeFriendRoom && friend.currentRoomId
+                    ? friendRoom?.title || friend.currentRoomTitle || 'غرفة صوتية'
+                    : null;
+                const friendMatch =
+                  friend.allowFriendGameSpectate !== false && !blockedUidSet.has(friend.uid)
+                    ? friendGames.find((g) => g.players.some((p) => p.uid === friend.uid))
+                    : undefined;
                 const lastMsg = getLastMessageWith(friend.uid);
                 const previewText = lastMsg
                   ? lastMsg.imageUrl && lastMsg.text === 'صورة'
@@ -374,11 +489,7 @@ export function FriendsView({
                     : lastMsg.senderUid === currentUser.uid
                       ? `أنت: ${lastMsg.text}`
                       : lastMsg.text
-                  : friendMatch
-                    ? 'يلعب مباراة 3D الآن'
-                    : friendRoom
-                      ? `في غرفة: ${friendRoom.title}`
-                      : friend.bio || (friend.isOnline ? 'متصل الآن' : 'غير متصل');
+                  : friend.bio || (friend.isOnline ? 'متصل الآن' : 'غير متصل');
 
                 return (
                   <div
@@ -393,9 +504,9 @@ export function FriendsView({
                         onOpenFriendChat(friend.uid);
                       }
                     }}
-                    className="flex min-h-[72px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-right transition-colors hover:bg-white/[0.03] active:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-amber-400"
+                    className="flex min-h-[76px] w-full cursor-pointer items-center justify-between gap-2.5 px-3.5 py-3 text-right transition-colors hover:bg-white/[0.03] active:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-amber-400"
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -435,39 +546,65 @@ export function FriendsView({
                           )}
                         </div>
 
-                        <p className="mt-1 truncate text-[11.5px] text-slate-400">
+                        {/* Live room name & match spectate chips shown directly on friend row */}
+                        {(friendRoomLabel || friendMatch) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {friendRoomLabel && friend.currentRoomId && (
+                              <button
+                                type="button"
+                                data-testid={`follow-friend-room-${friend.uid}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onJoinRoom(friend.currentRoomId!);
+                                }}
+                                aria-label={`الدخول إلى غرفة ${friendRoomLabel}`}
+                                className="inline-flex max-w-[190px] items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10.5px] font-bold text-amber-100 transition-colors hover:bg-amber-400/25"
+                              >
+                                <Headphones className="h-3 w-3 shrink-0 text-amber-300" aria-hidden="true" />
+                                <span className="truncate">{friendRoomLabel}</span>
+                              </button>
+                            )}
+                            {friendMatch && onSpectateGame && (
+                              <button
+                                type="button"
+                                data-testid={`spectate-friend-game-${friend.uid}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSpectateGame(friendMatch.id);
+                                }}
+                                aria-label={`مشاهدة مباراة ${friend.displayName}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-sky-400/45 bg-sky-500/20 px-2.5 py-0.5 text-[10.5px] font-extrabold text-sky-100 transition-colors hover:bg-sky-500/30"
+                              >
+                                <Eye className="h-3 w-3 shrink-0 text-sky-300" aria-hidden="true" />
+                                <span>مشاهدة</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        <p className="mt-1 truncate text-[11px] text-slate-400">
                           {previewText}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {friendMatch && onSpectateGame && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onBlockUser && (
                         <button
                           type="button"
+                          data-testid={`block-friend-btn-${friend.uid}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSpectateGame(friendMatch.id);
+                            setBlockConfirmTarget({
+                              uid: friend.uid,
+                              displayName: friend.displayName,
+                            });
                           }}
-                          aria-label={`مشاهدة مباراة ${friend.displayName}`}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/15 px-2.5 text-[10.5px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
+                          aria-label={`حظر ${friend.displayName}`}
+                          title="حظر الصديق"
+                          className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-xl border border-rose-400/20 bg-rose-500/10 text-rose-300 transition-colors hover:border-rose-400/45 hover:bg-rose-500/20"
                         >
-                          <Eye className="h-3 w-3" aria-hidden="true" />
-                          <span>مشاهدة</span>
-                        </button>
-                      )}
-                      {friendRoom && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onJoinRoom(friendRoom.id);
-                          }}
-                          aria-label={`انضمام إلى غرفة ${friendRoom.title}`}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-amber-300/25 bg-amber-400/10 px-2.5 text-[10.5px] font-semibold text-amber-200 transition-colors hover:bg-amber-400/20"
-                        >
-                          <Headphones className="h-3 w-3" aria-hidden="true" />
-                          <span>غرفة</span>
+                          <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       )}
                       {onVisitProfile && (
@@ -478,7 +615,7 @@ export function FriendsView({
                             onVisitProfile(friend.uid);
                           }}
                           aria-label={`الملف الشخصي لـ ${friend.displayName}`}
-                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-amber-200 transition-colors hover:border-amber-300/35 hover:bg-amber-400/15"
+                          className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-amber-200 transition-colors hover:border-amber-300/35 hover:bg-amber-400/15"
                         >
                           <User className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -806,6 +943,100 @@ export function FriendsView({
               );
             })
           )}
+        </div>
+      )}
+      {/* 5. Blocked Users Tab */}
+      {subTab === 'blocked' && (
+        <section
+          data-testid="friends-blocked-panel"
+          className="studio-panel overflow-hidden rounded-3xl"
+        >
+          <div className="border-b border-white/[0.06] px-4 py-3">
+            <h2 className="flex items-center gap-1.5 font-display text-sm font-bold text-white">
+              <Ban className="h-4 w-4 text-rose-300" aria-hidden="true" />
+              <span>قائمة المحظورين ({blockedUsersList.length})</span>
+            </h2>
+          </div>
+
+          {blockedLoading ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-300">
+              <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
+              <span>جاري التحميل...</span>
+            </div>
+          ) : blockedUsersList.length === 0 ? (
+            <p className="px-4 py-10 text-center text-xs text-slate-400">
+              لا يوجد أعضاء محظورون حالياً.
+            </p>
+          ) : (
+            <div className="divide-y divide-white/[0.06]">
+              {blockedUsersList.map((u) => (
+                <div
+                  key={u.uid}
+                  className="flex items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Avatar src={u.avatarUrl} name={u.displayName} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-white">{u.displayName}</p>
+                      <p className="text-[10.5px] text-slate-400">@{u.handle}</p>
+                    </div>
+                  </div>
+                  {onUnblockUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUnblockUser(u.uid, u.displayName);
+                        setBlockedUsersList((prev) => prev.filter((item) => item.uid !== u.uid));
+                      }}
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                    >
+                      <span>إلغاء الحظر</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Block Confirmation Modal (In-App, NO window.confirm) */}
+      {blockConfirmTarget && onBlockUser && (
+        <div
+          data-testid="block-confirm-modal"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-[360px] rounded-3xl border border-rose-400/45 bg-gradient-to-b from-[#2b1156] to-[#14072b] p-5 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/40 bg-rose-500/20 text-rose-300">
+              <Ban className="h-6 w-6" />
+            </div>
+            <h3 className="font-display text-base font-black text-amber-100">
+              حظر {blockConfirmTarget.displayName}؟
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-purple-100/85">
+              عند الحظر ستُزال الصداقة بينكما ولن يتمكن من مراسلتك أو تتبع غرفتك أو مشاهدة مبارياتك، ويمكنك إلغاء الحظر لاحقاً من تبويب «المحظورون».
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onBlockUser(blockConfirmTarget.uid, blockConfirmTarget.displayName);
+                  setBlockConfirmTarget(null);
+                }}
+                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-black text-white hover:bg-rose-500"
+              >
+                <Ban className="h-4 w-4" />
+                <span>نعم، حظر</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBlockConfirmTarget(null)}
+                className="flex min-h-[42px] items-center justify-center rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-extrabold text-purple-100 hover:bg-white/15"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

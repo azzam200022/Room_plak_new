@@ -1,44 +1,63 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Bookmark,
+  Camera,
   Check,
   ChevronDown,
+  Clapperboard,
   Copy,
   Crown,
   Edit3,
+  Film,
   Gamepad2,
+  Gem,
   Headphones,
   History,
   KeyRound,
+  Loader2,
   LogIn,
   LogOut,
   Mail,
   Plus,
   Radio,
   Shield,
+  ShieldCheck,
   Sparkles,
   Star,
   Trash2,
+  Trophy,
   UserCheck,
   Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type {
   AppNotification,
+  CosmeticItem,
+  FeedPost,
   GiftItem,
   GiftPreferences,
+  ProgressionSnapshot,
   UserActivityCategory,
   UserActivityEntry,
   UserProfile,
   VoiceRoom,
   WalletTransaction,
 } from '../types';
+import {
+  fetchSavedFeedPostsApi,
+  toggleSaveFeedPostApi,
+  uploadUserImageApi,
+} from '../services/apiClient';
 import { GIFT_CATALOG } from '../data/seedData';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay, UserVerifyBadge } from './CosmeticVisuals';
 import { GiftSvg } from './GiftArtwork';
+import { QuestsAchievementsView } from './QuestsAchievementsView';
+import { calculateUserLevelFromXp, getXpForUserLevel } from '../utils/userLevels';
 import {
   hasUserUnlimitedCoins,
   isUserPrimaryOwner,
@@ -70,15 +89,26 @@ interface ProfileViewProps {
   onChangePassword?: (payload: { currentPassword?: string; newPassword: string }) => Promise<void>;
   onSwitchGoogleAccount?: () => Promise<void>;
   onOpenAdminDashboard?: () => void;
-  onUpdateProfile: (displayName: string, bio: string) => void;
+  onOpenGemsHub?: () => void;
+  onOpenAgentPortal?: () => void;
+  onUpdateProfile: (displayName: string, bio: string, avatarUrl?: string) => void;
   onClaimDailyReward: () => void;
   onPreviewGift: (gift: GiftItem) => void;
   onEnterRoom: (roomId: string) => void;
   onReopenRoom: (roomId: string) => Promise<void>;
   onOpenCreateRoom: () => void;
+  progressionSnapshot?: ProgressionSnapshot | null;
+  onProgressionUpdated?: (snapshot: ProgressionSnapshot) => void;
+  onUserUpdated?: (user: UserProfile) => void;
+  storeCosmetics?: CosmeticItem[];
+  onEquipCosmetic?: (
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
+    itemId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onNotify?: (text: string) => void;
 }
 
-type ProfileTab = 'overview' | 'history' | 'settings';
+type ProfileTab = 'overview' | 'saved' | 'quests' | 'history' | 'settings';
 
 const DEMO_ACCOUNTS = [
   { uid: 'guest_samar_user', label: 'خالد العتيبي (VIP)' },
@@ -203,16 +233,31 @@ export function ProfileView({
   onChangePassword,
   onSwitchGoogleAccount,
   onOpenAdminDashboard,
+  onOpenGemsHub,
+  onOpenAgentPortal,
   onUpdateProfile,
   onClaimDailyReward,
   onPreviewGift,
   onEnterRoom,
   onReopenRoom,
   onOpenCreateRoom,
+  progressionSnapshot = null,
+  onProgressionUpdated,
+  onUserUpdated,
+  storeCosmetics = [],
+  onEquipCosmetic,
+  onNotify,
 }: ProfileViewProps) {
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');
   const [isEditing, setIsEditing] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [showFramePicker, setShowFramePicker] = useState(false);
+  const [equippingFrameId, setEquippingFrameId] = useState<string | null>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [savedPosts, setSavedPosts] = useState<FeedPost[]>([]);
+  const [savedLoading, setSavedLoading] = useState(false);
+  const [previewSavedPost, setPreviewSavedPost] = useState<FeedPost | null>(null);
   const [nameInput, setNameInput] = useState(currentUser.displayName);
   const [bioInput, setBioInput] = useState(currentUser.bio);
   const [validationError, setValidationError] = useState('');
@@ -237,6 +282,85 @@ export function ProfileView({
   const [pwMsg, setPwMsg] = useState('');
   const [pwErr, setPwErr] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
+
+  const loadSavedPosts = useCallback(async () => {
+    setSavedLoading(true);
+    try {
+      const res = await fetchSavedFeedPostsApi(currentUser.uid);
+      setSavedPosts(res.posts);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'تعذر تحميل المنشورات المحفوظة');
+    } finally {
+      setSavedLoading(false);
+    }
+  }, [currentUser.uid, onNotify]);
+
+  useEffect(() => {
+    if (profileTab === 'saved') {
+      void loadSavedPosts();
+    }
+  }, [profileTab, loadSavedPosts]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [currentUser.avatarUrl]);
+
+  const handleAvatarFileSelected = async (file: File | null) => {
+    if (!file || avatarUploading) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify?.('يرجى اختيار ملف صورة صالح.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify?.('حجم الصورة يتجاوز الحد المسموح (5MB).');
+      return;
+    }
+    setAvatarUploading(true);
+    try {
+      const uploaded = await uploadUserImageApi(currentUser.uid, file, 'room');
+      onUpdateProfile(currentUser.displayName, currentUser.bio, uploaded.url);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'تعذر رفع الصورة الشخصية');
+    } finally {
+      setAvatarUploading(false);
+      if (avatarFileInputRef.current) avatarFileInputRef.current.value = '';
+    }
+  };
+
+  const ownedAvatarFrames = useMemo(() => {
+    const allFrames = storeCosmetics.filter((c) => c.category === 'avatar_frame');
+    if (isUserPrimaryOwner(currentUser) || hasUserUnlimitedCoins(currentUser)) {
+      return allFrames;
+    }
+    const ownedSet = new Set(currentUser.ownedCosmetics ?? []);
+    return allFrames.filter(
+      (f) => ownedSet.has(f.id) || f.id === currentUser.equippedAvatarFrame
+    );
+  }, [storeCosmetics, currentUser]);
+
+  const handlePickFrame = async (frameId: string) => {
+    if (!onEquipCosmetic || equippingFrameId !== null) return;
+    setEquippingFrameId(frameId);
+    try {
+      const res = await onEquipCosmetic('avatar_frame', frameId);
+      if (!res.ok) {
+        onNotify?.(res.error || 'تعذر تغيير الإطار');
+      }
+    } finally {
+      setEquippingFrameId(null);
+    }
+  };
+
+  const handleUnsavePost = async (postId: string) => {
+    try {
+      await toggleSaveFeedPostApi(currentUser.uid, postId);
+      setSavedPosts((prev) => prev.filter((p) => p.id !== postId));
+      if (previewSavedPost?.id === postId) setPreviewSavedPost(null);
+      onNotify?.('تمت إزالة المنشور من المحفوظات');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'تعذر إزالة الحفظ');
+    }
+  };
 
   const handleCopyMyCode = async () => {
     const code = currentUser.userCode;
@@ -428,6 +552,29 @@ export function ProfileView({
                   className="pointer-events-none absolute left-1/2 top-[43%] z-10 h-[94px] w-[86px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_6px_16px_rgba(245,196,81,0.38)]"
                 />
               )}
+
+              <input
+                ref={avatarFileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleAvatarFileSelected(e.target.files?.[0] ?? null)}
+              />
+              <button
+                type="button"
+                disabled={avatarUploading}
+                onClick={() => avatarFileInputRef.current?.click()}
+                aria-label="تغيير صورة الملف الشخصي"
+                title="تغيير الصورة"
+                data-testid="profile-change-avatar-btn"
+                className="absolute bottom-2 left-1 z-30 flex h-7 w-7 items-center justify-center rounded-full border border-amber-200/80 bg-[#230c47] text-amber-200 shadow-lg transition-transform hover:scale-105 active:scale-95 disabled:opacity-60"
+              >
+                {avatarUploading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
             </div>
 
             {isOwner ? (
@@ -542,6 +689,95 @@ export function ProfileView({
               />
             </div>
             {validationError && <p className="text-xs text-rose-300">{validationError}</p>}
+
+            {/* Quick avatar & frame controls inside edit mode */}
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={avatarUploading}
+                onClick={() => avatarFileInputRef.current?.click()}
+                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-amber-300/40 bg-white/5 px-2.5 text-[11px] font-bold text-amber-100 hover:bg-white/10"
+              >
+                <Camera className="h-3.5 w-3.5 text-amber-300" />
+                <span>{avatarUploading ? 'جاري الرفع...' : 'تغيير الصورة'}</span>
+              </button>
+              {onEquipCosmetic && (
+                <button
+                  type="button"
+                  onClick={() => setShowFramePicker((v) => !v)}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-amber-300/40 bg-white/5 px-2.5 text-[11px] font-bold text-amber-100 hover:bg-white/10"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <span>{showFramePicker ? 'إخفاء الإطارات' : 'تغيير الإطار'}</span>
+                </button>
+              )}
+            </div>
+
+            {showFramePicker && onEquipCosmetic && (
+              <div
+                data-testid="profile-frame-picker"
+                className="space-y-2 rounded-2xl border border-amber-300/25 bg-[#120624]/90 p-2.5"
+              >
+                <p className="text-[11px] font-black text-amber-200">اختر إطار الصورة الشخصية</p>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={equippingFrameId !== null}
+                    onClick={() => void handlePickFrame('')}
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-[10px] font-bold transition-colors ${
+                      !currentUser.equippedAvatarFrame
+                        ? 'border-amber-300 bg-amber-400/20 text-amber-100'
+                        : 'border-white/10 bg-white/5 text-purple-200/80'
+                    }`}
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full border border-dashed border-white/30 text-[10px]">
+                      بدون
+                    </span>
+                    <span>بدون إطار</span>
+                  </button>
+                  {ownedAvatarFrames.map((frame) => {
+                    const active = currentUser.equippedAvatarFrame === frame.id;
+                    return (
+                      <button
+                        key={frame.id}
+                        type="button"
+                        disabled={equippingFrameId !== null}
+                        onClick={() => void handlePickFrame(frame.id)}
+                        className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-[10px] font-bold transition-colors ${
+                          active
+                            ? 'border-amber-300 bg-amber-400/20 text-amber-100'
+                            : 'border-white/10 bg-white/5 text-purple-100/85'
+                        }`}
+                      >
+                        <div className="relative flex h-10 w-10 items-center justify-center">
+                          <div
+                            className="h-8 w-8 rounded-full bg-purple-900 p-[2px]"
+                            style={frame.ringCss ? { background: frame.ringCss } : undefined}
+                          >
+                            <div className="h-full w-full rounded-full bg-[#1a0a38]" />
+                          </div>
+                          {(frame.frameImageUrl || frame.frameVideoUrl || frame.frameAnimation) && (
+                            <AnimatedAvatarFrameOverlay
+                              frameItem={frame}
+                              sizePercent={128}
+                              centerClass="left-1/2 top-1/2"
+                              zIndexClass="z-10"
+                            />
+                          )}
+                        </div>
+                        <span className="w-full truncate text-center">{frame.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {ownedAvatarFrames.length === 0 && (
+                  <p className="text-center text-[10.5px] text-purple-200/70">
+                    لا تمتلك إطارات إضافية بعد — يمكنك الحصول عليها من المتجر.
+                  </p>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
               className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-[#fff0b8]/70 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] px-4 text-xs font-black text-[#261102] shadow-lg"
@@ -550,6 +786,42 @@ export function ProfileView({
               <span>حفظ التعديلات</span>
             </button>
           </form>
+        )}
+
+        {/* Gems Wallet & Agent Portal Shortcuts */}
+        {(onOpenGemsHub || (currentUser.isAgent && onOpenAgentPortal)) && (
+          <div className="relative z-10 mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {onOpenGemsHub && (
+              <button
+                type="button"
+                onClick={onOpenGemsHub}
+                data-testid="profile-open-gems-hub-btn"
+                className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-full border border-teal-400/40 bg-[#122633]/80 px-4 text-xs font-extrabold text-teal-100 transition-colors hover:border-teal-300/70"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Gem className="h-4 w-4 text-teal-300" aria-hidden="true" />
+                  <span className="font-mono-num tabular-nums">
+                    {Math.max(0, Math.floor(Number(currentUser.gems) || 0)).toLocaleString('en-US')} جوهرة
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-black text-teal-300">
+                  شحن
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              </button>
+            )}
+            {currentUser.isAgent && onOpenAgentPortal && (
+              <button
+                type="button"
+                onClick={onOpenAgentPortal}
+                data-testid="profile-open-agent-portal-btn"
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-4 text-xs font-extrabold text-emerald-200 transition-colors hover:bg-emerald-500/25"
+              >
+                <ShieldCheck className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+                <span>بوابة الوكيل المعتمد</span>
+              </button>
+            )}
+          </div>
         )}
 
         {/* Full-Width Warm Gold/Bronze Admin Dashboard Button */}
@@ -566,14 +838,16 @@ export function ProfileView({
         )}
       </section>
 
-      {/* 2. Luxury 3-Tab Segmented Pill Bar (نظرة عامة · السجل · الإعدادات) */}
+      {/* 2. Luxury 5-Tab Segmented Pill Bar (نظرة عامة · المحفوظات · المهام · السجل · الإعدادات) */}
       <div
         role="tablist"
         aria-label="أقسام الملف الشخصي"
-        className="grid grid-cols-3 gap-1 rounded-full border border-amber-300/20 bg-[#170930]/95 p-1 shadow-[inset_0_2px_8px_rgba(0,0,0,0.5)]"
+        className="grid grid-cols-5 gap-1 rounded-full border border-amber-300/20 bg-[#170930]/95 p-1 shadow-[inset_0_2px_8px_rgba(0,0,0,0.5)]"
       >
         {[
-          { id: 'overview', label: 'نظرة عامة' },
+          { id: 'overview', label: 'عام' },
+          { id: 'saved', label: 'المحفوظات' },
+          { id: 'quests', label: 'المهام', badge: progressionSnapshot?.unclaimedTotalCount ?? 0 },
           { id: 'history', label: 'السجل' },
           { id: 'settings', label: 'الإعدادات' },
         ].map((t) => {
@@ -586,21 +860,245 @@ export function ProfileView({
               aria-selected={active}
               data-testid={`profile-tab-${t.id}`}
               onClick={() => setProfileTab(t.id as ProfileTab)}
-              className={`min-h-[38px] rounded-full text-[13px] font-black transition-all ${
+              className={`relative flex min-h-[38px] items-center justify-center gap-0.5 rounded-full px-1 text-[10.5px] font-black transition-all whitespace-nowrap ${
                 active
                   ? 'border border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe899] via-[#e8b443] to-[#c18418] text-[#281202] shadow-[0_6px_16px_rgba(234,179,62,0.42),inset_0_1px_0_rgba(255,255,255,0.55)]'
                   : 'text-purple-100/80 hover:text-amber-200'
               }`}
             >
-              {t.label}
+              <span>{t.label}</span>
+              {Boolean(t.badge && t.badge > 0) && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white shadow">
+                  {t.badge}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
       {/* 3. Tab Panels */}
-      {profileTab === 'overview' ? (
+      {profileTab === 'saved' ? (
+        <section
+          data-testid="profile-saved-panel"
+          className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82)]"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2 border-b border-amber-300/15 pb-2.5">
+            <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
+              <Bookmark className="h-4 w-4 text-amber-300 fill-amber-300/40" aria-hidden="true" />
+              <span>المنشورات المحفوظة ({savedPosts.length})</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => void loadSavedPosts()}
+              className="text-[11px] font-bold text-amber-200 hover:underline"
+            >
+              تحديث
+            </button>
+          </div>
+
+          {savedLoading ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-10 text-purple-200/80">
+              <Loader2 className="h-6 w-6 animate-spin text-amber-300" />
+              <p className="text-xs font-bold">جاري تحميل المحفوظات...</p>
+            </div>
+          ) : savedPosts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
+              <Bookmark className="h-9 w-9 text-amber-300/40" />
+              <p className="text-xs font-bold text-amber-100">لا توجد منشورات محفوظة بعد</p>
+              <p className="text-[11px] text-purple-200/75">
+                اضغط على أيقونة الحفظ على أي صورة أو ريلز أو فيديو لتظهر هنا.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              {savedPosts.map((post) => {
+                const isVideo = post.mediaKind === 'video' || post.mediaKind === 'reel';
+                return (
+                  <div
+                    key={post.id}
+                    className="group relative aspect-[4/5] overflow-hidden rounded-xl border border-amber-300/25 bg-[#120528]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewSavedPost(post)}
+                      className="block h-full w-full"
+                    >
+                      {isVideo ? (
+                        <video
+                          src={post.mediaUrl}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={post.mediaUrl}
+                          alt={post.caption || 'منشور محفوظ'}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                      {isVideo && (
+                        <span className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-amber-200">
+                          {post.mediaKind === 'reel' ? (
+                            <Clapperboard className="h-3 w-3" />
+                          ) : (
+                            <Film className="h-3 w-3" />
+                          )}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleUnsavePost(post.id)}
+                      aria-label="إزالة من المحفوظات"
+                      className="absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-amber-300 hover:text-rose-300"
+                    >
+                      <Bookmark className="h-3 w-3 fill-current" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {previewSavedPost && (
+            <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/90 p-3 backdrop-blur-sm">
+              <div className="relative flex max-h-[90dvh] w-full max-w-[400px] flex-col overflow-hidden rounded-3xl border border-amber-300/40 bg-[#14072b]">
+                <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <img
+                      src={previewSavedPost.authorAvatar}
+                      alt={previewSavedPost.authorName}
+                      className="h-7 w-7 rounded-full object-cover"
+                    />
+                    <span className="truncate text-xs font-black text-amber-100">
+                      {previewSavedPost.authorName}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleUnsavePost(previewSavedPost.id)}
+                      className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 text-[10.5px] font-bold text-rose-200"
+                    >
+                      <Bookmark className="h-3 w-3 fill-current" />
+                      <span>إزالة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewSavedPost(null)}
+                      aria-label="إغلاق المعاينة"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex max-h-[65dvh] items-center justify-center bg-black">
+                  {previewSavedPost.mediaKind === 'video' ||
+                  previewSavedPost.mediaKind === 'reel' ? (
+                    <video
+                      src={previewSavedPost.mediaUrl}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="max-h-[65dvh] w-full object-contain"
+                    />
+                  ) : (
+                    <img
+                      src={previewSavedPost.mediaUrl}
+                      alt={previewSavedPost.caption || 'منشور محفوظ'}
+                      className="max-h-[65dvh] w-full object-contain"
+                    />
+                  )}
+                </div>
+                {previewSavedPost.caption && (
+                  <p className="p-3 text-xs leading-relaxed text-purple-100">
+                    {previewSavedPost.caption}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      ) : profileTab === 'quests' ? (
+        <QuestsAchievementsView
+          currentUser={currentUser}
+          initialSnapshot={progressionSnapshot}
+          onUserUpdated={onUserUpdated}
+          onSnapshotUpdated={onProgressionUpdated}
+          onNotify={onNotify}
+        />
+      ) : profileTab === 'overview' ? (
         <div className="space-y-3">
+          {/* Card: تقدم المستوى الشخصي */}
+          {(() => {
+            const effXp =
+              typeof currentUser.userXp === 'number' && Number.isFinite(currentUser.userXp)
+                ? currentUser.userXp
+                : getXpForUserLevel(Math.max(1, currentUser.level || 1));
+            const lvl = calculateUserLevelFromXp(effXp);
+            const displayLvl = Math.max(currentUser.level || 1, lvl.level);
+            return (
+              <section className="rounded-[24px] border border-[#f2ca68]/35 bg-[linear-gradient(155deg,rgba(64,22,108,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-amber-300/45 bg-amber-500/20 text-amber-200">
+                      <Trophy className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h2 className="font-display text-sm font-black text-white">
+                        المستوى الشخصي {displayLvl}
+                      </h2>
+                      <p className="text-[10px] font-bold" style={{ color: lvl.badgeColor }}>
+                        {lvl.title}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setProfileTab('quests')}
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-amber-300/50 bg-amber-500/15 px-3 text-[11px] font-black text-amber-200 hover:bg-amber-500/25"
+                  >
+                    <span>المهام والإنجازات</span>
+                    {(progressionSnapshot?.unclaimedTotalCount ?? 0) > 0 && (
+                      <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white">
+                        {progressionSnapshot?.unclaimedTotalCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+                <div className="mt-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-extrabold">
+                    <span className="font-mono-num text-amber-200">
+                      {effXp.toLocaleString('en-US')} XP
+                    </span>
+                    <span className="text-purple-200/80">
+                      {lvl.nextLevelXp !== null
+                        ? `التالي: ${lvl.nextLevelXp.toLocaleString('en-US')} XP`
+                        : 'أعلى مستوى'}
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full border border-amber-300/25 bg-[#120624]/90">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-l from-[#ffe58f] via-[#f0b43b] to-[#c962e3] transition-all duration-500"
+                      style={{ width: `${Math.max(2, lvl.progressPct)}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-bold text-purple-300/80">
+                    <span>{lvl.progressPct}% مكتمل</span>
+                    {lvl.nextLevelXp !== null && (
+                      <span>متبقٍ {lvl.xpToNextLevel.toLocaleString('en-US')} XP للارتقاء</span>
+                    )}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
           {/* Card: غرفتي الدائمة */}
           <section
             data-testid="profile-my-rooms"

@@ -8,6 +8,7 @@ import {
   Crown,
   Edit3,
   Film,
+  Gem,
   Image as ImageIcon,
   KeyRound,
   Lock,
@@ -37,6 +38,8 @@ import { resolveGiftSectionByValue } from '../utils/giftCatalogUtils';
 import { Avatar } from './Avatar';
 import { GiftSvg, GiftTierLabel } from './GiftArtwork';
 import { AdminStoreManager } from './AdminStoreManager';
+import { AdminAgentsTab, AdminCurrencyAuditPanel } from './AdminAgentsAndAuditPanel';
+import { AdminActivityLogTab } from './AdminActivityLogTab';
 import { OwnerEmblem } from './OwnerEmblem';
 import { formatUserCoins, PRIMARY_OWNER_EMAIL } from '../utils/ownerPrivileges';
 import { auth } from '../firebase';
@@ -69,9 +72,10 @@ interface AdminDashboardViewProps {
     themes: import('../types').RoomThemeItem[]
   ) => void;
   onPreviewGift?: (gift: GiftItem) => void;
+  latestActivity?: import('../types').MemberActivityEntry | null;
 }
 
-type AdminTab = 'stats' | 'users' | 'rooms' | 'gifts' | 'store' | 'reports' | 'games';
+type AdminTab = 'stats' | 'users' | 'agents' | 'audit' | 'activity' | 'rooms' | 'gifts' | 'store' | 'reports' | 'games';
 type UserFilter = 'all' | 'vip' | 'banned' | 'admins';
 type RoomFilter = 'all' | 'live' | 'ended' | 'featured';
 type GiftFilter = 'all' | 'classic' | 'featured' | 'royal';
@@ -96,6 +100,7 @@ export function AdminDashboardView({
   onCatalogSynced,
   onStoreSynced,
   onPreviewGift,
+  latestActivity,
 }: AdminDashboardViewProps) {
   const [tab, setTab] = useState<AdminTab>('stats');
   const [dash, setDash] = useState<AdminDashboardPayload | null>(null);
@@ -118,6 +123,8 @@ export function AdminDashboardView({
   const [expandedUserUid, setExpandedUserUid] = useState<string | null>(null);
   const [coinDeltaInput, setCoinDeltaInput] = useState('500');
   const [coinReasonInput, setCoinReasonInput] = useState('');
+  const [auditModalUid, setAuditModalUid] = useState<string | null>(null);
+  const [activityFilterUid, setActivityFilterUid] = useState<string>('');
 
   const [roomSearch, setRoomSearch] = useState('');
   const [roomFilter, setRoomFilter] = useState<RoomFilter>('all');
@@ -598,10 +605,13 @@ export function AdminDashboardView({
           />
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-1.5">
+        <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
           {[
             { id: 'stats', label: 'الإحصائيات' },
             { id: 'users', label: 'المستخدمون' },
+            { id: 'activity', label: 'سجل الأنشطة' },
+            { id: 'agents', label: 'الوكلاء' },
+            { id: 'audit', label: 'مصادر الأموال' },
             { id: 'rooms', label: 'الغرف' },
             { id: 'gifts', label: 'الهدايا' },
             { id: 'store', label: 'المتجر' },
@@ -816,6 +826,67 @@ export function AdminDashboardView({
                           <Coins className="h-3 w-3" /> خصم رصيد (-)
                         </button>
                       </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
+                            if (!amt) return;
+                            void runAction(
+                              {
+                                action: 'adjust_gems',
+                                targetId: u.uid,
+                                amount: amt,
+                                reason: coinReasonInput.trim(),
+                              },
+                              `تمت إضافة ${amt} جوهرة لـ ${u.displayName}`
+                            );
+                          }}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-teal-500/20 text-[11px] font-bold text-teal-200"
+                        >
+                          <Gem className="h-3 w-3" /> جواهر (+)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
+                            if (!amt) return;
+                            void runAction(
+                              {
+                                action: 'adjust_gems',
+                                targetId: u.uid,
+                                amount: -amt,
+                                reason: coinReasonInput.trim(),
+                              },
+                              `تم خصم ${amt} جوهرة من ${u.displayName}`
+                            );
+                          }}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200"
+                        >
+                          <Gem className="h-3 w-3" /> جواهر (-)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAuditModalUid(u.uid)}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-400/35 bg-[#120426] text-[11px] font-bold text-teal-200 hover:bg-teal-500/15"
+                        >
+                          مصادر الرصيد
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivityFilterUid(u.uid);
+                          setTab('activity');
+                        }}
+                        className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 text-[11px] font-bold text-amber-200 hover:bg-amber-500/20"
+                      >
+                        عرض جميع أنشطة هذا العضو
+                      </button>
+                      <p className="text-[10px] text-teal-300/80 font-mono-num">
+                        الجواهر الحالية: {Math.max(0, Math.floor(Number(u.gems) || 0)).toLocaleString('en-US')}
+                        {u.isAgent ? ' · وكيل معتمد' : ''}
+                      </p>
                     </div>
 
                     {/* VIP Level Selector */}
@@ -1731,7 +1802,7 @@ export function AdminDashboardView({
             </div>
           ))}
         </div>
-      ) : (
+      ) : tab === 'games' ? (
         <div className="space-y-3">
           {dash.games.length > 0 && (
             <div className="space-y-2">
@@ -1778,6 +1849,45 @@ export function AdminDashboardView({
             </div>
           </div>
         </div>
+      ) : null}
+
+      {tab === 'activity' && dash && (
+        <AdminActivityLogTab
+          currentUser={currentUser}
+          adminToken={adminToken}
+          users={dash.users}
+          initialLogs={dash.activityLogs ?? []}
+          latestActivity={latestActivity}
+          filterUserUid={activityFilterUid}
+          onClearUserFilter={() => setActivityFilterUid('')}
+        />
+      )}
+
+      {tab === 'agents' && dash && (
+        <AdminAgentsTab
+          currentUser={currentUser}
+          adminToken={adminToken}
+          users={dash.users}
+          onRefreshBootstrap={onRefreshBootstrap}
+        />
+      )}
+
+      {tab === 'audit' && dash && (
+        <AdminCurrencyAuditPanel
+          currentUser={currentUser}
+          adminToken={adminToken}
+          users={dash.users}
+        />
+      )}
+
+      {auditModalUid && dash && (
+        <AdminCurrencyAuditPanel
+          currentUser={currentUser}
+          adminToken={adminToken}
+          users={dash.users}
+          initialTargetUid={auditModalUid}
+          onCloseModal={() => setAuditModalUid(null)}
+        />
       )}
     </div>
   );

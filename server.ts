@@ -93,6 +93,16 @@ function sendToUid(uid: string, payload: unknown): void {
   }
 }
 
+function broadcastToAdmins(payload: unknown): void {
+  const data = JSON.stringify(payload);
+  for (const [uid, sockets] of socketsByUid.entries()) {
+    if (!sawtnaStore.isAppAdmin(uid)) continue;
+    for (const ws of sockets) {
+      safeSendWs(ws, data);
+    }
+  }
+}
+
 function broadcastGameRoomState(roomId: string, gameId: string): void {
   const spectatorCount = getSpectatorCountForGame(gameId);
   for (const [ws, peer] of peersBySocket.entries()) {
@@ -435,6 +445,15 @@ function leaveCurrentRoom(ws: WebSocket): void {
   }
   if (!hasAnotherSocketInRoom) {
     const { room, leaveMessage } = sawtnaStore.leaveRoomMember(roomId, uid);
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      actorName: peer.user.displayName,
+      action: 'مغادرة غرفة',
+      details: `غادر غرفة ${room?.title || roomId}`,
+      roomId,
+      roomTitle: room?.title,
+    });
     const roomPins = pinnedThrowsByRoom.get(roomId);
     if (roomPins && roomPins.delete(uid)) {
       if (roomPins.size === 0) {
@@ -1135,6 +1154,13 @@ async function startServer(): Promise<void> {
       res.status(result.status || 400).json(result);
       return;
     }
+    sawtnaStore.logActivity({
+      category: 'auth',
+      actorUid: result.user.uid,
+      actorName: result.user.displayName,
+      action: 'إنشاء حساب جديد',
+      details: `تسجيل بالبريد: ${email || ''}`,
+    });
     res.json({ ok: true, user: result.user });
   });
 
@@ -1148,6 +1174,13 @@ async function startServer(): Promise<void> {
       res.status(result.status || 401).json(result);
       return;
     }
+    sawtnaStore.logActivity({
+      category: 'auth',
+      actorUid: result.user.uid,
+      actorName: result.user.displayName,
+      action: 'تسجيل دخول',
+      details: `دخول بالبريد: ${email || ''}`,
+    });
     res.json({ ok: true, user: result.user });
   });
 
@@ -1160,12 +1193,32 @@ async function startServer(): Promise<void> {
 
   app.patch('/api/profile', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { displayName, bio } = req.body as { displayName?: string; bio?: string };
-    const result = sawtnaStore.updateUserProfile(uid, displayName || '', bio || '');
-    if (!result.ok) {
+    const { displayName, bio, avatarUrl } = req.body as {
+      displayName?: string;
+      bio?: string;
+      avatarUrl?: string;
+    };
+    const result = sawtnaStore.updateUserProfile(
+      uid,
+      displayName || '',
+      bio || '',
+      typeof avatarUrl === 'string' ? avatarUrl : undefined
+    );
+    if (!result.ok || !result.user) {
       res.status(400).json(result);
       return;
     }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    if (result.user.currentRoomId) {
+      emitRoomState(result.user.currentRoomId);
+    }
+    sawtnaStore.logActivity({
+      category: 'auth',
+      actorUid: uid,
+      actorName: result.user.displayName,
+      action: 'تحديث الملف الشخصي',
+      details: `الاسم: ${result.user.displayName}${avatarUrl ? ' · تم تغيير الصورة' : ''}${bio ? ` · النبذة: ${bio.slice(0, 60)}` : ''}`,
+    });
     res.json(result);
   });
 
@@ -1212,6 +1265,14 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastAll({ type: 'room:created', room: result.room });
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      action: 'إنشاء غرفة جديدة',
+      details: `عنوان الغرفة: ${result.room.title} · التصنيف: ${result.room.category}${result.room.privacy === 'private' ? ' (خاصة)' : ''}`,
+      roomId: result.room.id,
+      roomTitle: result.room.title,
+    });
     res.json(result);
   });
 
@@ -1244,12 +1305,21 @@ async function startServer(): Promise<void> {
       });
     }
     emitRoomState(req.params.id);
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      action: 'تعديل إعدادات غرفة',
+      details: `غرفة ${result.room.title}${req.body?.title ? ` · الاسم: ${String(req.body.title).slice(0, 40)}` : ''}${req.body?.status === 'ended' ? ' · إغلاق الغرفة' : ''}`,
+      roomId: result.room.id,
+      roomTitle: result.room.title,
+    });
     res.json(result);
   });
 
   app.delete('/api/rooms/:id', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const roomId = req.params.id;
+    const prevRoomTitle = sawtnaStore.getRoom(roomId)?.title || roomId;
     const result = sawtnaStore.deleteRoom(roomId, uid);
     if (!result.ok) {
       res.status(403).json(result);
@@ -1257,6 +1327,14 @@ async function startServer(): Promise<void> {
     }
     detachUidFromRoomPeers(roomId);
     broadcastAll({ type: 'room:deleted', roomId });
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      action: 'حذف غرفة',
+      details: `تم حذف غرفة: ${prevRoomTitle}`,
+      roomId,
+      roomTitle: prevRoomTitle,
+    });
     res.json(result);
   });
 
@@ -1268,6 +1346,14 @@ async function startServer(): Promise<void> {
       return;
     }
     emitRoomState(req.params.id);
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      action: 'طلب صعود مايك',
+      details: `في غرفة ${result.room.title}`,
+      roomId: result.room.id,
+      roomTitle: result.room.title,
+    });
     res.json(result);
   });
 
@@ -1286,6 +1372,14 @@ async function startServer(): Promise<void> {
       });
     }
     emitRoomState(req.params.id);
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      action: decision === 'accepted' ? 'قبول طلب مايك' : 'رفض طلب مايك',
+      details: `في غرفة ${result.room.title}`,
+      roomId: result.room.id,
+      roomTitle: result.room.title,
+    });
     res.json(result);
   });
 
@@ -1311,6 +1405,15 @@ async function startServer(): Promise<void> {
       });
     }
     emitRoomState(req.params.id);
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      action: `إجراء إشرافي داخل غرفة (${String(req.body?.action || '')})`,
+      details: `غرفة ${result.room.title}${req.body?.role ? ` · الرتبة: ${String(req.body.role)}` : ''}`,
+      targetUid: req.body?.targetUid ? String(req.body.targetUid) : undefined,
+      roomId: result.room.id,
+      roomTitle: result.room.title,
+    });
     res.json(result);
   });
 
@@ -1325,6 +1428,14 @@ async function startServer(): Promise<void> {
       type: 'chat:deleted',
       roomId: req.params.id,
       messageId: req.params.msgId,
+      message: result.message,
+    });
+    sawtnaStore.logActivity({
+      category: 'chat',
+      actorUid: uid,
+      action: 'مسح رسالة في غرفة',
+      details: `معرّف الرسالة: ${req.params.msgId}`,
+      roomId: req.params.id,
     });
     res.json(result);
   });
@@ -1399,6 +1510,15 @@ async function startServer(): Promise<void> {
     for (const creditedUser of result.creditedUsers ?? []) {
       sendToUid(creditedUser.uid, { type: 'user:updated', user: creditedUser });
     }
+    const firstEv = result.events?.[0];
+    sawtnaStore.logActivity({
+      category: 'gift',
+      actorUid: uid,
+      action: 'إرسال هدية',
+      details: `${firstEv?.gift?.name || giftId} ×${Number(quantity || 1)} (${firstEv?.totalCoins ?? 0} عملة)`,
+      targetUid: recipientUid,
+      roomId: effectiveRoomId || undefined,
+    });
     res.json(result);
   });
 
@@ -1483,6 +1603,15 @@ async function startServer(): Promise<void> {
       }, expiryDelayMs);
       tempFrameExpiryTimers.set(recUser.uid, timer);
     }
+    const fEv = result.events?.[0];
+    sawtnaStore.logActivity({
+      category: 'gift',
+      actorUid: uid,
+      action: 'إرسال إطار هدية',
+      details: `${fEv?.gift?.name || frameId} (${fEv?.totalCoins ?? 0} عملة)`,
+      targetUid: recipientUid,
+      roomId: effectiveRoomId || undefined,
+    });
     res.json(result);
   });
 
@@ -1493,42 +1622,83 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'استلام المكافأة اليومية',
+      details: `تم استلام مكافأة الدخول اليومي`,
+    });
     res.json(result);
   });
 
   app.post('/api/themes/purchase', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { themeId, roomId } = req.body as { themeId: string; roomId?: string };
-    const result = sawtnaStore.purchaseTheme(uid, themeId, roomId);
+    const { themeId, roomId, payWith } = req.body as {
+      themeId: string;
+      roomId?: string;
+      payWith?: 'coins' | 'gems';
+    };
+    const currency = payWith === 'gems' ? 'gems' : 'coins';
+    const result = sawtnaStore.purchaseTheme(uid, themeId, roomId, currency);
     if (!result.ok) {
       res.status(400).json(result);
       return;
     }
+    if (result.user) sendToUid(uid, { type: 'user:updated', user: result.user });
     if (roomId && result.room) {
       emitRoomState(roomId);
     }
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'شراء ثيم غرفة',
+      details: `الثيم: ${themeId} · الدفع بـ ${currency === 'gems' ? 'الجواهر' : 'العملات'}`,
+      roomId,
+    });
     res.json(result);
   });
 
   app.post('/api/vip/purchase', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { packageId } = req.body as { packageId: string };
-    const result = sawtnaStore.purchaseVip(uid, packageId);
+    const { packageId, payWith } = req.body as {
+      packageId: string;
+      payWith?: 'coins' | 'gems';
+    };
+    const currency = payWith === 'gems' ? 'gems' : 'coins';
+    const result = sawtnaStore.purchaseVip(uid, packageId, currency);
     if (!result.ok) {
       res.status(400).json(result);
       return;
     }
+    if (result.user) sendToUid(uid, { type: 'user:updated', user: result.user });
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'شراء باقة VIP',
+      details: `الباقة: ${packageId} · الدفع بـ ${currency === 'gems' ? 'الجواهر' : 'العملات'}`,
+    });
     res.json(result);
   });
 
   app.post('/api/cosmetics/purchase', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { itemId } = (req.body || {}) as { itemId: string };
-    const result = sawtnaStore.purchaseCosmetic(uid, String(itemId || ''));
+    const { itemId, payWith } = (req.body || {}) as {
+      itemId: string;
+      payWith?: 'coins' | 'gems';
+    };
+    const currency = payWith === 'gems' ? 'gems' : 'coins';
+    const result = sawtnaStore.purchaseCosmetic(uid, String(itemId || ''), currency);
     if (!result.ok) {
       res.status(400).json(result);
       return;
     }
+    if (result.user) sendToUid(uid, { type: 'user:updated', user: result.user });
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'شراء عنصر من المتجر',
+      details: `العنصر: ${String(itemId || '')} · الدفع بـ ${currency === 'gems' ? 'الجواهر' : 'العملات'}`,
+    });
     res.json(result);
   });
 
@@ -1543,6 +1713,12 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
+    sawtnaStore.logActivity({
+      category: 'auth',
+      actorUid: uid,
+      action: 'تغيير مظهر أو إطار',
+      details: `${category}: ${String(itemId || 'افتراضي')}`,
+    });
     res.json(result);
   });
 
@@ -1601,6 +1777,13 @@ async function startServer(): Promise<void> {
         notification: result.notification,
       });
     }
+    sawtnaStore.logActivity({
+      category: 'social',
+      actorUid: uid,
+      action: 'إرسال طلب صداقة',
+      details: `أرسل طلب صداقة`,
+      targetUid: String(req.body?.recipientUid || ''),
+    });
     res.json(result);
   });
 
@@ -1615,6 +1798,102 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
+    sawtnaStore.logActivity({
+      category: 'social',
+      actorUid: uid,
+      action: decision === 'accepted' ? 'قبول طلب صداقة' : 'رفض طلب صداقة',
+      details: `معرّف الطلب: ${friendshipId}`,
+    });
+    res.json(result);
+  });
+
+  app.patch('/api/privacy/friends', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const body = (req.body || {}) as {
+      allowFriendRoomFollow?: boolean;
+      allowFriendGameSpectate?: boolean;
+    };
+    const result = sawtnaStore.updateFriendPrivacy(uid, {
+      allowFriendRoomFollow:
+        typeof body.allowFriendRoomFollow === 'boolean'
+          ? body.allowFriendRoomFollow
+          : undefined,
+      allowFriendGameSpectate:
+        typeof body.allowFriendGameSpectate === 'boolean'
+          ? body.allowFriendGameSpectate
+          : undefined,
+    });
+    if (!result.ok || !result.user) {
+      res.status(400).json(result);
+      return;
+    }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    broadcastAll({
+      type: 'friend:privacy-updated',
+      uid,
+      allowFriendRoomFollow: result.user.allowFriendRoomFollow !== false,
+      allowFriendGameSpectate: result.user.allowFriendGameSpectate !== false,
+    });
+    sawtnaStore.logActivity({
+      category: 'social',
+      actorUid: uid,
+      action: 'تعديل خصوصية الأصدقاء',
+      details: `تتبع الغرفة: ${result.user.allowFriendRoomFollow !== false ? 'مسموح' : 'معطّل'} · مشاهدة الألعاب: ${result.user.allowFriendGameSpectate !== false ? 'مسموح' : 'معطّل'}`,
+    });
+    res.json(result);
+  });
+
+  app.get('/api/friends/blocked', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const users = sawtnaStore.getBlockedUsers(uid);
+    res.json({ ok: true, users, blockedUids: sawtnaStore.getBlockedUids(uid) });
+  });
+
+  app.post('/api/friends/block', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const targetUid = String(req.body?.targetUid || '').trim();
+    const result = sawtnaStore.blockUser(uid, targetUid);
+    if (!result.ok || !result.user) {
+      res.status(400).json(result);
+      return;
+    }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    sendToUid(uid, {
+      type: 'friendship:removed',
+      otherUid: targetUid,
+      removedFriendshipIds: result.removedFriendshipIds ?? [],
+    });
+    sendToUid(targetUid, {
+      type: 'friendship:removed',
+      otherUid: uid,
+      removedFriendshipIds: result.removedFriendshipIds ?? [],
+    });
+    sawtnaStore.logActivity({
+      category: 'social',
+      actorUid: uid,
+      action: 'حظر مستخدم',
+      details: 'تم حظر العضو وإلغاء الصداقة',
+      targetUid,
+    });
+    res.json(result);
+  });
+
+  app.delete('/api/friends/block/:targetUid', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const targetUid = String(req.params.targetUid || '').trim();
+    const result = sawtnaStore.unblockUser(uid, targetUid);
+    if (!result.ok || !result.user) {
+      res.status(400).json(result);
+      return;
+    }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    sawtnaStore.logActivity({
+      category: 'social',
+      actorUid: uid,
+      action: 'إلغاء حظر مستخدم',
+      details: 'تم فك الحظر عن العضو',
+      targetUid,
+    });
     res.json(result);
   });
 
@@ -1645,6 +1924,13 @@ async function startServer(): Promise<void> {
     if (result.message) {
       sendToUid(friendUid, { type: 'dm:new', message: result.message });
     }
+    sawtnaStore.logActivity({
+      category: 'chat',
+      actorUid: uid,
+      action: 'رسالة خاصة',
+      details: text ? String(text).slice(0, 120) : inviteRoomId ? 'دعوة لغرفة' : 'وسائط/ملصق',
+      targetUid: friendUid,
+    });
     res.json(result);
   });
 
@@ -1655,6 +1941,13 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
+    sawtnaStore.logActivity({
+      category: 'report',
+      actorUid: uid,
+      action: 'تقديم بلاغ جديد',
+      details: `${String(req.body?.targetLabel || req.body?.targetId || '')} — ${String(req.body?.reason || '').slice(0, 120)}`,
+      roomId: req.body?.roomId ? String(req.body.roomId) : undefined,
+    });
     res.json(result);
   });
 
@@ -1687,6 +1980,12 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastGameUpdate(result.game.id);
+    sawtnaStore.logActivity({
+      category: 'game',
+      actorUid: uid,
+      action: result.matched ? 'انضمام لمباراة أونلاين' : 'إنشاء طاولة لعب أونلاين',
+      details: `اللعبة: ${gameType} (${result.game.id})`,
+    });
     res.json({
       ok: true,
       matched: Boolean(result.matched),
@@ -1711,6 +2010,12 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastGameUpdate(result.game.id);
+    sawtnaStore.logActivity({
+      category: 'game',
+      actorUid: uid,
+      action: 'بدء مباراة تدريب',
+      details: `اللعبة: ${gameType}`,
+    });
     res.json({
       ok: true,
       game: sanitizeGameForViewer(result.game, uid),
@@ -1739,6 +2044,13 @@ async function startServer(): Promise<void> {
     }
     sendToUid(friendUid, { type: 'online-game:invite', invite: result.invite });
     broadcastGameUpdate(result.game.id);
+    sawtnaStore.logActivity({
+      category: 'game',
+      actorUid: uid,
+      action: 'تحدي صديق في لعبة',
+      details: `اللعبة: ${gameType}`,
+      targetUid: friendUid,
+    });
     res.json({
       ok: true,
       invite: result.invite,
@@ -1919,6 +2231,13 @@ async function startServer(): Promise<void> {
       schedulePkBattleFinish(roomId, result.event.endsAt);
     }
     syncEventWallets(result.syncedUids);
+    sawtnaStore.logActivity({
+      category: 'game',
+      actorUid: uid,
+      action: 'إنشاء فعالية داخل غرفة',
+      details: `النوع: ${String(req.body?.type || '')}`,
+      roomId,
+    });
     res.json({ ok: true, event: result.event });
   });
 
@@ -2134,6 +2453,13 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastGameUpdate(result.game.id);
+    sawtnaStore.logActivity({
+      category: 'game',
+      actorUid: uid,
+      action: 'انضمام للعبة',
+      details: `اللعبة: ${result.game.gameType} (${result.game.id})`,
+      roomId: result.game.roomId || undefined,
+    });
     res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
   });
 
@@ -2145,6 +2471,13 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastGameUpdate(result.game.id);
+    sawtnaStore.logActivity({
+      category: 'game',
+      actorUid: uid,
+      action: 'بدء مباراة',
+      details: `اللعبة: ${result.game.gameType} (${result.game.id})`,
+      roomId: result.game.roomId || undefined,
+    });
     res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
   });
 
@@ -2214,6 +2547,12 @@ async function startServer(): Promise<void> {
       type: 'game:chat',
       gameId: req.params.gameId,
       message: result.message,
+    });
+    sawtnaStore.logActivity({
+      category: 'chat',
+      actorUid: uid,
+      action: 'رسالة داخل لعبة',
+      details: String(req.body?.text || 'ملصق').slice(0, 120),
     });
     res.json({ ok: true, message: result.message });
   });
@@ -2304,6 +2643,254 @@ async function startServer(): Promise<void> {
       return;
     }
     res.json({ ok: true, ...dash });
+  });
+
+  // ==================== GEMS, AGENTS & CURRENCY AUDIT ====================
+  const ensureAdminSession = (req: Request, res: Response): string | null => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return null;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({
+        ok: false,
+        needsAdminPin: true,
+        error: 'انتهت صلاحية جلسة الأمان الإدارية. يرجى إدخال رمز الأمان مجدداً.',
+      });
+      return null;
+    }
+    return uid;
+  };
+
+  app.get('/api/gems/agents', (_req: Request, res: Response) => {
+    res.json({ ok: true, ...sawtnaStore.getPublicAgents() });
+  });
+
+  app.get('/api/gems/lookup-user', (req: Request, res: Response) => {
+    const q = String(req.query.q || '').trim();
+    if (!q) {
+      res.json({ ok: true, user: null });
+      return;
+    }
+    res.json({ ok: true, user: sawtnaStore.lookupUserPreview(q) });
+  });
+
+  app.post('/api/gems/redeem', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!uid) {
+      res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول.' });
+      return;
+    }
+    const code = String(req.body?.code || '');
+    const result = sawtnaStore.redeemGemCode(uid, code);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.user) sendToUid(uid, { type: 'user:updated', user: result.user });
+    broadcastAll({ type: 'gems:agents-updated' });
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'شحن جواهر بكود',
+      details: `+${result.gemsAdded} جوهرة · الوكيل: ${result.agentName} · الكود: ${code.trim().toUpperCase()}`,
+    });
+    res.json(result);
+  });
+
+  app.post('/api/gems/transfer', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!uid) {
+      res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول.' });
+      return;
+    }
+    const { targetIdentifier, amount, note } = (req.body || {}) as {
+      targetIdentifier?: string;
+      amount?: number;
+      note?: string;
+    };
+    const result = sawtnaStore.transferGems(
+      uid,
+      String(targetIdentifier || ''),
+      Number(amount),
+      typeof note === 'string' ? note : undefined
+    );
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.sender) sendToUid(uid, { type: 'user:updated', user: result.sender });
+    if (result.recipient) {
+      sendToUid(result.recipient.uid, { type: 'user:updated', user: result.recipient });
+      if (result.isToAgent) {
+        sendToUid(result.recipient.uid, { type: 'agent:portal-updated' });
+      }
+    }
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: result.isToAgent ? 'تحويل جواهر إلى وكيل (0% عمولة)' : 'تحويل جواهر بين مستخدمين (10% عمولة)',
+      details: `المبلغ: ${Number(amount)} جوهرة · الصافي: ${result.netAmount} · العمولة: ${result.feeAmount}`,
+      targetUid: result.recipient?.uid,
+      targetName: result.recipient?.displayName,
+    });
+    res.json(result);
+  });
+
+  app.get('/api/agent/portal', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!uid) {
+      res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول.' });
+      return;
+    }
+    const result = sawtnaStore.getAgentPortalData(uid);
+    if (!result.ok) {
+      res.status(403).json(result);
+      return;
+    }
+    res.json({ ok: true, ...result.data });
+  });
+
+  app.post('/api/agent/direct-charge', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!uid) {
+      res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول.' });
+      return;
+    }
+    const { targetIdentifier, amount, note } = (req.body || {}) as {
+      targetIdentifier?: string;
+      amount?: number;
+      note?: string;
+    };
+    const result = sawtnaStore.agentDirectChargeUser(
+      uid,
+      String(targetIdentifier || ''),
+      Number(amount),
+      typeof note === 'string' ? note : undefined
+    );
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.targetUser) {
+      sendToUid(result.targetUser.uid, { type: 'user:updated', user: result.targetUser });
+    }
+    sendToUid(uid, { type: 'agent:portal-updated' });
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'شحن مباشر من وكيل',
+      details: `+${Number(amount)} جوهرة لحساب ${result.targetUser?.displayName || targetIdentifier}`,
+      targetUid: result.targetUser?.uid,
+      targetName: result.targetUser?.displayName,
+    });
+    res.json(result);
+  });
+
+  app.get('/api/admin/agents', (req: Request, res: Response) => {
+    const adminUid = ensureAdminSession(req, res);
+    if (!adminUid) return;
+    res.json({ ok: true, ...sawtnaStore.getAdminAgentsOverview() });
+  });
+
+  app.post('/api/admin/agents', async (req: Request, res: Response) => {
+    const adminUid = ensureAdminSession(req, res);
+    if (!adminUid) return;
+    const result = sawtnaStore.adminUpsertAgent(adminUid, req.body || {});
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    await sawtnaStore.flushPersistence();
+    if (result.user) {
+      sendToUid(result.user.uid, { type: 'user:updated', user: result.user });
+      sendToUid(result.user.uid, { type: 'agent:portal-updated' });
+    }
+    broadcastAll({ type: 'gems:agents-updated' });
+    res.json({ ...result, overview: sawtnaStore.getAdminAgentsOverview() });
+  });
+
+  app.post('/api/admin/agents/:agentId/balance', async (req: Request, res: Response) => {
+    const adminUid = ensureAdminSession(req, res);
+    if (!adminUid) return;
+    const agentId = String(req.params.agentId || '');
+    const { amount, note } = (req.body || {}) as { amount?: number; note?: string };
+    const result = sawtnaStore.adminAdjustAgentBalance(
+      adminUid,
+      agentId,
+      Number(amount),
+      typeof note === 'string' ? note : undefined
+    );
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    await sawtnaStore.flushPersistence();
+    if (result.agent) {
+      sendToUid(result.agent.uid, { type: 'agent:portal-updated' });
+    }
+    res.json({ ...result, overview: sawtnaStore.getAdminAgentsOverview() });
+  });
+
+  app.post('/api/admin/agents/codes', async (req: Request, res: Response) => {
+    const adminUid = ensureAdminSession(req, res);
+    if (!adminUid) return;
+    const result = sawtnaStore.adminCreateGemCodes(adminUid, req.body || {});
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    await sawtnaStore.flushPersistence();
+    if (result.agent) {
+      sendToUid(result.agent.uid, { type: 'agent:portal-updated' });
+    }
+    res.json({ ...result, overview: sawtnaStore.getAdminAgentsOverview() });
+  });
+
+  app.post('/api/admin/agents/codes/:codeId/cancel', async (req: Request, res: Response) => {
+    const adminUid = ensureAdminSession(req, res);
+    if (!adminUid) return;
+    const codeId = String(req.params.codeId || '');
+    const result = sawtnaStore.adminCancelGemCode(adminUid, codeId);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    await sawtnaStore.flushPersistence();
+    if (result.agent) {
+      sendToUid(result.agent.uid, { type: 'agent:portal-updated' });
+    }
+    res.json({ ...result, overview: sawtnaStore.getAdminAgentsOverview() });
+  });
+
+  app.get('/api/admin/activity-logs', (req: Request, res: Response) => {
+    const adminUid = ensureAdminSession(req, res);
+    if (!adminUid) return;
+    const logs = sawtnaStore.getAdminActivityLogs(adminUid, {
+      category: String(req.query.category || 'all'),
+      uid: String(req.query.uid || ''),
+      search: String(req.query.q || ''),
+      limit: Number(req.query.limit || 250),
+    });
+    if (!logs) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    res.json({ ok: true, logs });
+  });
+
+  app.get('/api/admin/users/:uid/currency-audit', (req: Request, res: Response) => {
+    const adminUid = ensureAdminSession(req, res);
+    if (!adminUid) return;
+    const targetUid = String(req.params.uid || '');
+    const result = sawtnaStore.getAdminUserCurrencyAudit(targetUid);
+    if (!result.ok) {
+      res.status(404).json(result);
+      return;
+    }
+    res.json(result);
   });
 
   app.post('/api/admin/action', async (req: Request, res: Response) => {
@@ -2693,24 +3280,121 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, ...snap });
   });
 
+  app.get('/api/feed/saved', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const posts = sawtnaStore.getSavedFeedPosts(uid);
+    res.json({ ok: true, posts });
+  });
+
   app.post('/api/feed/posts', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const body = (req.body || {}) as {
       mediaKind?: 'image' | 'video' | 'reel';
       mediaUrl?: string;
       caption?: string;
+      visibility?: 'public' | 'friends' | 'selected_friends';
+      allowedUids?: string[];
     };
     const result = sawtnaStore.createFeedPost(uid, {
       mediaKind: body.mediaKind || 'image',
       mediaUrl: String(body.mediaUrl || ''),
       caption: body.caption,
+      visibility: body.visibility,
+      allowedUids: Array.isArray(body.allowedUids) ? body.allowedUids : undefined,
     });
     if (!result.ok || !result.post) {
       res.status(400).json({ ok: false, error: result.error || 'تعذر نشر المنشور.' });
       return;
     }
-    broadcastAll({ type: 'feed:post-created', post: { ...result.post, likedByMe: false } });
+    const vis = result.post.visibility || 'public';
+    const broadcastPayload = {
+      type: 'feed:post-created',
+      post: { ...result.post, likedByMe: false, savedByMe: false, allowedUids: undefined },
+    };
+    if (vis === 'public') {
+      broadcastAll(broadcastPayload);
+    } else {
+      for (const viewerUid of result.viewerUids || [uid]) {
+        sendToUid(
+          viewerUid,
+          viewerUid === uid
+            ? { type: 'feed:post-created', post: result.post }
+            : broadcastPayload
+        );
+      }
+    }
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: body.mediaKind === 'reel' ? 'نشر ريلز جديد' : body.mediaKind === 'video' ? 'نشر فيديو' : 'نشر صورة',
+      details: `${String(body.caption || 'بدون وصف').slice(0, 100)} · الخصوصية: ${vis === 'public' ? 'عام' : vis === 'friends' ? 'الأصدقاء' : 'أشخاص محددون'}`,
+    });
     res.json({ ok: true, post: result.post });
+  });
+
+  app.patch('/api/feed/posts/:id/privacy', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const postId = String(req.params.id || '').trim();
+    const body = (req.body || {}) as {
+      visibility?: 'public' | 'friends' | 'selected_friends';
+      allowedUids?: string[];
+    };
+    const result = sawtnaStore.updateFeedPostPrivacy(
+      uid,
+      postId,
+      body.visibility || 'public',
+      Array.isArray(body.allowedUids) ? body.allowedUids : undefined
+    );
+    if (!result.ok || !result.post) {
+      res.status(403).json({ ok: false, error: result.error || 'تعذر تحديث خصوصية المنشور.' });
+      return;
+    }
+    const prevSet = new Set(result.prevViewerUids || []);
+    const nextSet = new Set(result.nextViewerUids || []);
+    const publicCopy = { ...result.post, allowedUids: undefined };
+    // Remove from users who lost access
+    for (const oldUid of prevSet) {
+      if (!nextSet.has(oldUid)) {
+        sendToUid(oldUid, { type: 'feed:post-deleted', postId });
+      }
+    }
+    // Add or update for users who have access
+    for (const nextUid of nextSet) {
+      if (nextUid === uid) {
+        sendToUid(nextUid, { type: 'feed:post-updated', post: result.post });
+      } else if (!prevSet.has(nextUid)) {
+        sendToUid(nextUid, {
+          type: 'feed:post-created',
+          post: { ...publicCopy, likedByMe: false, savedByMe: false },
+        });
+      } else {
+        sendToUid(nextUid, { type: 'feed:post-updated', post: publicCopy });
+      }
+    }
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: 'تغيير خصوصية منشور',
+      details: `المنشور ${postId} · ${body.visibility === 'friends' ? 'الأصدقاء' : body.visibility === 'selected_friends' ? 'أشخاص محددون' : 'عام'}`,
+    });
+    res.json({ ok: true, post: result.post });
+  });
+
+  app.post('/api/feed/posts/:id/save', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const postId = String(req.params.id || '').trim();
+    const result = sawtnaStore.toggleSaveFeedPost(uid, postId);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر تحديث الحفظ.' });
+      return;
+    }
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: result.saved ? 'حفظ منشور' : 'إلغاء حفظ منشور',
+      details: `معرّف المنشور: ${postId}`,
+    });
+    res.json(result);
   });
 
   app.delete('/api/feed/posts/:id', (req: Request, res: Response) => {
@@ -2722,6 +3406,12 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastAll({ type: 'feed:post-deleted', postId });
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: 'حذف منشور/ريلز',
+      details: `معرّف المنشور: ${postId}`,
+    });
     res.json({ ok: true });
   });
 
@@ -2733,7 +3423,25 @@ async function startServer(): Promise<void> {
       res.status(400).json({ ok: false, error: result.error || 'تعذر تحديث الإعجاب.' });
       return;
     }
-    broadcastAll({ type: 'feed:post-updated', post: result.post });
+    const vis = result.post.visibility || 'public';
+    const sanitized = { ...result.post, allowedUids: undefined };
+    if (vis === 'public') {
+      broadcastAll({ type: 'feed:post-updated', post: sanitized });
+    } else {
+      for (const viewerUid of sawtnaStore.getFeedPostViewerUids(result.post)) {
+        sendToUid(viewerUid, {
+          type: 'feed:post-updated',
+          post: viewerUid === uid ? result.post : sanitized,
+        });
+      }
+    }
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: result.post.likedByMe ? 'إعجاب بمنشور' : 'إلغاء إعجاب بمنشور',
+      details: `منشور ${result.post.authorName} (${postId})`,
+      targetUid: result.post.authorUid,
+    });
     res.json({ ok: true, post: result.post });
   });
 
@@ -2752,7 +3460,25 @@ async function startServer(): Promise<void> {
         notification: result.notification,
       });
     }
-    broadcastAll({ type: 'feed:post-updated', post: result.post });
+    const vis = result.post.visibility || 'public';
+    const sanitized = { ...result.post, allowedUids: undefined };
+    if (vis === 'public') {
+      broadcastAll({ type: 'feed:post-updated', post: sanitized });
+    } else {
+      for (const viewerUid of sawtnaStore.getFeedPostViewerUids(result.post)) {
+        sendToUid(viewerUid, {
+          type: 'feed:post-updated',
+          post: viewerUid === uid ? result.post : sanitized,
+        });
+      }
+    }
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: 'تعليق على منشور',
+      details: String(body.text || '').slice(0, 120),
+      targetUid: result.post.authorUid,
+    });
     res.json({ ok: true, post: result.post, comment: result.comment });
   });
 
@@ -2765,7 +3491,24 @@ async function startServer(): Promise<void> {
       res.status(403).json({ ok: false, error: result.error || 'تعذر حذف التعليق.' });
       return;
     }
-    broadcastAll({ type: 'feed:post-updated', post: result.post });
+    const vis = result.post.visibility || 'public';
+    const sanitized = { ...result.post, allowedUids: undefined };
+    if (vis === 'public') {
+      broadcastAll({ type: 'feed:post-updated', post: sanitized });
+    } else {
+      for (const viewerUid of sawtnaStore.getFeedPostViewerUids(result.post)) {
+        sendToUid(viewerUid, {
+          type: 'feed:post-updated',
+          post: viewerUid === uid ? result.post : sanitized,
+        });
+      }
+    }
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: 'حذف تعليق من منشور',
+      details: `المنشور: ${postId}`,
+    });
     res.json({ ok: true, post: result.post });
   });
 
@@ -2786,6 +3529,12 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastAll({ type: 'feed:story-created', story: result.story });
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: 'نشر قصة (ستوري)',
+      details: String(body.caption || (body.mediaKind === 'video' ? 'فيديو' : 'صورة')).slice(0, 100),
+    });
     res.json({ ok: true, story: result.story });
   });
 
@@ -2798,6 +3547,12 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastAll({ type: 'feed:story-deleted', storyId });
+    sawtnaStore.logActivity({
+      category: 'feed',
+      actorUid: uid,
+      action: 'حذف قصة (ستوري)',
+      details: `معرّف الستوري: ${storyId}`,
+    });
     res.json({ ok: true });
   });
 
@@ -2833,14 +3588,94 @@ async function startServer(): Promise<void> {
       });
     }
     if (result.post) {
-      broadcastAll({ type: 'feed:post-updated', post: result.post });
+      const vis = result.post.visibility || 'public';
+      const sanitized = { ...result.post, allowedUids: undefined };
+      if (vis === 'public') {
+        broadcastAll({ type: 'feed:post-updated', post: sanitized });
+      } else {
+        for (const viewerUid of sawtnaStore.getFeedPostViewerUids(result.post)) {
+          sendToUid(viewerUid, {
+            type: 'feed:post-updated',
+            post: viewerUid === uid ? result.post : sanitized,
+          });
+        }
+      }
     }
+    sawtnaStore.logActivity({
+      category: 'gift',
+      actorUid: uid,
+      action: 'إرسال هدية على منشور/ريلز',
+      details: `${result.gift?.name || 'هدية'} (${result.totalCost ?? 0} عملة)`,
+      targetUid: result.post?.authorUid,
+    });
     res.json({
       ok: true,
       sender: result.sender,
       post: result.post,
       totalCost: result.totalCost,
       gift: result.gift,
+    });
+  });
+
+  /* ==================== DAILY QUESTS & ACHIEVEMENTS ROUTES ==================== */
+
+  app.get('/api/progress', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const snapshot = sawtnaStore.getProgressionSnapshot(uid);
+    if (!snapshot) {
+      res.status(404).json({ ok: false, error: 'تعذر العثور على بيانات المستخدم.' });
+      return;
+    }
+    res.json({ ok: true, snapshot });
+  });
+
+  app.post('/api/progress/daily/claim', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const taskId = String((req.body as { taskId?: string } | undefined)?.taskId || '').trim();
+    const result = sawtnaStore.claimDailyTaskReward(uid, taskId);
+    if (!result.ok || !result.user || !result.snapshot) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر استلام المكافأة.' });
+      return;
+    }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'استلام مكافأة مهمة يومية',
+      details: `المهمة: ${taskId} · +${result.rewardCoins} عملة · +${result.rewardXp} XP`,
+    });
+    res.json({
+      ok: true,
+      user: result.user,
+      snapshot: result.snapshot,
+      rewardCoins: result.rewardCoins,
+      rewardXp: result.rewardXp,
+    });
+  });
+
+  app.post('/api/progress/achievements/claim', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const achievementId = String(
+      (req.body as { achievementId?: string } | undefined)?.achievementId || ''
+    ).trim();
+    const result = sawtnaStore.claimAchievementReward(uid, achievementId);
+    if (!result.ok || !result.user || !result.snapshot) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر استلام مكافأة الإنجاز.' });
+      return;
+    }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    sawtnaStore.logActivity({
+      category: 'economy',
+      actorUid: uid,
+      action: 'استلام مكافأة إنجاز',
+      details: `الإنجاز: ${achievementId} · +${result.rewardCoins} عملة · +${result.rewardXp} XP`,
+    });
+    res.json({
+      ok: true,
+      user: result.user,
+      snapshot: result.snapshot,
+      rewardCoins: result.rewardCoins,
+      rewardXp: result.rewardXp,
     });
   });
 
@@ -2974,6 +3809,10 @@ async function startServer(): Promise<void> {
   }, 30_000);
   wsHeartbeatTimer.unref();
 
+  sawtnaStore.setActivityListener((entry) => {
+    broadcastToAdmins({ type: 'admin:activity', entry });
+  });
+
   wss.on('connection', (ws: WebSocket) => {
     aliveSockets.add(ws);
     ws.on('error', () => {
@@ -3061,6 +3900,15 @@ async function startServer(): Promise<void> {
             broadcastToRoom(roomId, { type: 'chat:message', roomId, message: res.joinMessage });
           }
           emitRoomState(roomId);
+          sawtnaStore.logActivity({
+            category: 'room',
+            actorUid: peer.user.uid,
+            actorName: peer.user.displayName,
+            action: 'دخول غرفة',
+            details: `دخل غرفة ${freshRoom.title}`,
+            roomId,
+            roomTitle: freshRoom.title,
+          });
           return;
         }
 
@@ -3127,6 +3975,17 @@ async function startServer(): Promise<void> {
             return;
           }
           emitRoomState(roomId);
+          const seatAct = String(msg.action || '');
+          if (seatAct !== 'speaking') {
+            sawtnaStore.logActivity({
+              category: 'room',
+              actorUid: peer.user.uid,
+              actorName: peer.user.displayName,
+              action: `تحكم بالمايك (${seatAct})`,
+              details: `المقعد: ${msg.seatIndex !== undefined ? Number(msg.seatIndex) + 1 : '-'}${msg.targetUid ? ` · الهدف: ${String(msg.targetUid)}` : ''}`,
+              roomId,
+            });
+          }
           return;
         }
 
@@ -3160,6 +4019,14 @@ async function startServer(): Promise<void> {
             message: saved,
           });
           emitRoomState(roomId);
+          sawtnaStore.logActivity({
+            category: 'chat',
+            actorUid: peer.user.uid,
+            actorName: peer.user.displayName,
+            action: 'رسالة في غرفة',
+            details: saved.text ? saved.text.slice(0, 140) : 'وسائط/ملصق',
+            roomId,
+          });
           return;
         }
 
@@ -3209,6 +4076,15 @@ async function startServer(): Promise<void> {
               createdAt: now,
             },
           });
+          sawtnaStore.logActivity({
+            category: 'room',
+            actorUid: peer.user.uid,
+            actorName: peer.user.displayName,
+            action: 'تشغيل مؤثر صوتي',
+            details: `${customSound?.label || String(msg.label || soundId).slice(0, 32)}`,
+            roomId,
+            roomTitle: room.title,
+          });
           return;
         }
 
@@ -3249,6 +4125,17 @@ async function startServer(): Promise<void> {
             roomId,
             event,
             pinnedByUid,
+          });
+          sawtnaStore.logActivity({
+            category: 'room',
+            actorUid: peer.user.uid,
+            actorName: peer.user.displayName,
+            action: 'تفاعل / رمي داخل غرفة',
+            details: `${actionId} على ${targetName}`,
+            targetUid,
+            targetName,
+            roomId,
+            roomTitle: room.title,
           });
           return;
         }
@@ -3327,6 +4214,13 @@ async function startServer(): Promise<void> {
             type: 'spectate:count',
             gameId,
             spectatorCount,
+          });
+          sawtnaStore.logActivity({
+            category: 'game',
+            actorUid: peer.user.uid,
+            actorName: peer.user.displayName,
+            action: 'مشاهدة مباراة صديق',
+            details: `المباراة: ${gameId}`,
           });
           return;
         }

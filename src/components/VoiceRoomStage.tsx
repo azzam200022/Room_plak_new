@@ -31,8 +31,10 @@ import {
   Settings,
   Share2,
   Shield,
+  ShieldCheck,
   Smile,
   Sparkles,
+  Star,
   Trash2,
   Unlock,
   User,
@@ -68,6 +70,7 @@ import type {
 } from '../types';
 import { resolveRoomTheme } from '../data/themesRegistry';
 import { canPerformRoomAction, getMemberRoleInRoom } from '../utils/roomLogic';
+import { ASSIGNABLE_ROOM_RANKS, getRoomRankMeta } from '../utils/roomRanks';
 import {
   ROOM_LEVEL_DEFINITIONS,
   ROOM_SEAT_TIERS,
@@ -172,8 +175,9 @@ interface VoiceRoomStageProps {
   onRequestMic: () => Promise<{ ok: boolean; error?: string }>;
   onDecideMicRequest: (reqId: string, decision: 'accepted' | 'rejected') => Promise<void>;
   onModerateMember: (payload: {
-    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator';
+    action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator' | 'set_rank';
     targetUid: string;
+    role?: 'co_owner' | 'moderator' | 'vip_member' | 'listener';
     permissions?: ModeratorPermission[];
     reason?: string;
   }) => Promise<void>;
@@ -440,6 +444,7 @@ export function VoiceRoomStage({
   const [editingModMember, setEditingModMember] = useState<RoomMemberInfo | null>(null);
   const [selectedModPerms, setSelectedModPerms] = useState<ModeratorPermission[]>([]);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'members'>('general');
   const [showLevelsModal, setShowLevelsModal] = useState(false);
   const [showMicControlModal, setShowMicControlModal] = useState(false);
   const [showAnnouncementEdit, setShowAnnouncementEdit] = useState(false);
@@ -557,22 +562,31 @@ export function VoiceRoomStage({
     currentUser.ownedCosmetics,
     isUserPrimaryOwner(currentUser)
   );
+  const isCoOwner = myRole === 'co_owner';
+  const canManageRanks = isHost || isCoOwner;
   const savedMembersByUid = new Map((room.members ?? []).map((m) => [m.uid, m]));
   const presentMembersMap = new Map<string, RoomMemberInfo>();
   for (const seat of room.seats) {
     if (!seat.occupiedByUid || presentMembersMap.has(seat.occupiedByUid)) continue;
     const saved = savedMembersByUid.get(seat.occupiedByUid);
+    const resolvedRole =
+      seat.occupiedByUid === room.hostId
+        ? 'owner'
+        : saved?.role === 'co_owner' ||
+            saved?.role === 'moderator' ||
+            saved?.role === 'vip_member'
+          ? saved.role
+          : seat.roomRole === 'co_owner' ||
+              seat.roomRole === 'moderator' ||
+              seat.roomRole === 'vip_member'
+            ? seat.roomRole
+            : 'speaker';
     presentMembersMap.set(seat.occupiedByUid, {
       uid: seat.occupiedByUid,
       displayName: seat.displayName,
       avatarUrl: seat.avatarUrl,
       level: saved?.level ?? 1,
-      role:
-        seat.occupiedByUid === room.hostId
-          ? 'owner'
-          : saved?.role === 'moderator'
-            ? 'moderator'
-            : 'speaker',
+      role: resolvedRole,
       permissions: saved?.permissions ?? [],
       isMutedByMod: saved?.isMutedByMod ?? false,
       isPrimaryOwner: Boolean(seat.isPrimaryOwner || saved?.isPrimaryOwner),
@@ -599,7 +613,9 @@ export function VoiceRoomStage({
       joinedAt: saved?.joinedAt ?? Date.now(),
     });
   }
-  const roomMembersList: RoomMemberInfo[] = Array.from(presentMembersMap.values());
+  const roomMembersList: RoomMemberInfo[] = Array.from(presentMembersMap.values()).sort(
+    (a, b) => getRoomRankMeta(a.role).order - getRoomRankMeta(b.role).order
+  );
   const hostIsPrimaryOwner =
     (room.hostId === currentUser.uid && isUserPrimaryOwner(currentUser)) ||
     roomMembersList.some((m) => m.uid === room.hostId && Boolean(m.isPrimaryOwner)) ||
@@ -1528,6 +1544,21 @@ export function VoiceRoomStage({
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              onClick={() => {
+                setMembersTab('members');
+                setShowMembersModal(true);
+              }}
+              aria-label={`الأعضاء المتواجدون (${roomMembersList.length})`}
+              title="الأعضاء المتواجدون"
+              data-testid="room-header-members-btn"
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-white/15 bg-[#1c0f33]/85 px-2.5 text-[11px] font-bold text-slate-100 backdrop-blur-md transition-colors hover:border-[#e5ba56]/60 hover:bg-[#2a154b]"
+            >
+              <Users className="h-3.5 w-3.5 text-[#f4d16c]" aria-hidden="true" />
+              <span className="font-mono-num">{roomMembersList.length}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowInviteModal(true)}
               aria-label="دعوة صديق"
               title="دعوة صديق"
@@ -1685,28 +1716,61 @@ export function VoiceRoomStage({
                           );
                         })()}
 
-                        {seat.isPrimaryOwner ? (
-                          <span
-                            title="المالك الرئيسي للمنصة"
-                            className="absolute -top-2 right-0 z-10 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#090514] shadow-[0_0_8px_rgba(245,158,11,0.75)]"
-                          >
-                            <OwnerCrestSvg className="h-4 w-4" />
-                          </span>
-                        ) : seat.isHost ? (
-                          <span
-                            title="مالك الغرفة"
-                            className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[#07090F]/90 text-amber-400 shadow"
-                          >
-                            <Crown className="h-2.5 w-2.5" aria-hidden="true" />
-                          </span>
-                        ) : seat.isModerator ? (
-                          <span
-                            title="مشرف الغرفة"
-                            className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-violet-950/95 text-violet-300 shadow"
-                          >
-                            <Shield className="h-2.5 w-2.5" aria-hidden="true" />
-                          </span>
-                        ) : null}
+                        {(() => {
+                          const seatMemberRole =
+                            savedMembersByUid.get(seat.occupiedByUid)?.role ?? seat.roomRole;
+                          if (seat.isPrimaryOwner) {
+                            return (
+                              <span
+                                title="المالك الرئيسي للمنصة"
+                                className="absolute -top-2 right-0 z-10 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#090514] shadow-[0_0_8px_rgba(245,158,11,0.75)]"
+                              >
+                                <OwnerCrestSvg className="h-4 w-4" />
+                              </span>
+                            );
+                          }
+                          if (seat.isHost) {
+                            return (
+                              <span
+                                title="مدير الروم"
+                                className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[#07090F]/90 text-amber-400 shadow"
+                              >
+                                <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                              </span>
+                            );
+                          }
+                          if (seatMemberRole === 'co_owner') {
+                            return (
+                              <span
+                                title="نائب مدير"
+                                className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full border border-fuchsia-300/60 bg-fuchsia-950/95 text-fuchsia-300 shadow"
+                              >
+                                <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                              </span>
+                            );
+                          }
+                          if (seat.isModerator || seatMemberRole === 'moderator') {
+                            return (
+                              <span
+                                title="مشرف"
+                                className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-violet-950/95 text-violet-300 shadow"
+                              >
+                                <Shield className="h-2.5 w-2.5" aria-hidden="true" />
+                              </span>
+                            );
+                          }
+                          if (seatMemberRole === 'vip_member') {
+                            return (
+                              <span
+                                title="عضو مميز"
+                                className="absolute -top-1.5 right-0 z-10 flex h-4 w-4 items-center justify-center rounded-full border border-cyan-300/60 bg-cyan-950/95 text-cyan-300 shadow"
+                              >
+                                <Star className="h-2.5 w-2.5 fill-cyan-300/70" aria-hidden="true" />
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
 
                         {seat.audioStatus === 'connected' && (
                           <span
@@ -1754,12 +1818,16 @@ export function VoiceRoomStage({
                           : seat.isPrimaryOwner
                             ? 'المالك العام'
                             : seat.isHost
-                              ? 'المالك'
-                              : isMine
-                                ? 'أنت'
-                                : seat.isModerator
-                                  ? 'مشرف'
-                                  : `رقم ${seat.seatIndex + 1}`}
+                              ? 'مدير الروم'
+                              : (() => {
+                                  const r =
+                                    savedMembersByUid.get(seat.occupiedByUid)?.role ??
+                                    seat.roomRole;
+                                  if (r === 'co_owner') return 'نائب مدير';
+                                  if (r === 'moderator' || seat.isModerator) return 'مشرف';
+                                  if (r === 'vip_member') return 'عضو مميز';
+                                  return isMine ? 'أنت' : `رقم ${seat.seatIndex + 1}`;
+                                })()}
                       </span>
                     </button>
                   </div>
@@ -2510,7 +2578,10 @@ export function VoiceRoomStage({
           }`}
         >
           {messages.map((msg) => {
-            if (msg.type === 'system' || msg.type === 'join' || msg.type === 'leave' || msg.type === 'announcement') {
+            if (msg.type === 'join' || msg.type === 'leave') {
+              return null;
+            }
+            if (msg.type === 'system' || msg.type === 'announcement') {
               return (
                 <div
                   key={msg.id}
@@ -2521,6 +2592,19 @@ export function VoiceRoomStage({
                   }`}
                 >
                   {msg.text}
+                </div>
+              );
+            }
+            if (msg.isDeleted) {
+              return (
+                <div
+                  key={msg.id}
+                  data-message-id={msg.id}
+                  data-testid={`room-chat-msg-deleted-${msg.id}`}
+                  className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-[#140e28]/60 px-3 py-1.5 text-[11px] italic text-slate-400/90 backdrop-blur-[3px]"
+                >
+                  <Trash2 className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+                  <span>{msg.senderName ? `${msg.senderName}: ` : ''}تم مسح الرسالة</span>
                 </div>
               );
             }
@@ -3491,70 +3575,217 @@ export function VoiceRoomStage({
         </form>
       </footer>
 
-      {/* Speaker Action Sheet Modal */}
-      {selectedSpeaker && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`ملف ${selectedSpeaker.displayName}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setSelectedSpeaker(null)}
-        >
-          <div
-            className="studio-panel w-full max-w-[360px] rounded-3xl p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex flex-col items-center text-center">
-              <Avatar
-                src={selectedSpeaker.avatarUrl}
-                name={selectedSpeaker.displayName}
-                size="xl"
-                isPrimaryOwner={Boolean(selectedSpeaker.isPrimaryOwner)}
-                avatarFrameId={
-                  selectedSpeaker.occupiedByUid === currentUser.uid
-                    ? currentUser.equippedAvatarFrame || selectedSpeaker.avatarFrame
-                    : selectedSpeaker.avatarFrame
-                }
-              />
-              <h3 className="mt-3 font-display text-base font-bold text-white">
-                {selectedSpeaker.displayName}
-              </h3>
-              {selectedSpeaker.isPrimaryOwner && (
-                <OwnerEmblem variant="mark" className="mt-1.5" />
-              )}
-              <p className="mt-1 text-xs text-slate-400">
-                {selectedSpeaker.isPrimaryOwner
-                  ? 'المالك الرئيسي للمنصة · صلاحيات كاملة'
-                  : selectedSpeaker.isHost
-                    ? 'مالك الغرفة'
-                    : selectedSpeaker.isModerator
-                      ? 'مشرف الغرفة'
-                      : `المقعد رقم ${selectedSpeaker.seatIndex + 1}`}
-              </p>
-            </div>
+      {/* Compact Icon-Based Speaker Action Sheet */}
+      {selectedSpeaker && (() => {
+        const speakerRole =
+          selectedSpeaker.occupiedByUid === room.hostId
+            ? 'owner'
+            : (savedMembersByUid.get(selectedSpeaker.occupiedByUid)?.role ??
+              selectedSpeaker.roomRole ??
+              (selectedSpeaker.isModerator ? 'moderator' : 'speaker'));
+        const speakerRankMeta = getRoomRankMeta(speakerRole);
+        const isSelfSpeaker = selectedSpeaker.occupiedByUid === currentUser.uid;
+        const canPromoteThisSpeaker =
+          canManageRanks &&
+          !isSelfSpeaker &&
+          !selectedSpeaker.isPrimaryOwner &&
+          selectedSpeaker.occupiedByUid !== room.hostId &&
+          (isHost || speakerRole !== 'co_owner');
+        const assignableRoles = isHost
+          ? ASSIGNABLE_ROOM_RANKS
+          : (['moderator', 'vip_member', 'listener'] as const);
+        const alreadyFriend = hasFriendshipWith(selectedSpeaker.occupiedByUid);
+        const hasModActions =
+          !isSelfSpeaker &&
+          !selectedSpeaker.isPrimaryOwner &&
+          (canMuteSpeakers ||
+            ((canKick || canManageRequests) && !selectedSpeaker.isHost) ||
+            (canLockSeats && !selectedSpeaker.isHost) ||
+            (canBan && !selectedSpeaker.isHost));
 
-            {/* 1-tap Throwable Actions + Animated Smiley Strip onto this speaker's avatar frame */}
-            {selectedSpeaker.occupiedByUid && (
-              <div className="mt-3 space-y-2">
-                {onSendThrow && (
-                  <ThrowableActionBar
-                    title={`إرسال حركة إلى ${selectedSpeaker.displayName}`}
-                    compact
-                    onSelectAction={(actionId) => {
-                      onSendThrow({
-                        actionId,
-                        targetUid: selectedSpeaker.occupiedByUid!,
-                        targetName: selectedSpeaker.displayName,
-                      });
-                      setSelectedSpeaker(null);
-                    }}
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`ملف ${selectedSpeaker.displayName}`}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-2 backdrop-blur-[2px] sm:items-center sm:p-4"
+            onClick={() => setSelectedSpeaker(null)}
+          >
+            <div
+              className="w-full max-w-[360px] rounded-3xl border border-[#e5ba56]/45 bg-[linear-gradient(170deg,rgba(42,16,80,0.98)_0%,rgba(18,7,38,0.99)_100%)] p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Compact Horizontal Identity Row */}
+              <div className="flex items-center justify-between gap-2.5 border-b border-white/10 pb-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Avatar
+                    src={selectedSpeaker.avatarUrl}
+                    name={selectedSpeaker.displayName}
+                    size="md"
+                    isPrimaryOwner={Boolean(selectedSpeaker.isPrimaryOwner)}
+                    avatarFrameId={
+                      isSelfSpeaker
+                        ? currentUser.equippedAvatarFrame || selectedSpeaker.avatarFrame
+                        : selectedSpeaker.avatarFrame
+                    }
                   />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="truncate font-display text-sm font-black text-white">
+                        {selectedSpeaker.displayName}
+                      </h3>
+                      {selectedSpeaker.isPrimaryOwner && <OwnerEmblem variant="mark" />}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[9.5px] font-black ${speakerRankMeta.badgeClass}`}
+                      >
+                        {selectedSpeaker.isPrimaryOwner ? 'المالك العام' : speakerRankMeta.label}
+                      </span>
+                      <span className="text-[10px] font-semibold text-purple-200/70">
+                        مايك #{selectedSpeaker.seatIndex + 1}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSpeaker(null)}
+                  aria-label="إغلاق"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.06] text-slate-200 hover:bg-white/15"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {/* Compact Icon Actions Grid */}
+              <div className="mt-3">
+                {isSelfSpeaker ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleMute();
+                        setSelectedSpeaker(null);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-amber-300/30 bg-amber-500/12 py-2.5 text-amber-200 transition-transform active:scale-95"
+                    >
+                      {selectedSpeaker.isMuted ? (
+                        <Mic className="h-5 w-5" aria-hidden="true" />
+                      ) : (
+                        <MicOff className="h-5 w-5" aria-hidden="true" />
+                      )}
+                      <span className="text-[11px] font-extrabold">
+                        {selectedSpeaker.isMuted ? 'فتح المايك' : 'كتم المايك'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="step-down-mic-btn"
+                      onClick={() => {
+                        onVacateSeat();
+                        setSelectedSpeaker(null);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-rose-400/35 bg-rose-500/15 py-2.5 text-rose-200 transition-transform active:scale-95"
+                    >
+                      <UserMinus className="h-5 w-5" aria-hidden="true" />
+                      <span className="text-[11px] font-extrabold">نزول</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    className={`grid gap-1.5 ${
+                      !alreadyFriend && onVisitProfile ? 'grid-cols-4' : 'grid-cols-3'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetUid = selectedSpeaker.occupiedByUid;
+                        setSelectedSpeaker(null);
+                        onOpenGiftDrawer(targetUid);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-[#fff0b8]/65 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] py-2.5 text-[#261102] shadow-md transition-transform active:scale-95"
+                    >
+                      <Gift className="h-4.5 w-4.5" aria-hidden="true" />
+                      <span className="text-[10.5px] font-black">هدية</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="speaker-mention-btn"
+                      onClick={() => {
+                        const targetName = selectedSpeaker.displayName;
+                        setSelectedSpeaker(null);
+                        handleMentionUser(targetName);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-fuchsia-300/35 bg-[#2a134e]/90 py-2.5 text-fuchsia-100 transition-transform active:scale-95"
+                    >
+                      <AtSign className="h-4.5 w-4.5 text-amber-300" aria-hidden="true" />
+                      <span className="text-[10.5px] font-extrabold">ذكر</span>
+                    </button>
+
+                    {onVisitProfile && (
+                      <button
+                        type="button"
+                        data-testid="speaker-visit-profile-btn"
+                        onClick={() => {
+                          const targetUid = selectedSpeaker.occupiedByUid;
+                          setSelectedSpeaker(null);
+                          onVisitProfile(targetUid);
+                        }}
+                        className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-white/15 bg-white/[0.07] py-2.5 text-white transition-transform active:scale-95"
+                      >
+                        <User className="h-4.5 w-4.5 text-amber-300" aria-hidden="true" />
+                        <span className="text-[10.5px] font-extrabold">الملف</span>
+                      </button>
+                    )}
+
+                    {!alreadyFriend && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSendFriendRequest({
+                            uid: selectedSpeaker.occupiedByUid,
+                            displayName: selectedSpeaker.displayName,
+                            handle: 'sawtna.member',
+                            avatarUrl: selectedSpeaker.avatarUrl,
+                            bio: '',
+                            coins: 0,
+                            totalGiftsSent: 0,
+                            totalGiftsReceived: 0,
+                            level: 5,
+                          });
+                          setSelectedSpeaker(null);
+                        }}
+                        className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-emerald-300/35 bg-emerald-500/15 py-2.5 text-emerald-200 transition-transform active:scale-95"
+                      >
+                        <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
+                        <span className="text-[10.5px] font-extrabold">صداقة</span>
+                      </button>
+                    )}
+                  </div>
                 )}
-                <div className="rounded-2xl border border-amber-300/20 bg-black/25 p-2">
-                  <p className="mb-1.5 text-center text-[10px] font-bold text-amber-200">
-                    سمايل متحرك على إطار {selectedSpeaker.displayName}
-                  </p>
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              </div>
+
+              {/* Compact Throwable + Smiley Strip */}
+              {selectedSpeaker.occupiedByUid && (
+                <div className="mt-2.5 space-y-1.5">
+                  {onSendThrow && (
+                    <ThrowableActionBar
+                      title="إرسال حركة سريعة"
+                      compact
+                      onSelectAction={(actionId) => {
+                        onSendThrow({
+                          actionId,
+                          targetUid: selectedSpeaker.occupiedByUid!,
+                          targetName: selectedSpeaker.displayName,
+                        });
+                        setSelectedSpeaker(null);
+                      }}
+                    />
+                  )}
+                  <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/25 px-2 py-1.5">
                     {ANIMATED_SMILEYS_CATALOG.map((item) => (
                       <button
                         key={item.id}
@@ -3575,164 +3806,107 @@ export function VoiceRoomStage({
                           setSelectedSpeaker(null);
                         }}
                         title={item.label}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#27104c]/80 text-xl transition-transform hover:border-amber-300/60 active:scale-90"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#27104c]/80 text-lg transition-transform hover:border-amber-300/60 active:scale-90"
                       >
                         <span className={item.animClass}>{item.emoji}</span>
                       </button>
                     ))}
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            <div className="mt-4 space-y-2">
-              {selectedSpeaker.occupiedByUid === currentUser.uid ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleMute();
-                      setSelectedSpeaker(null);
-                    }}
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300/25 bg-amber-500/12 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/20"
+              {/* Quick Rank Promotion Strip (for Owner / Co-Owner) */}
+              {canPromoteThisSpeaker && (
+                <div className="mt-2.5 rounded-2xl border border-amber-300/25 bg-[#120624]/80 p-2">
+                  <p className="mb-1.5 text-[10px] font-bold text-amber-200/90">ترقية رتبة العضو</p>
+                  <div
+                    className={`grid gap-1 ${
+                      assignableRoles.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                    }`}
                   >
-                    {selectedSpeaker.isMuted ? (
-                      <>
-                        <Mic className="h-4 w-4" aria-hidden="true" />
-                        <span>فتح المايك</span>
-                      </>
-                    ) : (
-                      <>
-                        <MicOff className="h-4 w-4" aria-hidden="true" />
-                        <span>كتم المايك</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="step-down-mic-btn"
-                    onClick={() => {
-                      onVacateSeat();
-                      setSelectedSpeaker(null);
-                    }}
-                    className="luxe-gold-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold"
-                  >
-                    <UserMinus className="h-4 w-4" aria-hidden="true" />
-                    <span>نزول من المايك</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetUid = selectedSpeaker.occupiedByUid;
-                      setSelectedSpeaker(null);
-                      onOpenGiftDrawer(targetUid);
-                    }}
-                    className="luxe-gold-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold"
-                  >
-                    <Gift className="h-4 w-4" aria-hidden="true" />
-                    <span>إرسال هدية إلى {selectedSpeaker.displayName}</span>
-                  </button>
+                    {assignableRoles.map((roleKey) => {
+                      const meta = getRoomRankMeta(roleKey);
+                      const isActiveRole =
+                        speakerRole === roleKey ||
+                        (roleKey === 'listener' && speakerRole === 'speaker');
+                      return (
+                        <button
+                          key={roleKey}
+                          type="button"
+                          onClick={() => {
+                            void onModerateMember({
+                              action: 'set_rank',
+                              targetUid: selectedSpeaker.occupiedByUid,
+                              role: roleKey,
+                            });
+                            setSelectedSpeaker(null);
+                          }}
+                          className={`min-h-[30px] rounded-xl border px-1 text-[10px] font-black transition-all active:scale-95 ${
+                            isActiveRole
+                              ? `${meta.badgeClass} ring-1 ring-amber-300/70`
+                              : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {meta.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                  <button
-                    type="button"
-                    data-testid="speaker-mention-btn"
-                    onClick={() => {
-                      const targetName = selectedSpeaker.displayName;
-                      setSelectedSpeaker(null);
-                      handleMentionUser(targetName);
-                    }}
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300/30 bg-[#231047] px-4 py-2 text-xs font-bold text-amber-100 hover:bg-[#2d1658]"
-                  >
-                    <AtSign className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                    <span>ذكر {selectedSpeaker.displayName} في الدردشة</span>
-                  </button>
-
-                  {onVisitProfile && (
-                    <button
-                      type="button"
-                      data-testid="speaker-visit-profile-btn"
-                      onClick={() => {
-                        const targetUid = selectedSpeaker.occupiedByUid;
-                        setSelectedSpeaker(null);
-                        onVisitProfile(targetUid);
-                      }}
-                      className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300/30 bg-[#231047] px-4 py-2 text-xs font-bold text-amber-100 hover:bg-[#2d1658]"
-                    >
-                      <User className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                      <span>زيارة الملف الشخصي</span>
-                    </button>
-                  )}
-
-                  {!hasFriendshipWith(selectedSpeaker.occupiedByUid) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSendFriendRequest({
-                          uid: selectedSpeaker.occupiedByUid,
-                          displayName: selectedSpeaker.displayName,
-                          handle: 'sawtna.member',
-                          avatarUrl: selectedSpeaker.avatarUrl,
-                          bio: '',
-                          coins: 0,
-                          totalGiftsSent: 0,
-                          totalGiftsReceived: 0,
-                          level: 5,
-                        });
-                        setSelectedSpeaker(null);
-                      }}
-                      className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-amber-200/12 bg-[#161230] px-4 py-2 text-xs font-medium text-white hover:bg-white/10"
-                    >
-                      <UserPlus className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                      <span>إرسال طلب صداقة</span>
-                    </button>
-                  )}
-
-                  {canMuteSpeakers && !selectedSpeaker.isPrimaryOwner && (
+              {/* Compact Moderation Icon Row */}
+              {hasModActions && (
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5 border-t border-white/10 pt-2.5">
+                  {canMuteSpeakers && (
                     <button
                       type="button"
                       onClick={() => {
                         onModMuteSpeaker(selectedSpeaker.occupiedByUid, !selectedSpeaker.isMuted);
                         setSelectedSpeaker(null);
                       }}
-                      className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300/20 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-200"
+                      className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-amber-300/25 bg-amber-500/10 py-1.5 text-amber-200 active:scale-95"
                     >
-                      {selectedSpeaker.isMuted ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
-                      <span>{selectedSpeaker.isMuted ? 'فك كتم المتحدث' : 'كتم المتحدث إدارياً'}</span>
+                      {selectedSpeaker.isMuted ? (
+                        <Mic className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <MicOff className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span className="text-[9.5px] font-bold">
+                        {selectedSpeaker.isMuted ? 'فك كتم' : 'كتم'}
+                      </span>
                     </button>
                   )}
 
-                  {(canKick || canManageRequests) && !selectedSpeaker.isHost && !selectedSpeaker.isPrimaryOwner && (
+                  {(canKick || canManageRequests) && !selectedSpeaker.isHost && (
                     <button
                       type="button"
                       onClick={() => {
                         onDemoteSpeaker(selectedSpeaker.occupiedByUid);
                         setSelectedSpeaker(null);
                       }}
-                      className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200"
+                      className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-white/15 bg-white/5 py-1.5 text-slate-200 active:scale-95"
                     >
                       <UserMinus className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                      <span>إنزال من المايك</span>
+                      <span className="text-[9.5px] font-bold">إنزال</span>
                     </button>
                   )}
 
-                  {canLockSeats && !selectedSpeaker.isHost && !selectedSpeaker.isPrimaryOwner && (
+                  {canLockSeats && !selectedSpeaker.isHost && (
                     <button
                       type="button"
                       onClick={() => {
                         onToggleSeatLock(selectedSpeaker.seatIndex);
                         setSelectedSpeaker(null);
                       }}
-                      className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-200"
+                      className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-amber-400/25 bg-amber-500/10 py-1.5 text-amber-200 active:scale-95"
                     >
                       <Lock className="h-4 w-4" aria-hidden="true" />
-                      <span>إنزال وقفل هذا المايك</span>
+                      <span className="text-[9.5px] font-bold">قفل</span>
                     </button>
                   )}
 
-                  {canBan && !selectedSpeaker.isHost && !selectedSpeaker.isPrimaryOwner && (
+                  {canBan && !selectedSpeaker.isHost && (
                     <button
                       type="button"
                       onClick={() => {
@@ -3743,26 +3917,18 @@ export function VoiceRoomStage({
                         });
                         setSelectedSpeaker(null);
                       }}
-                      className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-200"
+                      className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-rose-500/35 bg-rose-500/15 py-1.5 text-rose-200 active:scale-95"
                     >
                       <Ban className="h-4 w-4" aria-hidden="true" />
-                      <span>حظر من الغرفة</span>
+                      <span className="text-[9.5px] font-bold">حظر</span>
                     </button>
                   )}
-                </>
+                </div>
               )}
-
-              <button
-                type="button"
-                onClick={() => setSelectedSpeaker(null)}
-                className="flex min-h-[40px] w-full items-center justify-center rounded-xl border border-white/10 bg-transparent px-4 py-2 text-xs text-slate-300 hover:bg-white/5"
-              >
-                إغلاق
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Members, Mic Requests & RBAC Management Modal */}
       {showMembersModal && (
@@ -3784,7 +3950,7 @@ export function VoiceRoomStage({
               <div>
                 <h3 className="font-display text-base font-bold text-white">الأعضاء والإدارة</h3>
                 <p className="mt-0.5 text-[11px] text-slate-400">
-                  دورك الحالي: {myRole === 'owner' ? 'مالك' : myRole === 'moderator' ? 'مشرف' : myRole === 'speaker' ? 'متحدث' : 'مستمع'} ·{' '}
+                  رتبتك: {getRoomRankMeta(myRole).label} ·{' '}
                   <span className="font-mono-num">{room.listenerCount}</span> متواجد
                 </p>
               </div>
@@ -3831,7 +3997,9 @@ export function VoiceRoomStage({
             {editingModMember ? (
               <div className="mt-4 space-y-3 rounded-2xl border border-violet-400/30 bg-[#161230] p-3.5">
                 <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold text-white">صلاحيات المشرف: {editingModMember.displayName}</p>
+                  <p className="text-xs font-bold text-white">
+                    إدارة رتبة: {editingModMember.displayName}
+                  </p>
                   <button
                     type="button"
                     onClick={() => setEditingModMember(null)}
@@ -3840,7 +4008,51 @@ export function VoiceRoomStage({
                     رجوع
                   </button>
                 </div>
+
+                {/* Quick Rank Promotion Buttons */}
                 <div className="space-y-1.5">
+                  <p className="text-[10.5px] font-bold text-amber-200/90">اختر رتبة العضو</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(isHost
+                      ? ASSIGNABLE_ROOM_RANKS
+                      : (['moderator', 'vip_member', 'listener'] as const)
+                    ).map((roleKey) => {
+                      const meta = getRoomRankMeta(roleKey);
+                      const isCurrent =
+                        editingModMember.role === roleKey ||
+                        (roleKey === 'listener' && editingModMember.role === 'speaker');
+                      return (
+                        <button
+                          key={roleKey}
+                          type="button"
+                          onClick={async () => {
+                            await onModerateMember({
+                              action: 'set_rank',
+                              targetUid: editingModMember.uid,
+                              role: roleKey,
+                              permissions:
+                                roleKey === 'moderator' ? selectedModPerms : undefined,
+                            });
+                            setEditingModMember(null);
+                          }}
+                          className={`rounded-xl border p-2 text-right transition-all active:scale-95 ${
+                            isCurrent
+                              ? `${meta.badgeClass} ring-1 ring-amber-300/70`
+                              : 'border-white/10 bg-[#0D0A1B] text-slate-200 hover:border-amber-300/40'
+                          }`}
+                        >
+                          <p className="text-xs font-black">{meta.label}</p>
+                          <p className="mt-0.5 text-[9.5px] opacity-80">{meta.description}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                  <p className="text-[10.5px] font-bold text-violet-200">
+                    صلاحيات مخصصة (عند تعيين مشرف)
+                  </p>
                   {MOD_PERMISSION_LABELS.map((perm) => {
                     const checked = selectedModPerms.includes(perm.id);
                     return (
@@ -3868,29 +4080,33 @@ export function VoiceRoomStage({
                     type="button"
                     onClick={async () => {
                       await onModerateMember({
-                        action: 'set_moderator',
+                        action: 'set_rank',
                         targetUid: editingModMember.uid,
+                        role: 'moderator',
                         permissions: selectedModPerms,
                       });
                       setEditingModMember(null);
                     }}
                     className="luxe-gold-btn min-h-[38px] flex-1 rounded-xl text-xs font-extrabold"
                   >
-                    حفظ الصلاحيات
+                    حفظ كمشرف بالصلاحيات
                   </button>
-                  {editingModMember.role === 'moderator' && (
+                  {(editingModMember.role === 'moderator' ||
+                    editingModMember.role === 'co_owner' ||
+                    editingModMember.role === 'vip_member') && (
                     <button
                       type="button"
                       onClick={async () => {
                         await onModerateMember({
-                          action: 'revoke_moderator',
+                          action: 'set_rank',
                           targetUid: editingModMember.uid,
+                          role: 'listener',
                         });
                         setEditingModMember(null);
                       }}
                       className="min-h-[38px] rounded-xl bg-rose-500/20 px-3 text-xs font-bold text-rose-200"
                     >
-                      سحب الإشراف
+                      تنزيل لعضو
                     </button>
                   )}
                 </div>
@@ -3935,19 +4151,16 @@ export function VoiceRoomStage({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate text-xs font-bold text-white">{member.displayName}</span>
                           {member.isPrimaryOwner && <OwnerEmblem variant="mark" />}
-                          <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                            {member.role === 'owner'
-                              ? 'مالك'
-                              : member.role === 'moderator'
-                                ? 'مشرف'
-                                : member.role === 'speaker'
-                                  ? 'متحدث'
-                                  : 'مستمع'}
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[9px] font-black ${
+                              getRoomRankMeta(member.role).badgeClass
+                            }`}
+                          >
+                            {getRoomRankMeta(member.role).label}
                           </span>
                         </div>
                         <p className="mt-0.5 text-[10px] text-slate-400">
-                          <Headphones className="inline h-2.5 w-2.5 ml-1 text-emerald-300" />
-                          {member.audioStatus === 'connected' ? 'متصل صوتياً' : 'استماع نصي'}
+                          Lv.{member.level || 1}
                         </p>
                       </div>
                     </button>
@@ -3973,10 +4186,11 @@ export function VoiceRoomStage({
                       >
                         خيارات
                       </button>
-                      {isHost &&
+                      {canManageRanks &&
                         !member.isPrimaryOwner &&
                         member.uid !== room.hostId &&
-                        member.uid !== currentUser.uid && (
+                        member.uid !== currentUser.uid &&
+                        (isHost || member.role !== 'co_owner') && (
                         <button
                           type="button"
                           onClick={() => {
@@ -3987,9 +4201,9 @@ export function VoiceRoomStage({
                                 : ['mute_speakers', 'manage_mic_requests', 'manage_messages']
                             );
                           }}
-                          className="rounded-lg bg-violet-500/20 px-2 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/35"
+                          className="rounded-lg border border-violet-300/35 bg-violet-500/20 px-2 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/35"
                         >
-                          إشراف
+                          رتبة
                         </button>
                       )}
                       {canKick &&
@@ -4106,7 +4320,7 @@ export function VoiceRoomStage({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="font-display text-base font-bold text-white">إعدادات الغرفة المتقدمة</h3>
+              <h3 className="font-display text-base font-bold text-white">إعدادات الغرفة</h3>
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
@@ -4116,6 +4330,207 @@ export function VoiceRoomStage({
               </button>
             </div>
 
+            {(() => {
+              const allJoinedMap = new Map<string, RoomMemberInfo & { isPresentNow: boolean }>();
+              const presentUidSet = new Set(roomMembersList.map((m) => m.uid));
+              for (const m of roomMembersList) {
+                allJoinedMap.set(m.uid, { ...m, isPresentNow: true });
+              }
+              for (const saved of room.members ?? []) {
+                if (!saved?.uid || allJoinedMap.has(saved.uid)) continue;
+                allJoinedMap.set(saved.uid, {
+                  ...saved,
+                  role: saved.uid === room.hostId ? 'owner' : saved.role,
+                  isPresentNow: presentUidSet.has(saved.uid),
+                });
+              }
+              if (!allJoinedMap.has(room.hostId)) {
+                allJoinedMap.set(room.hostId, {
+                  uid: room.hostId,
+                  displayName: room.hostName,
+                  avatarUrl: room.hostAvatar,
+                  level: 1,
+                  role: 'owner',
+                  permissions: [],
+                  isMutedByMod: false,
+                  isPrimaryOwner: hostIsPrimaryOwner,
+                  audioStatus: 'disconnected',
+                  joinedAt: room.createdAt,
+                  isPresentNow: presentUidSet.has(room.hostId),
+                });
+              }
+              const allJoinedMembers = Array.from(allJoinedMap.values()).sort((a, b) => {
+                const orderDiff = getRoomRankMeta(a.role).order - getRoomRankMeta(b.role).order;
+                if (orderDiff !== 0) return orderDiff;
+                if (a.isPresentNow !== b.isPresentNow) return a.isPresentNow ? -1 : 1;
+                return a.displayName.localeCompare(b.displayName, 'ar');
+              });
+
+              const countCoOwners = allJoinedMembers.filter((m) => m.role === 'co_owner').length;
+              const countMods = allJoinedMembers.filter((m) => m.role === 'moderator').length;
+              const countVip = allJoinedMembers.filter((m) => m.role === 'vip_member').length;
+
+              return (
+                <>
+                  <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-[#110D22] p-1">
+                    <button
+                      type="button"
+                      onClick={() => setSettingsTab('general')}
+                      className={`min-h-[34px] rounded-lg text-xs font-extrabold transition-colors ${
+                        settingsTab === 'general' ? 'luxe-violet-btn text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      إعدادات عامة
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-members-ranks-tab"
+                      onClick={() => setSettingsTab('members')}
+                      className={`min-h-[34px] rounded-lg text-xs font-extrabold transition-colors ${
+                        settingsTab === 'members' ? 'luxe-gold-btn text-[#261102]' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      الأعضاء والرتب ({allJoinedMembers.length})
+                    </button>
+                  </div>
+
+                  {settingsTab === 'members' && (
+                    <div className="mt-3 space-y-2.5" data-testid="settings-members-ranks-panel">
+                      <div className="grid grid-cols-3 gap-1.5 text-center">
+                        <div className="rounded-xl border border-fuchsia-300/25 bg-fuchsia-500/10 py-1.5">
+                          <p className="font-mono-num text-sm font-black text-fuchsia-200">{countCoOwners}</p>
+                          <p className="text-[10px] font-bold text-fuchsia-100/80">نائب مدير</p>
+                        </div>
+                        <div className="rounded-xl border border-violet-300/25 bg-violet-500/10 py-1.5">
+                          <p className="font-mono-num text-sm font-black text-violet-200">{countMods}</p>
+                          <p className="text-[10px] font-bold text-violet-100/80">مشرف</p>
+                        </div>
+                        <div className="rounded-xl border border-cyan-300/25 bg-cyan-500/10 py-1.5">
+                          <p className="font-mono-num text-sm font-black text-cyan-200">{countVip}</p>
+                          <p className="text-[10px] font-bold text-cyan-100/80">عضو مميز</p>
+                        </div>
+                      </div>
+
+                      <div className="max-h-[55vh] space-y-2 overflow-y-auto pl-0.5">
+                        {allJoinedMembers.map((member) => {
+                          const meta = getRoomRankMeta(member.role);
+                          const canEditThisMember =
+                            canManageRanks &&
+                            !member.isPrimaryOwner &&
+                            member.uid !== room.hostId &&
+                            member.uid !== currentUser.uid &&
+                            (isHost || member.role !== 'co_owner');
+                          const assignable = isHost
+                            ? ASSIGNABLE_ROOM_RANKS
+                            : (['moderator', 'vip_member', 'listener'] as const);
+                          return (
+                            <div
+                              key={member.uid}
+                              className="rounded-2xl border border-white/10 bg-[#140d28]/90 p-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowSettingsModal(false);
+                                    openUserQuickMenu({
+                                      uid: member.uid,
+                                      displayName: member.displayName,
+                                      avatarUrl: member.avatarUrl,
+                                      avatarFrame:
+                                        member.uid === currentUser.uid
+                                          ? currentUser.equippedAvatarFrame || member.avatarFrame
+                                          : member.avatarFrame,
+                                      isPrimaryOwner: Boolean(member.isPrimaryOwner),
+                                      verifyBadge: member.verifyBadge,
+                                    });
+                                  }}
+                                  className="flex min-w-0 flex-1 items-center gap-2.5 text-right"
+                                >
+                                  <div className="relative shrink-0">
+                                    <Avatar
+                                      src={member.avatarUrl}
+                                      name={member.displayName}
+                                      size="sm"
+                                      isPrimaryOwner={Boolean(member.isPrimaryOwner)}
+                                      avatarFrameId={
+                                        member.uid === currentUser.uid
+                                          ? currentUser.equippedAvatarFrame || member.avatarFrame
+                                          : member.avatarFrame
+                                      }
+                                    />
+                                    {member.isPresentNow && (
+                                      <span
+                                        title="متواجد الآن"
+                                        className="absolute bottom-0 left-0 h-2.5 w-2.5 rounded-full border border-[#140d28] bg-emerald-400"
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="truncate text-xs font-extrabold text-white">
+                                        {member.displayName}
+                                      </span>
+                                      {member.isPrimaryOwner && <OwnerEmblem variant="mark" />}
+                                    </div>
+                                    <p className="mt-0.5 text-[10px] text-slate-400">
+                                      {member.isPresentNow ? 'متواجد الآن' : 'منضم للغرفة'} · Lv.{member.level || 1}
+                                    </p>
+                                  </div>
+                                </button>
+                                <span
+                                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-black ${meta.badgeClass}`}
+                                >
+                                  {meta.label}
+                                </span>
+                              </div>
+
+                              {canEditThisMember && (
+                                <div
+                                  className={`mt-2 grid gap-1 border-t border-white/10 pt-2 ${
+                                    assignable.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                                  }`}
+                                >
+                                  {assignable.map((roleKey) => {
+                                    const rMeta = getRoomRankMeta(roleKey);
+                                    const isActive =
+                                      member.role === roleKey ||
+                                      (roleKey === 'listener' && member.role === 'speaker');
+                                    return (
+                                      <button
+                                        key={roleKey}
+                                        type="button"
+                                        onClick={() =>
+                                          void onModerateMember({
+                                            action: 'set_rank',
+                                            targetUid: member.uid,
+                                            role: roleKey,
+                                          })
+                                        }
+                                        className={`min-h-[28px] rounded-xl border px-1 text-[10px] font-black transition-all active:scale-95 ${
+                                          isActive
+                                            ? `${rMeta.badgeClass} ring-1 ring-amber-300/65`
+                                            : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        {rMeta.shortLabel}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            {settingsTab === 'general' && (
+            <>
             <form onSubmit={handleSaveSettings} className="mt-3 space-y-3">
               <div>
                 <label className="mb-1 block text-xs text-slate-300">اسم الغرفة</label>
@@ -4402,6 +4817,8 @@ export function VoiceRoomStage({
                   )}
                 </div>
               </div>
+            )}
+            </>
             )}
           </div>
         </div>
@@ -5286,83 +5703,147 @@ export function VoiceRoomStage({
                 </button>
               </div>
 
-              {/* Quick Actions */}
-              <div className="mt-3 space-y-2">
-                {onSendThrow && selectedUserCard.uid !== currentUser.uid && (
-                  <ThrowableActionBar
-                    title={`إرسال حركة إلى ${selectedUserCard.displayName}`}
-                    compact
-                    onSelectAction={(actionId) => {
-                      onSendThrow({
-                        actionId,
-                        targetUid: selectedUserCard.uid,
-                        targetName: selectedUserCard.displayName,
-                      });
-                      setSelectedUserCard(null);
-                    }}
-                  />
-                )}
-                {selectedUserCard.uid !== currentUser.uid && (
-                  <button
-                    type="button"
-                    data-testid="quick-menu-gift-btn"
-                    onClick={() => {
-                      const targetUid = selectedUserCard.uid;
-                      setSelectedUserCard(null);
-                      onOpenGiftDrawer(targetUid);
-                    }}
-                    className="luxe-gold-btn flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl px-3 text-xs font-black transition-transform active:scale-[0.98]"
-                  >
-                    <Gift className="h-4 w-4" aria-hidden="true" />
-                    <span>إهداء</span>
-                  </button>
-                )}
+              {/* Compact Icon Grid Quick Actions */}
+              <div className="mt-3 space-y-2.5">
+                {(() => {
+                  const targetRole =
+                    selectedUserCard.uid === room.hostId
+                      ? 'owner'
+                      : savedMembersByUid.get(selectedUserCard.uid)?.role ?? 'listener';
+                  const isSelfQuick = selectedUserCard.uid === currentUser.uid;
+                  const canPromoteQuick =
+                    canManageRanks &&
+                    !isSelfQuick &&
+                    !selectedUserCard.isPrimaryOwner &&
+                    selectedUserCard.uid !== room.hostId &&
+                    (isHost || targetRole !== 'co_owner');
+                  const quickRoles = isHost
+                    ? ASSIGNABLE_ROOM_RANKS
+                    : (['moderator', 'vip_member', 'listener'] as const);
+                  return (
+                    <>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {!isSelfQuick && (
+                          <button
+                            type="button"
+                            data-testid="quick-menu-gift-btn"
+                            onClick={() => {
+                              const targetUid = selectedUserCard.uid;
+                              setSelectedUserCard(null);
+                              onOpenGiftDrawer(targetUid);
+                            }}
+                            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-[#fff0b8]/65 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] py-2 text-[#261102] shadow-md active:scale-95"
+                          >
+                            <Gift className="h-4 w-4" aria-hidden="true" />
+                            <span className="text-[10px] font-black">هدية</span>
+                          </button>
+                        )}
 
-                {selectedUserCard.replyMessage && (
-                  <button
-                    type="button"
-                    data-testid="quick-menu-reply-btn"
-                    onClick={() => {
-                      const targetMsg = selectedUserCard.replyMessage!;
-                      setSelectedUserCard(null);
-                      handleStartReply(targetMsg);
-                    }}
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-amber-300/35 bg-[#2a134e]/90 px-3 text-xs font-extrabold text-amber-100 transition-colors hover:bg-[#381966] active:scale-[0.98]"
-                  >
-                    <Reply className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                    <span>رد على تعليق</span>
-                  </button>
-                )}
+                        {selectedUserCard.replyMessage && (
+                          <button
+                            type="button"
+                            data-testid="quick-menu-reply-btn"
+                            onClick={() => {
+                              const targetMsg = selectedUserCard.replyMessage!;
+                              setSelectedUserCard(null);
+                              handleStartReply(targetMsg);
+                            }}
+                            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-amber-300/35 bg-[#2a134e]/90 py-2 text-amber-100 active:scale-95"
+                          >
+                            <Reply className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                            <span className="text-[10px] font-extrabold">رد</span>
+                          </button>
+                        )}
 
-                <button
-                  type="button"
-                  data-testid="quick-menu-mention-btn"
-                  onClick={() => {
-                    const targetName = selectedUserCard.displayName;
-                    setSelectedUserCard(null);
-                    handleMentionUser(targetName);
-                  }}
-                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-fuchsia-300/35 bg-[#261147]/90 px-3 text-xs font-extrabold text-fuchsia-100 transition-colors hover:bg-[#341861] active:scale-[0.98]"
-                >
-                  <AtSign className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                  <span>ذكر في الدردشة</span>
-                </button>
+                        <button
+                          type="button"
+                          data-testid="quick-menu-mention-btn"
+                          onClick={() => {
+                            const targetName = selectedUserCard.displayName;
+                            setSelectedUserCard(null);
+                            handleMentionUser(targetName);
+                          }}
+                          className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-fuchsia-300/35 bg-[#261147]/90 py-2 text-fuchsia-100 active:scale-95"
+                        >
+                          <AtSign className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                          <span className="text-[10px] font-extrabold">ذكر</span>
+                        </button>
 
-                {onVisitProfile && (
-                  <button
-                    type="button"
-                    data-testid="quick-menu-visit-profile-btn"
-                    onClick={() => {
-                      const targetUid = selectedUserCard.uid;
-                      setSelectedUserCard(null);
-                      onVisitProfile(targetUid);
-                    }}
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] px-3 text-xs font-bold text-white transition-colors hover:bg-white/12 active:scale-[0.98]"
-                  >
-                    <User className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                    <span>زيارة الملف الشخصي</span>
-                  </button>
-                )}
+                        {onVisitProfile && (
+                          <button
+                            type="button"
+                            data-testid="quick-menu-visit-profile-btn"
+                            onClick={() => {
+                              const targetUid = selectedUserCard.uid;
+                              setSelectedUserCard(null);
+                              onVisitProfile(targetUid);
+                            }}
+                            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-white/15 bg-white/[0.06] py-2 text-white active:scale-95"
+                          >
+                            <User className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                            <span className="text-[10px] font-extrabold">الملف</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {onSendThrow && !isSelfQuick && (
+                        <ThrowableActionBar
+                          title="إرسال حركة"
+                          compact
+                          onSelectAction={(actionId) => {
+                            onSendThrow({
+                              actionId,
+                              targetUid: selectedUserCard.uid,
+                              targetName: selectedUserCard.displayName,
+                            });
+                            setSelectedUserCard(null);
+                          }}
+                        />
+                      )}
+
+                      {canPromoteQuick && (
+                        <div className="rounded-2xl border border-amber-300/25 bg-[#120624]/80 p-2">
+                          <p className="mb-1.5 text-[10px] font-bold text-amber-200/90">
+                            ترقية الرتبة
+                          </p>
+                          <div
+                            className={`grid gap-1 ${
+                              quickRoles.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                            }`}
+                          >
+                            {quickRoles.map((roleKey) => {
+                              const meta = getRoomRankMeta(roleKey);
+                              const active =
+                                targetRole === roleKey ||
+                                (roleKey === 'listener' && targetRole === 'speaker');
+                              return (
+                                <button
+                                  key={roleKey}
+                                  type="button"
+                                  onClick={() => {
+                                    void onModerateMember({
+                                      action: 'set_rank',
+                                      targetUid: selectedUserCard.uid,
+                                      role: roleKey,
+                                    });
+                                    setSelectedUserCard(null);
+                                  }}
+                                  className={`min-h-[28px] rounded-xl border px-1 text-[10px] font-black active:scale-95 ${
+                                    active
+                                      ? `${meta.badgeClass} ring-1 ring-amber-300/70`
+                                      : 'border-white/10 bg-white/[0.04] text-slate-300'
+                                  }`}
+                                >
+                                  {meta.shortLabel}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </motion.div>
           </motion.div>

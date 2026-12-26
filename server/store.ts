@@ -2,11 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import type {
+  AchievementStatus,
+  AdminAgentsOverview,
+  AgentLedgerEntry,
+  AgentLedgerKind,
+  AgentPortalPayload,
+  AgentProfile,
   AppNotification,
   AuditLogEntry,
   AudioConnectionStatus,
   CosmeticCategory,
   CosmeticItem,
+  CurrencySourceSummaryItem,
+  CurrencyType,
+  DailyTaskStatus,
   DirectMessage,
   DominoMatchMode,
   FeedComment,
@@ -15,13 +24,19 @@ import type {
   FeedStory,
   FriendshipRecord,
   GameChatMessage,
+  GemRechargeCode,
   GiftEvent,
   GiftItem,
+  LookupUserPreview,
   MatchSummaryResult,
+  MemberActivityCategory,
+  MemberActivityEntry,
   MicRequestItem,
   ModerationReport,
   ModeratorPermission,
   OnlineGameInvite,
+  ProgressionSnapshot,
+  PublicAgentInfo,
   PublicUserGiftSummary,
   PublicUserProfile,
   RecentOpponent,
@@ -41,7 +56,10 @@ import type {
   RoomWheelEvent,
   SoundboardCategory,
   RoomBoxesEvent,
+  UserCurrencyAuditResponse,
+  UserCurrencySourceBreakdown,
   UserProfile,
+  UserProgressState,
   VoiceRoom,
   WalletTransaction,
 } from '../src/types.ts';
@@ -71,6 +89,13 @@ import {
   getRoomLevelDef,
   getRoomSeatLimitError,
 } from '../src/utils/roomLevels.ts';
+import { calculateUserLevelFromXp, getXpForUserLevel } from '../src/utils/userLevels.ts';
+import {
+  ACHIEVEMENTS_CATALOG,
+  DAILY_TASKS_CATALOG,
+  getUtcDayKey,
+  type ProgressMetricKey,
+} from '../src/utils/progressionRegistry.ts';
 import { sanitizeReplyTarget } from '../src/utils/chatMessageHelpers.ts';
 import { lockAllEmptySeatsInList, unlockAllSeatsInList } from '../src/utils/roomLogic.ts';
 import {
@@ -163,6 +188,7 @@ export interface PersistedStore {
   notificationsByUser: Record<string, AppNotification[]>;
   reports: ModerationReport[];
   auditLogs: AuditLogEntry[];
+  activityLogs?: MemberActivityEntry[];
   gamesById: Record<string, RoomGameState>;
   activeGameIdByRoom: Record<string, string>;
   activeEventByRoom?: Record<string, RoomEventState>;
@@ -188,8 +214,14 @@ export interface PersistedStore {
   deletedCosmeticIds?: string[];
   deletedThemeIds?: string[];
   recentOpponentsByUser?: Record<string, RecentOpponent[]>;
+  blockedUidsByUser?: Record<string, string[]>;
   feedPosts?: FeedPost[];
   feedStories?: FeedStory[];
+  savedPostIdsByUser?: Record<string, string[]>;
+  userProgressByUser?: Record<string, UserProgressState>;
+  agentsById?: Record<string, AgentProfile>;
+  gemCodesById?: Record<string, GemRechargeCode>;
+  agentLedgerByAgentId?: Record<string, AgentLedgerEntry[]>;
 }
 
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -291,6 +323,7 @@ function createSeedStore(): PersistedStore {
         createdAt: Date.now() - 1000 * 60 * 120,
       },
     ],
+    activityLogs: [],
     gamesById: {},
     activeGameIdByRoom: {},
     activeEventByRoom: {},
@@ -302,8 +335,14 @@ function createSeedStore(): PersistedStore {
     userCredentials: {},
     deletedRoomIds: [],
     deletedGiftIds: [],
+    blockedUidsByUser: {},
     feedPosts: [],
     feedStories: [],
+    savedPostIdsByUser: {},
+    userProgressByUser: {},
+    agentsById: {},
+    gemCodesById: {},
+    agentLedgerByAgentId: {},
   };
 }
 
@@ -313,10 +352,15 @@ class SawtnaStore {
   private idempotencySet: Set<string>;
   private adminPinAttempts = new Map<string, { count: number; resetAt: number }>();
   private loginAttempts = new Map<string, { count: number; resetAt: number }>();
+  private activityListener: ((entry: MemberActivityEntry) => void) | null = null;
 
   constructor() {
     this.data = this.loadFromDisk();
     this.idempotencySet = new Set(this.data.idempotencyKeys);
+  }
+
+  setActivityListener(listener: ((entry: MemberActivityEntry) => void) | null): void {
+    this.activityListener = listener;
   }
 
   private clearRoomPresence(room: VoiceRoom): boolean {
@@ -442,8 +486,31 @@ class SawtnaStore {
     parsed.deletedCosmeticIds = parsed.deletedCosmeticIds ?? [];
     parsed.deletedThemeIds = parsed.deletedThemeIds ?? [];
     parsed.recentOpponentsByUser = parsed.recentOpponentsByUser ?? {};
+    parsed.blockedUidsByUser =
+      parsed.blockedUidsByUser && typeof parsed.blockedUidsByUser === 'object'
+        ? parsed.blockedUidsByUser
+        : {};
     parsed.feedPosts = Array.isArray(parsed.feedPosts) ? parsed.feedPosts : [];
     parsed.feedStories = Array.isArray(parsed.feedStories) ? parsed.feedStories : [];
+    parsed.savedPostIdsByUser =
+      parsed.savedPostIdsByUser && typeof parsed.savedPostIdsByUser === 'object'
+        ? parsed.savedPostIdsByUser
+        : {};
+    parsed.userProgressByUser = parsed.userProgressByUser ?? {};
+    parsed.agentsById =
+      parsed.agentsById && typeof parsed.agentsById === 'object' ? parsed.agentsById : {};
+    parsed.gemCodesById =
+      parsed.gemCodesById && typeof parsed.gemCodesById === 'object' ? parsed.gemCodesById : {};
+    parsed.agentLedgerByAgentId =
+      parsed.agentLedgerByAgentId && typeof parsed.agentLedgerByAgentId === 'object'
+        ? parsed.agentLedgerByAgentId
+        : {};
+    for (const u of Object.values(parsed.users)) {
+      if (typeof u.userXp !== 'number' || !Number.isFinite(u.userXp)) {
+        u.userXp = getXpForUserLevel(Math.max(1, u.level || 1));
+      }
+      u.gems = Math.max(0, Math.floor(Number(u.gems) || 0));
+    }
 
     // Reserve referral ID '1' exclusively for the primary owner (zzam8160@gmail.com)
     let maxCode = 100000;
@@ -537,6 +604,9 @@ class SawtnaStore {
         user.currentRoomTitle = null;
       }
     }
+    parsed.activityLogs = Array.isArray(parsed.activityLogs)
+      ? parsed.activityLogs.slice(0, 1000)
+      : [];
     return parsed;
   }
 
@@ -712,6 +782,9 @@ class SawtnaStore {
     if (this.data.auditLogs && this.data.auditLogs.length > 250) {
       this.data.auditLogs = this.data.auditLogs.slice(-250);
     }
+    if (this.data.activityLogs && this.data.activityLogs.length > 1000) {
+      this.data.activityLogs = this.data.activityLogs.slice(0, 1000);
+    }
 
     // Cap per-user notifications lists
     if (this.data.notificationsByUser) {
@@ -813,19 +886,37 @@ class SawtnaStore {
     const effectiveFrame = resolveEffectiveAvatarFrame(user, now);
     const isOwner = this.isPrimaryAdmin(user.uid);
     const isDemoAccount = this.isTrialDemoUser(user.uid);
+    const allowFriendRoomFollow = user.allowFriendRoomFollow !== false;
+    const allowFriendGameSpectate = user.allowFriendGameSpectate !== false;
+    const gems = Math.max(0, Math.floor(Number(user.gems) || 0));
+    const linkedAgent = this.findAgentByUid(user.uid);
+    const isAgent = Boolean(linkedAgent && linkedAgent.isActive);
+    const agentId = linkedAgent?.id;
     if (!isOwner) {
       return {
         ...user,
+        gems,
+        isAgent,
+        agentId,
+        userXp: typeof user.userXp === 'number' ? user.userXp : getXpForUserLevel(Math.max(1, user.level || 1)),
         equippedAvatarFrame: effectiveFrame,
         isPrimaryOwner: false,
         hasUnlimitedCoins: false,
         isDemoAccount,
+        allowFriendRoomFollow,
+        allowFriendGameSpectate,
       };
     }
     return {
       ...user,
+      gems,
+      isAgent,
+      agentId,
+      userXp: typeof user.userXp === 'number' ? user.userXp : getXpForUserLevel(Math.max(1, user.level || 1)),
       equippedAvatarFrame: effectiveFrame,
       isAdmin: true,
+      allowFriendRoomFollow,
+      allowFriendGameSpectate,
       isPrimaryOwner: true,
       hasUnlimitedCoins: true,
       isDemoAccount: false,
@@ -1029,6 +1120,79 @@ class SawtnaStore {
     return '';
   }
 
+  logActivity(input: {
+    category: MemberActivityCategory;
+    actorUid: string;
+    actorName?: string;
+    action: string;
+    details: string;
+    targetUid?: string;
+    targetName?: string;
+    roomId?: string;
+    roomTitle?: string;
+    meta?: Record<string, string | number | boolean>;
+  }): MemberActivityEntry {
+    const actor = this.data.users[input.actorUid];
+    const target = input.targetUid ? this.data.users[input.targetUid] : undefined;
+    const room = input.roomId ? this.data.rooms[input.roomId] : undefined;
+    const entry: MemberActivityEntry = {
+      id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      category: input.category,
+      actorUid: input.actorUid || 'system',
+      actorName: input.actorName || actor?.displayName || 'مستخدم',
+      actorCode: actor?.userCode,
+      actorAvatar: actor?.avatarUrl,
+      action: input.action,
+      details: String(input.details || '').slice(0, 400),
+      targetUid: input.targetUid,
+      targetName: input.targetName || target?.displayName,
+      roomId: input.roomId,
+      roomTitle: input.roomTitle || room?.title,
+      meta: input.meta,
+      createdAt: Date.now(),
+    };
+    if (!Array.isArray(this.data.activityLogs)) {
+      this.data.activityLogs = [];
+    }
+    this.data.activityLogs.unshift(entry);
+    if (this.data.activityLogs.length > 1000) {
+      this.data.activityLogs = this.data.activityLogs.slice(0, 1000);
+    }
+    this.scheduleSave();
+    try {
+      this.activityListener?.(entry);
+    } catch {
+      // Ignore listener errors
+    }
+    return entry;
+  }
+
+  getAdminActivityLogs(
+    actorUid: string,
+    opts?: { category?: string; uid?: string; search?: string; limit?: number }
+  ): MemberActivityEntry[] | null {
+    if (!this.isAppAdmin(actorUid)) return null;
+    const list = Array.isArray(this.data.activityLogs) ? this.data.activityLogs : [];
+    const cat = String(opts?.category || 'all').trim();
+    const filterUid = String(opts?.uid || '').trim();
+    const q = String(opts?.search || '').trim().toLowerCase();
+    const limit = Math.max(1, Math.min(500, Math.floor(Number(opts?.limit) || 250)));
+    const filtered = list.filter((entry) => {
+      if (cat && cat !== 'all' && entry.category !== cat) return false;
+      if (filterUid && entry.actorUid !== filterUid && entry.targetUid !== filterUid) return false;
+      if (!q) return true;
+      return (
+        entry.actorName.toLowerCase().includes(q) ||
+        (entry.actorCode || '').toLowerCase().includes(q) ||
+        entry.action.toLowerCase().includes(q) ||
+        entry.details.toLowerCase().includes(q) ||
+        (entry.targetName || '').toLowerCase().includes(q) ||
+        (entry.roomTitle || '').toLowerCase().includes(q)
+      );
+    });
+    return filtered.slice(0, limit);
+  }
+
   private pushAudit(actorUid: string, action: string, target: string): void {
     const actor = this.data.users[actorUid];
     this.data.auditLogs.unshift({
@@ -1040,6 +1204,13 @@ class SawtnaStore {
       createdAt: Date.now(),
     });
     this.data.auditLogs = this.data.auditLogs.slice(0, 120);
+    this.logActivity({
+      category: 'admin',
+      actorUid: actorUid || 'system',
+      actorName: actor?.displayName ?? 'مشرف النظام',
+      action,
+      details: target,
+    });
   }
 
   pushNotification(
@@ -1061,21 +1232,27 @@ class SawtnaStore {
 
   appendWalletTx(uid: string, tx: Omit<WalletTransaction, 'id' | 'createdAt' | 'uid'>): WalletTransaction {
     const u = this.data.users[uid];
+    const currency: CurrencyType = tx.currency === 'gems' ? 'gems' : 'coins';
     const resolvedBalanceAfter =
       typeof tx.balanceAfter === 'number'
         ? tx.balanceAfter
-        : u && Number.isFinite(u.coins)
-          ? u.coins
-          : undefined;
+        : currency === 'gems'
+          ? u
+            ? Math.max(0, Math.floor(Number(u.gems) || 0))
+            : undefined
+          : u && Number.isFinite(u.coins)
+            ? u.coins
+            : undefined;
     const entry: WalletTransaction = {
       id: `wt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       uid,
       createdAt: Date.now(),
       ...tx,
+      currency,
       ...(typeof resolvedBalanceAfter === 'number' ? { balanceAfter: resolvedBalanceAfter } : {}),
     };
     const list = this.data.walletTransactionsByUser[uid] ?? [];
-    this.data.walletTransactionsByUser[uid] = [entry, ...list].slice(0, 100);
+    this.data.walletTransactionsByUser[uid] = [entry, ...list].slice(0, 400);
     return entry;
   }
 
@@ -1086,7 +1263,7 @@ class SawtnaStore {
     const nextXp = (room.roomXp ?? 0) + Math.floor(deltaXp);
     const info = calculateRoomLevelFromXp(nextXp);
     room.roomXp = info.xp;
-    room.roomLevel = info.level;
+    room.roomLevel = Math.max(prevLevel, info.level);
     room.maxListeners = Math.max(room.maxListeners ?? 30, info.maxListenersAllowed);
     if (info.level > prevLevel) {
       return this.appendRoomMessage(roomId, {
@@ -1097,6 +1274,228 @@ class SawtnaStore {
       });
     }
     return undefined;
+  }
+
+  private ensureUserProgress(uid: string): UserProgressState {
+    if (!this.data.userProgressByUser) {
+      this.data.userProgressByUser = {};
+    }
+    const today = getUtcDayKey();
+    let progress = this.data.userProgressByUser[uid];
+    if (!progress) {
+      progress = {
+        dailyDate: today,
+        dailyCounts: {},
+        dailyClaimedIds: [],
+        totals: {},
+        achievementsClaimedIds: [],
+      };
+      this.data.userProgressByUser[uid] = progress;
+    } else if (progress.dailyDate !== today) {
+      progress.dailyDate = today;
+      progress.dailyCounts = {};
+      progress.dailyClaimedIds = [];
+    }
+    if (!progress.dailyCounts) progress.dailyCounts = {};
+    if (!Array.isArray(progress.dailyClaimedIds)) progress.dailyClaimedIds = [];
+    if (!progress.totals) progress.totals = {};
+    if (!Array.isArray(progress.achievementsClaimedIds)) progress.achievementsClaimedIds = [];
+    return progress;
+  }
+
+  private awardUserXp(uid: string, deltaXp: number): number {
+    const user = this.data.users[uid];
+    if (!user || !Number.isFinite(deltaXp) || deltaXp <= 0) return user?.level ?? 1;
+    const baseXp =
+      typeof user.userXp === 'number' && Number.isFinite(user.userXp)
+        ? user.userXp
+        : getXpForUserLevel(Math.max(1, user.level || 1));
+    const nextXp = Math.max(0, Math.floor(baseXp + Math.floor(deltaXp)));
+    const info = calculateUserLevelFromXp(nextXp);
+    user.userXp = nextXp;
+    // Never retroactively drop an existing user's level
+    user.level = Math.max(user.level || 1, info.level);
+    return user.level;
+  }
+
+  private recordUserActivity(
+    uid: string,
+    metric: Exclude<ProgressMetricKey, 'gift_coins' | 'user_level'>,
+    amount: number = 1
+  ): void {
+    const user = this.data.users[uid];
+    if (!user || isPracticeBotUid(uid) || uid === 'system') return;
+    const delta = Math.max(1, Math.floor(amount));
+    const progress = this.ensureUserProgress(uid);
+    progress.dailyCounts[metric] = (progress.dailyCounts[metric] ?? 0) + delta;
+    progress.totals[metric] = (progress.totals[metric] ?? 0) + delta;
+  }
+
+  getProgressionSnapshot(uid: string): ProgressionSnapshot | null {
+    const user = this.data.users[uid];
+    if (!user) return null;
+    const progress = this.ensureUserProgress(uid);
+    // Daily check-in unlocks automatically once per day when user opens progression/app
+    if ((progress.dailyCounts['checkin'] ?? 0) < 1) {
+      progress.dailyCounts['checkin'] = 1;
+      progress.totals['checkin'] = (progress.totals['checkin'] ?? 0) + 1;
+      this.scheduleSave();
+    }
+
+    const effectiveXp =
+      typeof user.userXp === 'number' && Number.isFinite(user.userXp)
+        ? user.userXp
+        : getXpForUserLevel(Math.max(1, user.level || 1));
+    const levelInfo = calculateUserLevelFromXp(effectiveXp);
+    const displayLevel = Math.max(user.level || 1, levelInfo.level);
+
+    const dailyTasks: DailyTaskStatus[] = DAILY_TASKS_CATALOG.map((def) => {
+      const current = Math.min(def.target, Math.max(0, progress.dailyCounts[def.metric] ?? 0));
+      const completed = current >= def.target;
+      const claimed = progress.dailyClaimedIds.includes(def.id);
+      return {
+        id: def.id,
+        title: def.title,
+        description: def.description,
+        icon: def.icon,
+        current,
+        target: def.target,
+        rewardCoins: def.rewardCoins,
+        rewardXp: def.rewardXp,
+        completed,
+        claimed,
+      };
+    });
+
+    const achievements: AchievementStatus[] = ACHIEVEMENTS_CATALOG.map((def) => {
+      let rawVal = 0;
+      if (def.metric === 'gift_coins') {
+        rawVal = Math.max(0, Math.floor(user.totalGiftsSent || 0));
+      } else if (def.metric === 'user_level') {
+        rawVal = displayLevel;
+      } else {
+        rawVal = Math.max(0, progress.totals[def.metric] ?? 0);
+      }
+      const current = Math.min(def.target, rawVal);
+      const completed = rawVal >= def.target;
+      const claimed = progress.achievementsClaimedIds.includes(def.id);
+      return {
+        id: def.id,
+        title: def.title,
+        description: def.description,
+        icon: def.icon,
+        tier: def.tier,
+        current,
+        target: def.target,
+        rewardCoins: def.rewardCoins,
+        rewardXp: def.rewardXp,
+        completed,
+        claimed,
+      };
+    });
+
+    const unclaimedDailyCount = dailyTasks.filter((t) => t.completed && !t.claimed).length;
+    const unclaimedAchievementsCount = achievements.filter((a) => a.completed && !a.claimed).length;
+
+    return {
+      dailyDate: progress.dailyDate,
+      level: displayLevel,
+      xp: effectiveXp,
+      currentLevelMinXp: levelInfo.currentLevelMinXp,
+      nextLevelXp: levelInfo.nextLevelXp,
+      xpToNextLevel: levelInfo.xpToNextLevel,
+      progressPct: levelInfo.progressPct,
+      rankTitle: levelInfo.title,
+      rankColor: levelInfo.badgeColor,
+      dailyTasks,
+      achievements,
+      unclaimedDailyCount,
+      unclaimedAchievementsCount,
+      unclaimedTotalCount: unclaimedDailyCount + unclaimedAchievementsCount,
+    };
+  }
+
+  claimDailyTaskReward(
+    uid: string,
+    taskId: string
+  ): { ok: boolean; user?: UserProfile; snapshot?: ProgressionSnapshot; rewardCoins?: number; rewardXp?: number; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'الحساب غير مصرح له.' };
+    const def = DAILY_TASKS_CATALOG.find((t) => t.id === taskId);
+    if (!def) return { ok: false, error: 'المهمة غير موجودة.' };
+    const progress = this.ensureUserProgress(uid);
+    if (progress.dailyClaimedIds.includes(def.id)) {
+      return { ok: false, error: 'تم استلام مكافأة هذه المهمة اليوم بالفعل.' };
+    }
+    const current = progress.dailyCounts[def.metric] ?? 0;
+    if (current < def.target) {
+      return { ok: false, error: 'لم تكتمل المهمة بعد.' };
+    }
+
+    progress.dailyClaimedIds.push(def.id);
+    if (!this.isPrimaryAdmin(uid) && !user.hasUnlimitedCoins) {
+      user.coins = Math.max(0, Math.floor((Number(user.coins) || 0) + def.rewardCoins));
+    }
+    this.awardUserXp(uid, def.rewardXp);
+    this.appendWalletTx(uid, {
+      kind: 'daily_reward',
+      title: `مكافأة مهمة يومية: ${def.title}`,
+      amount: def.rewardCoins,
+      balanceAfter: user.coins,
+    });
+    this.persistNow();
+    return {
+      ok: true,
+      user: this.decorateUser(user),
+      snapshot: this.getProgressionSnapshot(uid) || undefined,
+      rewardCoins: def.rewardCoins,
+      rewardXp: def.rewardXp,
+    };
+  }
+
+  claimAchievementReward(
+    uid: string,
+    achievementId: string
+  ): { ok: boolean; user?: UserProfile; snapshot?: ProgressionSnapshot; rewardCoins?: number; rewardXp?: number; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'الحساب غير مصرح له.' };
+    const def = ACHIEVEMENTS_CATALOG.find((a) => a.id === achievementId);
+    if (!def) return { ok: false, error: 'الإنجاز غير موجود.' };
+    const progress = this.ensureUserProgress(uid);
+    if (progress.achievementsClaimedIds.includes(def.id)) {
+      return { ok: false, error: 'تم استلام مكافأة هذا الإنجاز بالفعل.' };
+    }
+    let rawVal = 0;
+    if (def.metric === 'gift_coins') {
+      rawVal = Math.max(0, Math.floor(user.totalGiftsSent || 0));
+    } else if (def.metric === 'user_level') {
+      rawVal = Math.max(1, user.level || 1);
+    } else {
+      rawVal = Math.max(0, progress.totals[def.metric] ?? 0);
+    }
+    if (rawVal < def.target) {
+      return { ok: false, error: 'لم يتحقق هذا الإنجاز بعد.' };
+    }
+
+    progress.achievementsClaimedIds.push(def.id);
+    if (!this.isPrimaryAdmin(uid) && !user.hasUnlimitedCoins) {
+      user.coins = Math.max(0, Math.floor((Number(user.coins) || 0) + def.rewardCoins));
+    }
+    this.awardUserXp(uid, def.rewardXp);
+    this.appendWalletTx(uid, {
+      kind: 'daily_reward',
+      title: `مكافأة إنجاز: ${def.title}`,
+      amount: def.rewardCoins,
+      balanceAfter: user.coins,
+    });
+    this.persistNow();
+    return {
+      ok: true,
+      user: this.decorateUser(user),
+      snapshot: this.getProgressionSnapshot(uid) || undefined,
+      rewardCoins: def.rewardCoins,
+      rewardXp: def.rewardXp,
+    };
   }
 
   appendRoomMessage(roomId: string, msg: Omit<RoomMessage, 'id' | 'roomId' | 'createdAt'> & { id?: string }): RoomMessage {
@@ -1153,7 +1552,11 @@ class SawtnaStore {
     if (!list.some((m) => m.id === full.id)) {
       this.data.messagesByRoom[roomId] = [...list.slice(-140), full];
       if (full.type === 'chat' || full.type === 'image') {
-        this.awardRoomXp(roomId, 10);
+        this.awardRoomXp(roomId, 4);
+        if (msg.senderId && this.data.users[msg.senderId]) {
+          this.awardUserXp(msg.senderId, 3);
+          this.recordUserActivity(msg.senderId, 'chat', 1);
+        }
       }
     }
     this.scheduleSave();
@@ -1483,10 +1886,24 @@ class SawtnaStore {
     }
 
     const onlineSnap = this.getOnlineGamesSnapshot(uid);
+    const myBlockedUids = this.getBlockedUids(uid);
 
     return {
-      currentUser: user,
-      communityUsers: Object.values(this.data.users).map((u) => this.decorateUser(u)),
+      currentUser: { ...user, blockedUids: myBlockedUids },
+      communityUsers: Object.values(this.data.users).map((u) => {
+        const d = this.decorateUser(u);
+        if (u.uid === uid) return d;
+        const hideRoom =
+          this.isBlockedEitherWay(uid, u.uid) || u.allowFriendRoomFollow === false;
+        if (hideRoom) {
+          return { ...d, currentRoomId: null, currentRoomTitle: null };
+        }
+        const liveRoom = d.currentRoomId ? this.data.rooms[d.currentRoomId] : undefined;
+        return {
+          ...d,
+          currentRoomTitle: liveRoom ? liveRoom.title : d.currentRoomTitle ?? null,
+        };
+      }),
       rooms,
       messagesByRoom,
       giftCatalog: this.data.giftCatalog.filter((g) => g.enabled !== false),
@@ -1497,7 +1914,11 @@ class SawtnaStore {
       walletTransactions: this.data.walletTransactionsByUser[uid] ?? [],
       dailyClaimed:
         this.data.dailyClaimDates[uid] === new Date().toISOString().slice(0, 10),
-      friendships: this.data.friendships.filter((f) => f.participants.includes(uid)),
+      friendships: this.data.friendships.filter(
+        (f) =>
+          f.participants.includes(uid) &&
+          !f.participants.some((p) => p !== uid && this.isBlockedEitherWay(uid, p))
+      ),
       directMessages: this.data.directMessages.filter(
         (m) => m.senderUid === uid || m.friendUid === uid
       ),
@@ -1508,6 +1929,7 @@ class SawtnaStore {
       openOnlineGames: onlineSnap.openTables,
       friendOnlineGames: onlineSnap.friendGames,
       onlineInvites: onlineSnap.invites,
+      blockedUids: myBlockedUids,
       deletedRoomIds: this.data.deletedRoomIds ?? [],
       deletedGiftIds: this.data.deletedGiftIds ?? [],
     };
@@ -1564,6 +1986,10 @@ class SawtnaStore {
       }
     }
 
+    const hideRoomFromViewer =
+      viewerUid !== targetUid &&
+      (this.isBlockedEitherWay(viewerUid, targetUid) || raw.allowFriendRoomFollow === false);
+
     return {
       uid: decorated.uid,
       userCode: decorated.userCode,
@@ -1580,9 +2006,10 @@ class SawtnaStore {
       isPrimaryOwner: Boolean(decorated.isPrimaryOwner),
       totalGiftsSent: decorated.totalGiftsSent,
       totalGiftsReceived: decorated.totalGiftsReceived,
-      currentRoomId: currentRoomRaw?.id,
-      currentRoomTitle: currentRoomRaw?.title,
-      currentRoomIsPublic: currentRoomRaw ? currentRoomRaw.privacy !== 'private' : undefined,
+      currentRoomId: hideRoomFromViewer ? undefined : currentRoomRaw?.id,
+      currentRoomTitle: hideRoomFromViewer ? undefined : currentRoomRaw?.title,
+      currentRoomIsPublic:
+        hideRoomFromViewer || !currentRoomRaw ? undefined : currentRoomRaw.privacy !== 'private',
       ownedRoom: ownedRoomRaw
         ? {
             id: ownedRoomRaw.id,
@@ -1598,6 +2025,7 @@ class SawtnaStore {
         .slice(0, 4),
       friendshipStatus,
       friendshipId,
+      isBlockedByMe: this.isBlockedBy(viewerUid, targetUid),
     };
   }
 
@@ -1689,31 +2117,52 @@ class SawtnaStore {
     return r ? this.decorateRoom(r) : undefined;
   }
 
-  updateUserProfile(uid: string, displayName: string, bio: string): { ok: boolean; user?: UserProfile; error?: string } {
+  updateUserProfile(
+    uid: string,
+    displayName: string,
+    bio: string,
+    avatarUrl?: string
+  ): { ok: boolean; user?: UserProfile; error?: string } {
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'الحساب غير موجود.' };
     const cleanName = displayName.trim().slice(0, 50);
     if (!cleanName) return { ok: false, error: 'الاسم المعروض مطلوب.' };
+    let nextAvatarUrl = user.avatarUrl;
+    if (typeof avatarUrl === 'string' && avatarUrl.trim()) {
+      const check = validateMediaUrlInput(avatarUrl.trim());
+      if (!check.valid || !check.value) {
+        return { ok: false, error: 'رابط الصورة الشخصية غير صالح.' };
+      }
+      nextAvatarUrl = check.value;
+    }
     const updated: UserProfile = {
       ...user,
       displayName: cleanName,
       bio: bio.trim().slice(0, 180),
+      avatarUrl: nextAvatarUrl,
     };
     this.data.users[uid] = updated;
-    // Also reflect displayName in any seated rooms
+    // Also reflect displayName & avatarUrl in any seated rooms
     for (const room of Object.values(this.data.rooms)) {
-      if (room.hostId === uid) room.hostName = cleanName;
+      if (room.hostId === uid) {
+        room.hostName = cleanName;
+        room.hostAvatar = nextAvatarUrl;
+      }
       room.seats = room.seats.map((s) =>
-        s.occupiedByUid === uid ? { ...s, displayName: cleanName } : s
+        s.occupiedByUid === uid
+          ? { ...s, displayName: cleanName, avatarUrl: nextAvatarUrl }
+          : s
       );
       if (room.members) {
         room.members = room.members.map((m) =>
-          m.uid === uid ? { ...m, displayName: cleanName } : m
+          m.uid === uid
+            ? { ...m, displayName: cleanName, avatarUrl: nextAvatarUrl }
+            : m
         );
       }
     }
-    this.scheduleSave();
-    return { ok: true, user: updated };
+    this.persistNow();
+    return { ok: true, user: this.decorateUser(updated) };
   }
 
   createRoom(
@@ -1866,7 +2315,7 @@ class SawtnaStore {
     if (room.hostId === actorUid || this.isAppAdmin(actorUid)) return true;
     const m = room.members?.find((item) => item.uid === actorUid);
     if (!m) return false;
-    if (m.role === 'owner') return true;
+    if (m.role === 'owner' || m.role === 'co_owner') return true;
     if (m.role === 'moderator') return m.permissions.includes(perm);
     return false;
   }
@@ -1954,6 +2403,8 @@ class SawtnaStore {
       type: 'join',
     });
 
+    this.recordUserActivity(uid, 'room_visit', 1);
+    this.awardUserXp(uid, 5);
     this.scheduleSave();
     return { ok: true, room, joinMessage };
   }
@@ -2172,7 +2623,8 @@ class SawtnaStore {
             isLocked: false,
             isSpeaking: false,
             isHost: room.hostId === actorUid,
-            isModerator: member?.role === 'moderator',
+            isModerator: member?.role === 'moderator' || member?.role === 'co_owner',
+            roomRole: room.hostId === actorUid ? 'owner' : (member?.role ?? 'speaker'),
             isPrimaryOwner: this.isPrimaryAdmin(actorUid),
             audioStatus: member?.audioStatus ?? 'disconnected',
           };
@@ -2187,6 +2639,7 @@ class SawtnaStore {
             isSpeaking: false,
             isHost: false,
             isModerator: false,
+            roomRole: undefined,
             isPrimaryOwner: false,
           };
         }
@@ -2194,7 +2647,7 @@ class SawtnaStore {
       });
       if (member && member.role === 'listener') member.role = 'speaker';
       if (!alreadySeatedSameSpot) {
-        this.awardRoomXp(roomId, 15);
+        this.awardRoomXp(roomId, 5);
       }
     } else if (payload.action === 'leave') {
       room.seats = room.seats.map((s) =>
@@ -2437,8 +2890,9 @@ class SawtnaStore {
     roomId: string,
     actorUid: string,
     payload: {
-      action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator';
+      action: 'kick' | 'ban' | 'unban' | 'set_moderator' | 'revoke_moderator' | 'set_rank';
       targetUid: string;
+      role?: 'co_owner' | 'moderator' | 'vip_member' | 'listener';
       permissions?: ModeratorPermission[];
       reason?: string;
     }
@@ -2457,9 +2911,17 @@ class SawtnaStore {
       return { ok: false, error: 'لا يمكن طرد أو حظر المالك الرئيسي للمنصة.' };
     }
 
-    if (payload.action === 'set_moderator' || payload.action === 'revoke_moderator') {
-      if (room.hostId !== actorUid && !this.isAppAdmin(actorUid)) {
-        return { ok: false, error: 'مالك الغرفة فقط يمكنه تعيين المشرفين وتخصيص صلاحياتهم.' };
+    const isOwnerOrAdmin = room.hostId === actorUid || this.isAppAdmin(actorUid);
+    const actorMember = room.members?.find((m) => m.uid === actorUid);
+    const isCoOwnerActor = actorMember?.role === 'co_owner';
+
+    if (
+      payload.action === 'set_moderator' ||
+      payload.action === 'revoke_moderator' ||
+      payload.action === 'set_rank'
+    ) {
+      if (!isOwnerOrAdmin && !isCoOwnerActor) {
+        return { ok: false, error: 'مالك الغرفة أو نائب المدير فقط يمكنه ترقية الأعضاء.' };
       }
       room.members = room.members ?? [];
       let target = room.members.find((m) => m.uid === payload.targetUid);
@@ -2480,36 +2942,80 @@ class SawtnaStore {
       }
       if (!target) return { ok: false, error: 'العضو غير موجود في الغرفة.' };
 
-      if (payload.action === 'set_moderator') {
+      const desiredRole: 'co_owner' | 'moderator' | 'vip_member' | 'listener' =
+        payload.action === 'set_moderator'
+          ? 'moderator'
+          : payload.action === 'revoke_moderator'
+            ? 'listener'
+            : payload.role === 'co_owner' ||
+                payload.role === 'moderator' ||
+                payload.role === 'vip_member'
+              ? payload.role
+              : 'listener';
+
+      if (isCoOwnerActor && !isOwnerOrAdmin) {
+        if (target.role === 'owner' || target.role === 'co_owner') {
+          return { ok: false, error: 'لا يمكنك تعديل رتبة مالك الغرفة أو نائب مدير آخر.' };
+        }
+        if (desiredRole === 'co_owner') {
+          return { ok: false, error: 'مالك الغرفة فقط يمكنه تعيين نائب مدير.' };
+        }
+      }
+
+      if (desiredRole === 'co_owner') {
+        target.role = 'co_owner';
+        target.permissions = [...DEFAULT_MOD_PERMISSIONS];
+      } else if (desiredRole === 'moderator') {
         target.role = 'moderator';
-        target.permissions = payload.permissions?.length ? payload.permissions : [...DEFAULT_MOD_PERMISSIONS];
+        target.permissions = payload.permissions?.length
+          ? payload.permissions
+          : [...DEFAULT_MOD_PERMISSIONS];
+      } else if (desiredRole === 'vip_member') {
+        target.role = 'vip_member';
+        target.permissions = [];
       } else {
-        target.role = room.seats.some((s) => s.occupiedByUid === target!.uid) ? 'speaker' : 'listener';
+        target.role = room.seats.some((s) => s.occupiedByUid === target!.uid)
+          ? 'speaker'
+          : 'listener';
         target.permissions = [];
       }
+
       room.seats = room.seats.map((s) =>
         s.occupiedByUid === target!.uid
-          ? { ...s, isModerator: target!.role === 'moderator' }
+          ? {
+              ...s,
+              isModerator: target!.role === 'moderator' || target!.role === 'co_owner',
+              roomRole: target!.role,
+            }
           : s
       );
 
-      const notif =
-        payload.action === 'set_moderator'
-          ? this.pushNotification(target.uid, {
-              type: 'moderator_assigned',
-              title: 'ترقية إلى مشرف غرفة',
-              body: `تم تعيينك مشرفاً في غرفة "${room.title}"`,
-              roomId,
-              fromUid: actorUid,
-            })
-          : undefined;
-      this.scheduleSave();
+      const rankTitleMap: Record<string, string> = {
+        co_owner: 'نائب مدير',
+        moderator: 'مشرف',
+        vip_member: 'عضو مميز',
+      };
+      const rankTitle = rankTitleMap[desiredRole];
+      const notif = rankTitle
+        ? this.pushNotification(target.uid, {
+            type: 'moderator_assigned',
+            title: `ترقية إلى ${rankTitle}`,
+            body: `تمت ترقيتك إلى رتبة "${rankTitle}" في غرفة "${room.title}"`,
+            roomId,
+            fromUid: actorUid,
+          })
+        : undefined;
+      this.persistNow();
       return { ok: true, room, notification: notif };
     }
 
     if (payload.action === 'kick') {
       if (!this.hasRoomPerm(room, actorUid, 'kick_users')) {
         return { ok: false, error: 'ليست لديك صلاحية طرد الأعضاء.' };
+      }
+      const targetM = room.members?.find((m) => m.uid === payload.targetUid);
+      if (isCoOwnerActor && !isOwnerOrAdmin && targetM?.role === 'co_owner') {
+        return { ok: false, error: 'لا يمكنك طرد نائب مدير آخر.' };
       }
       this.leaveRoomMember(roomId, payload.targetUid);
       room.members = (room.members ?? []).filter((m) => m.uid !== payload.targetUid);
@@ -2711,7 +3217,11 @@ class SawtnaStore {
     return { ok: true };
   }
 
-  deleteMessage(roomId: string, messageId: string, actorUid: string): { ok: boolean; error?: string } {
+  deleteMessage(
+    roomId: string,
+    messageId: string,
+    actorUid: string
+  ): { ok: boolean; message?: RoomMessage; error?: string } {
     const room = this.data.rooms[roomId];
     if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
     const list = this.data.messagesByRoom[roomId] ?? [];
@@ -2720,9 +3230,15 @@ class SawtnaStore {
     if (target.senderId !== actorUid && !this.hasRoomPerm(room, actorUid, 'manage_messages')) {
       return { ok: false, error: 'ليست لديك صلاحية حذف هذه الرسالة.' };
     }
-    this.data.messagesByRoom[roomId] = list.filter((m) => m.id !== messageId);
-    this.scheduleSave();
-    return { ok: true };
+    target.isDeleted = true;
+    target.text = 'تم مسح الرسالة';
+    target.type = 'chat';
+    delete target.imageUrl;
+    delete target.stickerUrl;
+    delete target.smileyId;
+    delete target.replyTo;
+    this.persistNow();
+    return { ok: true, message: { ...target } };
   }
 
   clearExpiredTempFrame(uid: string): { cleared: boolean; user?: UserProfile; roomId?: string } {
@@ -2844,7 +3360,8 @@ class SawtnaStore {
     }
     const deductedAmount = isUnlimitedSender ? 0 : totalCost;
     sender.totalGiftsSent += totalCost;
-    sender.level = Math.max(sender.level, 1 + Math.floor(sender.totalGiftsSent / 1000));
+    this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
+    this.recordUserActivity(sender.uid, 'gift_sent', 1);
     if (room) room.giftCoinsTotal += totalCost;
 
     const ownerUser = room ? this.data.users[room.hostId] : undefined;
@@ -3010,7 +3527,7 @@ class SawtnaStore {
     }
 
     if (room) {
-      const levelUpMsg = this.awardRoomXp(room.id, totalCost);
+      const levelUpMsg = this.awardRoomXp(room.id, Math.max(5, Math.round(totalCost * 0.4)));
       if (levelUpMsg) createdMsgs.push(levelUpMsg);
     }
 
@@ -3151,7 +3668,8 @@ class SawtnaStore {
     }
     const deductedAmount = isUnlimitedSender ? 0 : totalCost;
     sender.totalGiftsSent += totalCost;
-    sender.level = Math.max(sender.level, 1 + Math.floor(sender.totalGiftsSent / 1000));
+    this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
+    this.recordUserActivity(sender.uid, 'gift_sent', 1);
     if (room) {
       room.giftCoinsTotal += totalCost;
     }
@@ -3331,7 +3849,7 @@ class SawtnaStore {
     }
 
     if (room) {
-      const levelUpMsg = this.awardRoomXp(room.id, totalCost);
+      const levelUpMsg = this.awardRoomXp(room.id, Math.max(5, Math.round(totalCost * 0.4)));
       if (levelUpMsg) {
         createdMsgs.push(levelUpMsg);
       }
@@ -3403,7 +3921,8 @@ class SawtnaStore {
   purchaseTheme(
     uid: string,
     themeId: string,
-    roomId?: string
+    roomId?: string,
+    payWith: CurrencyType = 'coins'
   ): {
     ok: boolean;
     user?: UserProfile;
@@ -3411,6 +3930,7 @@ class SawtnaStore {
     tx?: WalletTransaction;
     deductedAmount?: number;
     remainingCoins?: number;
+    remainingGems?: number;
     error?: string;
   } {
     const user = this.data.users[uid];
@@ -3423,24 +3943,45 @@ class SawtnaStore {
 
     const owned = user.ownedThemes ?? [];
     const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let tx: WalletTransaction | undefined;
     let deductedAmount = 0;
     if (!owned.includes(themeId) && theme.price > 0 && user.vipTier !== 'royal' && !isUnlimitedOwner) {
-      if (!Number.isFinite(user.coins) || user.coins < theme.price) {
-        return {
-          ok: false,
-          error: `رصيد العملات غير كافٍ لشراء هذا الثيم. المطلوب ${theme.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
-        };
+      if (payWith === 'gems') {
+        if (currentGems < theme.price) {
+          return {
+            ok: false,
+            error: `رصيد الجواهر غير كافٍ لشراء هذا الثيم. المطلوب ${theme.price.toLocaleString('en-US')} جوهرة والمتاح ${currentGems.toLocaleString('en-US')} جوهرة.`,
+          };
+        }
+        user.gems = currentGems - theme.price;
+        deductedAmount = theme.price;
+        user.ownedThemes = [...owned, themeId];
+        tx = this.appendWalletTx(uid, {
+          currency: 'gems',
+          kind: 'gem_purchase',
+          title: `شراء خلفية ${theme.name} بالجواهر`,
+          amount: -theme.price,
+          balanceAfter: user.gems,
+        });
+      } else {
+        if (!Number.isFinite(user.coins) || user.coins < theme.price) {
+          return {
+            ok: false,
+            error: `رصيد العملات غير كافٍ لشراء هذا الثيم. المطلوب ${theme.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+          };
+        }
+        user.coins = Math.max(0, Math.floor(user.coins - theme.price));
+        deductedAmount = theme.price;
+        user.ownedThemes = [...owned, themeId];
+        tx = this.appendWalletTx(uid, {
+          currency: 'coins',
+          kind: 'theme_purchase',
+          title: `شراء خلفية ${theme.name}`,
+          amount: -theme.price,
+          balanceAfter: user.coins,
+        });
       }
-      user.coins = Math.max(0, Math.floor(user.coins - theme.price));
-      deductedAmount = theme.price;
-      user.ownedThemes = [...owned, themeId];
-      tx = this.appendWalletTx(uid, {
-        kind: 'theme_purchase',
-        title: `شراء خلفية ${theme.name}`,
-        amount: -theme.price,
-        balanceAfter: user.coins,
-      });
     } else if (!owned.includes(themeId)) {
       user.ownedThemes = [...owned, themeId];
     }
@@ -3462,18 +4003,21 @@ class SawtnaStore {
       tx,
       deductedAmount,
       remainingCoins: user.coins,
+      remainingGems: Math.max(0, Math.floor(Number(user.gems) || 0)),
     };
   }
 
   purchaseVip(
     uid: string,
-    packageId: string
+    packageId: string,
+    payWith: CurrencyType = 'coins'
   ): {
     ok: boolean;
     user?: UserProfile;
     tx?: WalletTransaction;
     deductedAmount?: number;
     remainingCoins?: number;
+    remainingGems?: number;
     error?: string;
   } {
     const user = this.data.users[uid];
@@ -3487,16 +4031,28 @@ class SawtnaStore {
     if (!isUnlimitedOwner && user.vipTier === pkg.tier) {
       return { ok: false, error: 'هذه العضوية مفعّلة في حسابك بالفعل.' };
     }
+    const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let deductedAmount = 0;
     if (!isUnlimitedOwner) {
-      if (!Number.isFinite(user.coins) || user.coins < pkg.priceCoins) {
-        return {
-          ok: false,
-          error: `رصيد العملات غير كافٍ لتفعيل هذه العضوية. المطلوب ${pkg.priceCoins.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
-        };
+      if (payWith === 'gems') {
+        if (currentGems < pkg.priceCoins) {
+          return {
+            ok: false,
+            error: `رصيد الجواهر غير كافٍ لتفعيل هذه العضوية. المطلوب ${pkg.priceCoins.toLocaleString('en-US')} جوهرة والمتاح ${currentGems.toLocaleString('en-US')} جوهرة.`,
+          };
+        }
+        user.gems = currentGems - pkg.priceCoins;
+        deductedAmount = pkg.priceCoins;
+      } else {
+        if (!Number.isFinite(user.coins) || user.coins < pkg.priceCoins) {
+          return {
+            ok: false,
+            error: `رصيد العملات غير كافٍ لتفعيل هذه العضوية. المطلوب ${pkg.priceCoins.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+          };
+        }
+        user.coins = Math.max(0, Math.floor(user.coins - pkg.priceCoins));
+        deductedAmount = pkg.priceCoins;
       }
-      user.coins = Math.max(0, Math.floor(user.coins - pkg.priceCoins));
-      deductedAmount = pkg.priceCoins;
     }
     user.vipTier = isUnlimitedOwner ? 'royal' : pkg.tier;
     for (const room of Object.values(this.data.rooms)) {
@@ -3507,10 +4063,18 @@ class SawtnaStore {
       }
     }
     const tx = this.appendWalletTx(uid, {
-      kind: 'vip_purchase',
-      title: isUnlimitedOwner ? `تفعيل ${pkg.name} (امتياز المالك الرئيسي)` : `ترقية إلى ${pkg.name}`,
+      currency: payWith === 'gems' && !isUnlimitedOwner ? 'gems' : 'coins',
+      kind: payWith === 'gems' && !isUnlimitedOwner ? 'gem_purchase' : 'vip_purchase',
+      title: isUnlimitedOwner
+        ? `تفعيل ${pkg.name} (امتياز المالك الرئيسي)`
+        : payWith === 'gems'
+          ? `ترقية إلى ${pkg.name} بالجواهر`
+          : `ترقية إلى ${pkg.name}`,
       amount: isUnlimitedOwner ? 0 : -pkg.priceCoins,
-      balanceAfter: user.coins,
+      balanceAfter:
+        payWith === 'gems' && !isUnlimitedOwner
+          ? Math.max(0, Math.floor(Number(user.gems) || 0))
+          : user.coins,
     });
     this.persistNow();
     return {
@@ -3519,18 +4083,21 @@ class SawtnaStore {
       tx,
       deductedAmount,
       remainingCoins: user.coins,
+      remainingGems: Math.max(0, Math.floor(Number(user.gems) || 0)),
     };
   }
 
   purchaseCosmetic(
     uid: string,
-    itemId: string
+    itemId: string,
+    payWith: CurrencyType = 'coins'
   ): {
     ok: boolean;
     user?: UserProfile;
     tx?: WalletTransaction;
     deductedAmount?: number;
     remainingCoins?: number;
+    remainingGems?: number;
     error?: string;
   } {
     const user = this.data.users[uid];
@@ -3549,23 +4116,43 @@ class SawtnaStore {
       return { ok: false, error: 'هذا العنصر مملوك لديك بالفعل.' };
     }
 
+    const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let deductedAmount = 0;
     let tx: WalletTransaction | undefined;
     if (!isUnlimitedOwner && !owned.includes(itemId) && item.price > 0) {
-      if (!Number.isFinite(user.coins) || user.coins < item.price) {
-        return {
-          ok: false,
-          error: `رصيد العملات غير كافٍ. المطلوب ${item.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
-        };
+      if (payWith === 'gems') {
+        if (currentGems < item.price) {
+          return {
+            ok: false,
+            error: `رصيد الجواهر غير كافٍ. المطلوب ${item.price.toLocaleString('en-US')} جوهرة والمتاح ${currentGems.toLocaleString('en-US')} جوهرة.`,
+          };
+        }
+        user.gems = currentGems - item.price;
+        deductedAmount = item.price;
+        tx = this.appendWalletTx(uid, {
+          currency: 'gems',
+          kind: 'gem_purchase',
+          title: `شراء ${item.name} بالجواهر`,
+          amount: -item.price,
+          balanceAfter: user.gems,
+        });
+      } else {
+        if (!Number.isFinite(user.coins) || user.coins < item.price) {
+          return {
+            ok: false,
+            error: `رصيد العملات غير كافٍ. المطلوب ${item.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+          };
+        }
+        user.coins = Math.max(0, Math.floor(user.coins - item.price));
+        deductedAmount = item.price;
+        tx = this.appendWalletTx(uid, {
+          currency: 'coins',
+          kind: 'cosmetic_purchase',
+          title: `شراء ${item.name}`,
+          amount: -item.price,
+          balanceAfter: user.coins,
+        });
       }
-      user.coins = Math.max(0, Math.floor(user.coins - item.price));
-      deductedAmount = item.price;
-      tx = this.appendWalletTx(uid, {
-        kind: 'cosmetic_purchase',
-        title: `شراء ${item.name}`,
-        amount: -item.price,
-        balanceAfter: user.coins,
-      });
     }
 
     if (!owned.includes(itemId)) {
@@ -3586,6 +4173,7 @@ class SawtnaStore {
       tx,
       deductedAmount,
       remainingCoins: user.coins,
+      remainingGems: Math.max(0, Math.floor(Number(user.gems) || 0)),
     };
   }
 
@@ -3645,11 +4233,113 @@ class SawtnaStore {
     return this.data.notificationsByUser[uid];
   }
 
+  getBlockedUids(uid: string): string[] {
+    if (!this.data.blockedUidsByUser) this.data.blockedUidsByUser = {};
+    const list = this.data.blockedUidsByUser[uid];
+    return Array.isArray(list) ? list : [];
+  }
+
+  isBlockedBy(blockerUid: string, targetUid: string): boolean {
+    if (!blockerUid || !targetUid || blockerUid === targetUid) return false;
+    return this.getBlockedUids(blockerUid).includes(targetUid);
+  }
+
+  isBlockedEitherWay(uidA: string, uidB: string): boolean {
+    return this.isBlockedBy(uidA, uidB) || this.isBlockedBy(uidB, uidA);
+  }
+
+  getBlockedUsers(uid: string): UserProfile[] {
+    return this.getBlockedUids(uid)
+      .map((targetUid) => this.data.users[targetUid])
+      .filter((u): u is UserProfile => Boolean(u))
+      .map((u) => {
+        const d = this.decorateUser(u);
+        return { ...d, currentRoomId: null, currentRoomTitle: null };
+      });
+  }
+
+  updateFriendPrivacy(
+    uid: string,
+    patch: { allowFriendRoomFollow?: boolean; allowFriendGameSpectate?: boolean }
+  ): { ok: boolean; user?: UserProfile; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+    if (typeof patch.allowFriendRoomFollow === 'boolean') {
+      user.allowFriendRoomFollow = patch.allowFriendRoomFollow;
+    }
+    if (typeof patch.allowFriendGameSpectate === 'boolean') {
+      user.allowFriendGameSpectate = patch.allowFriendGameSpectate;
+    }
+    this.persistNow();
+    return {
+      ok: true,
+      user: { ...this.decorateUser(user), blockedUids: this.getBlockedUids(uid) },
+    };
+  }
+
+  blockUser(
+    actorUid: string,
+    targetUid: string
+  ): {
+    ok: boolean;
+    blockedUids?: string[];
+    removedFriendshipIds?: string[];
+    user?: UserProfile;
+    error?: string;
+  } {
+    const actor = this.data.users[actorUid];
+    const target = this.data.users[targetUid];
+    if (!actor || !target) return { ok: false, error: 'المستخدم غير موجود.' };
+    if (actorUid === targetUid) return { ok: false, error: 'لا يمكنك حظر نفسك.' };
+    if (!this.data.blockedUidsByUser) this.data.blockedUidsByUser = {};
+    const current = this.getBlockedUids(actorUid);
+    const next = current.includes(targetUid) ? current : [targetUid, ...current];
+    this.data.blockedUidsByUser[actorUid] = next;
+
+    const removedFriendshipIds: string[] = [];
+    this.data.friendships = this.data.friendships.filter((fr) => {
+      const match =
+        fr.participants.includes(actorUid) && fr.participants.includes(targetUid);
+      if (match) {
+        removedFriendshipIds.push(fr.id);
+        return false;
+      }
+      return true;
+    });
+    this.persistNow();
+    return {
+      ok: true,
+      blockedUids: next,
+      removedFriendshipIds,
+      user: { ...this.decorateUser(actor), blockedUids: next },
+    };
+  }
+
+  unblockUser(
+    actorUid: string,
+    targetUid: string
+  ): { ok: boolean; blockedUids?: string[]; user?: UserProfile; error?: string } {
+    const actor = this.data.users[actorUid];
+    if (!actor) return { ok: false, error: 'الحساب غير موجود.' };
+    if (!this.data.blockedUidsByUser) this.data.blockedUidsByUser = {};
+    const next = this.getBlockedUids(actorUid).filter((id) => id !== targetUid);
+    this.data.blockedUidsByUser[actorUid] = next;
+    this.persistNow();
+    return {
+      ok: true,
+      blockedUids: next,
+      user: { ...this.decorateUser(actor), blockedUids: next },
+    };
+  }
+
   sendFriendRequest(requesterUid: string, recipientUid: string): { ok: boolean; friendship?: FriendshipRecord; notification?: AppNotification; error?: string } {
     const reqUser = this.data.users[requesterUid];
     const recUser = this.data.users[recipientUid];
     if (!reqUser || !recUser) return { ok: false, error: 'المستخدم غير موجود.' };
     if (requesterUid === recipientUid) return { ok: false, error: 'لا يمكنك إضافة نفسك.' };
+    if (this.isBlockedEitherWay(requesterUid, recipientUid)) {
+      return { ok: false, error: 'لا يمكن إرسال طلب صداقة بسبب وجود حظر.' };
+    }
     const existing = this.data.friendships.find(
       (f) => f.status !== 'declined' && f.participants.includes(requesterUid) && f.participants.includes(recipientUid)
     );
@@ -3684,6 +4374,9 @@ class SawtnaStore {
     if (!fr) return { ok: false, error: 'الطلب غير موجود.' };
     if (fr.recipientId !== actorUid) return { ok: false, error: 'المستلم فقط يملك القرار.' };
     if (fr.status !== 'pending') return { ok: false, error: 'تم الرد على الطلب مسبقاً.' };
+    if (decision === 'accepted' && this.isBlockedEitherWay(fr.requesterId, fr.recipientId)) {
+      return { ok: false, error: 'لا يمكن قبول الطلب بسبب وجود حظر.' };
+    }
     fr.status = decision;
     if (decision === 'accepted') {
       this.pushNotification(fr.requesterId, {
@@ -3708,6 +4401,9 @@ class SawtnaStore {
   ): { ok: boolean; message?: DirectMessage; notification?: AppNotification; error?: string } {
     const sender = this.data.users[senderUid];
     if (!sender) return { ok: false, error: 'الحساب غير موجود.' };
+    if (this.isBlockedEitherWay(senderUid, friendUid)) {
+      return { ok: false, error: 'لا يمكن مراسلة هذا العضو بسبب وجود حظر.' };
+    }
     const cleanText = String(text || '').trim().slice(0, 400);
     const mediaCheck = validateMediaUrlInput(imageUrl);
     if (!mediaCheck.valid) {
@@ -4272,7 +4968,22 @@ class SawtnaStore {
         if (g.status === 'finished') return false;
         if ((g.visibility ?? 'public') === 'private') return false;
         if (g.players.some((p) => p.uid === viewerUid)) return false;
-        if (!g.players.some((p) => friendUids.has(p.uid))) return false;
+        // Must have at least one non-blocked friend who allows spectating
+        const visibleFriendInGame = g.players.some((p) => {
+          if (!friendUids.has(p.uid)) return false;
+          if (this.isBlockedEitherWay(viewerUid, p.uid)) return false;
+          const u = this.data.users[p.uid];
+          return u?.allowFriendGameSpectate !== false;
+        });
+        if (!visibleFriendInGame) return false;
+        // If any real player in the match blocked viewer or turned off spectating, hide it
+        const hiddenByPlayer = g.players.some((p) => {
+          const u = this.data.users[p.uid];
+          if (!u) return false;
+          if (this.isBlockedEitherWay(viewerUid, p.uid)) return true;
+          return u.allowFriendGameSpectate === false;
+        });
+        if (hiddenByPlayer) return false;
         if (g.scope === 'room' && g.roomId) {
           const room = this.data.rooms[g.roomId];
           if (!room) return false;
@@ -4395,6 +5106,14 @@ class SawtnaStore {
     }
 
     this.data.gamesById[gameId] = finalGame;
+    if (finalGame.status === 'finished') {
+      for (const p of finalGame.players) {
+        if (p?.uid && this.data.users[p.uid]) {
+          this.recordUserActivity(p.uid, 'game_played', 1);
+          this.awardUserXp(p.uid, 25);
+        }
+      }
+    }
     if (res.eventText && finalGame.status === 'finished' && game.scope === 'room' && game.roomId) {
       this.appendRoomMessage(game.roomId, {
         senderId: 'system',
@@ -4402,7 +5121,7 @@ class SawtnaStore {
         text: res.eventText,
         type: 'system',
       });
-      this.awardRoomXp(game.roomId, 120);
+      this.awardRoomXp(game.roomId, 35);
     }
     this.scheduleSave();
     return { ok: true, game: finalGame };
@@ -4504,6 +5223,22 @@ class SawtnaStore {
         return { ok: false, error: 'هذه الغرفة خاصة.' };
       }
     }
+    if (!isPlayer && !this.isAppAdmin(viewerUid)) {
+      const blockedByAny = g.players.some(
+        (p) => Boolean(this.data.users[p.uid]) && this.isBlockedEitherWay(viewerUid, p.uid)
+      );
+      if (blockedByAny) {
+        return { ok: false, error: 'لا يمكنك مشاهدة هذه المباراة.' };
+      }
+      const spectateDisabled = g.players.some((p) => {
+        const u = this.data.users[p.uid];
+        if (!u) return false;
+        return u.allowFriendGameSpectate === false;
+      });
+      if (spectateDisabled) {
+        return { ok: false, error: 'تم إيقاف مشاهدة هذه المباراة من قبل اللاعب.' };
+      }
+    }
     return {
       ok: true,
       game: this.decorateGameForViewer(g, viewerUid),
@@ -4599,6 +5334,7 @@ class SawtnaStore {
       reports: this.data.reports,
       games,
       auditLogs: this.data.auditLogs,
+      activityLogs: (this.data.activityLogs ?? []).slice(0, 300),
     };
   }
 
@@ -4884,6 +5620,7 @@ class SawtnaStore {
         | 'ban_user'
         | 'unban_user'
         | 'adjust_coins'
+        | 'adjust_gems'
         | 'set_vip'
         | 'set_admin'
         | 'transfer_primary_owner'
@@ -5001,13 +5738,51 @@ class SawtnaStore {
         u.coins += rawDelta;
         updatedUser = u;
         this.appendWalletTx(u.uid, {
-          kind: 'topup',
-          title: cleanReason ? `تعديل إداري: ${cleanReason}` : 'تعديل رصيد إداري',
+          currency: 'coins',
+          kind: 'admin_adjust',
+          title: cleanReason ? `تعديل إداري للنقود: ${cleanReason}` : 'تعديل إداري للنقود',
           amount: rawDelta,
+          balanceAfter: u.coins,
+          note: cleanReason || undefined,
+          counterpartyUid: actorUid,
+          counterpartyName: this.data.users[actorUid]?.displayName || 'مدير النظام',
         });
         this.pushAudit(
           actorUid,
-          `تعديل رصيد (${rawDelta > 0 ? `+${rawDelta}` : rawDelta})`,
+          `تعديل رصيد نقود (${rawDelta > 0 ? `+${rawDelta}` : rawDelta})`,
+          `${u.displayName}${cleanReason ? ` · ${cleanReason}` : ''}`
+        );
+        break;
+      }
+      case 'adjust_gems': {
+        const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
+        if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
+        const rawDelta = Number(payload.amount ?? 0);
+        if (!Number.isInteger(rawDelta) || rawDelta === 0 || Math.abs(rawDelta) > 10_000_000) {
+          return {
+            ok: false,
+            error: 'قيمة تعديل الجواهر يجب أن تكون عدداً صحيحاً غير صفري.',
+          };
+        }
+        const currGems = Math.max(0, Math.floor(Number(u.gems) || 0));
+        if (currGems + rawDelta < 0) {
+          return { ok: false, error: 'لا يمكن خصم مبلغ يتجاوز رصيد الجواهر المتاح.' };
+        }
+        u.gems = currGems + rawDelta;
+        updatedUser = u;
+        this.appendWalletTx(u.uid, {
+          currency: 'gems',
+          kind: 'admin_adjust',
+          title: cleanReason ? `تعديل إداري للجواهر: ${cleanReason}` : 'تعديل إداري للجواهر',
+          amount: rawDelta,
+          balanceAfter: u.gems,
+          note: cleanReason || undefined,
+          counterpartyUid: actorUid,
+          counterpartyName: this.data.users[actorUid]?.displayName || 'مدير النظام',
+        });
+        this.pushAudit(
+          actorUid,
+          `تعديل جواهر (${rawDelta > 0 ? `+${rawDelta}` : rawDelta})`,
           `${u.displayName}${cleanReason ? ` · ${cleanReason}` : ''}`
         );
         break;
@@ -5504,7 +6279,7 @@ class SawtnaStore {
     if (this.isPrimaryAdmin(uid)) return true;
     const member = room.members?.find((m) => m.uid === uid);
     if (!member) return false;
-    return member.role === 'owner' || member.role === 'moderator';
+    return member.role === 'owner' || member.role === 'co_owner' || member.role === 'moderator';
   }
 
   getActiveEventForRoom(roomId: string): RoomEventState | null {
@@ -6231,7 +7006,7 @@ class SawtnaStore {
     recipient.totalGiftsReceived += ev.giftPrice;
     sender.totalGiftsSent += ev.giftPrice;
     room.giftCoinsTotal += ev.giftPrice;
-    this.awardRoomXp(room.id, Math.max(25, Math.floor(ev.giftPrice / 4)));
+    this.awardRoomXp(room.id, Math.max(10, Math.floor(ev.giftPrice / 10)));
 
     const giftEvent: GiftEvent = {
       id: `gev_box_${Date.now()}_${randomBytes(3).toString('hex')}`,
@@ -6421,14 +7196,80 @@ class SawtnaStore {
     };
   }
 
+  private isAcceptedFriend(uidA: string, uidB: string): boolean {
+    if (!uidA || !uidB || uidA === uidB) return false;
+    return this.data.friendships.some(
+      (fr) =>
+        fr.status === 'accepted' &&
+        fr.participants.includes(uidA) &&
+        fr.participants.includes(uidB)
+    );
+  }
+
+  private getSavedIdsForUser(uid: string): string[] {
+    if (!this.data.savedPostIdsByUser) this.data.savedPostIdsByUser = {};
+    const list = this.data.savedPostIdsByUser[uid];
+    return Array.isArray(list) ? list : [];
+  }
+
+  canViewFeedPost(post: FeedPost, viewerUid: string): boolean {
+    if (!viewerUid) return false;
+    if (post.authorUid === viewerUid || this.isPrimaryAdmin(viewerUid)) return true;
+    const vis = post.visibility || 'public';
+    if (vis === 'public') return true;
+    if (vis === 'friends') return this.isAcceptedFriend(post.authorUid, viewerUid);
+    if (vis === 'selected_friends') {
+      const allowed = Array.isArray(post.allowedUids) ? post.allowedUids : [];
+      return allowed.includes(viewerUid);
+    }
+    return false;
+  }
+
+  getFeedPostViewerUids(post: FeedPost): string[] {
+    const allUids = Object.keys(this.data.users);
+    return allUids.filter((u) => this.canViewFeedPost(post, u));
+  }
+
+  private normalizeVisibility(
+    rawVisibility: unknown,
+    rawAllowedUids: unknown,
+    authorUid: string
+  ): { visibility: 'public' | 'friends' | 'selected_friends'; allowedUids: string[] } {
+    const vis =
+      rawVisibility === 'friends' || rawVisibility === 'selected_friends'
+        ? rawVisibility
+        : 'public';
+    if (vis !== 'selected_friends') {
+      return { visibility: vis, allowedUids: [] };
+    }
+    const candidateList = Array.isArray(rawAllowedUids) ? rawAllowedUids : [];
+    const allowedUids = Array.from(
+      new Set(
+        candidateList
+          .map((id) => String(id || '').trim())
+          .filter((id) => id && id !== authorUid && this.isAcceptedFriend(authorUid, id))
+      )
+    );
+    return { visibility: 'selected_friends', allowedUids };
+  }
+
   private enrichFeedPost(post: FeedPost, viewerUid?: string): FeedPost {
     const author = this.data.users[post.authorUid];
     const likeUids = Array.isArray(post.likeUids) ? post.likeUids : [];
     const comments = Array.isArray(post.comments)
       ? post.comments.map((c) => this.enrichFeedComment(c))
       : [];
+    const savedIds = viewerUid ? this.getSavedIdsForUser(viewerUid) : [];
+    const isAuthorOrAdmin =
+      Boolean(viewerUid) && (post.authorUid === viewerUid || this.isPrimaryAdmin(viewerUid!));
     return {
       ...post,
+      visibility: post.visibility || 'public',
+      allowedUids: isAuthorOrAdmin
+        ? Array.isArray(post.allowedUids)
+          ? post.allowedUids
+          : []
+        : undefined,
       authorName: author?.displayName || post.authorName,
       authorAvatar: author?.avatarUrl || post.authorAvatar,
       authorFrame: author ? resolveEffectiveAvatarFrame(author) : post.authorFrame,
@@ -6437,6 +7278,7 @@ class SawtnaStore {
       likeUids,
       likesCount: likeUids.length,
       likedByMe: viewerUid ? likeUids.includes(viewerUid) : false,
+      savedByMe: viewerUid ? savedIds.includes(post.id) : false,
       comments,
       giftsTotal: Number(post.giftsTotal) || 0,
       giftsCount: Number(post.giftsCount) || 0,
@@ -6471,9 +7313,10 @@ class SawtnaStore {
     const rawPosts = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
     return {
       posts: rawPosts
+        .filter((p) => this.canViewFeedPost(p, viewerUid))
         .slice()
         .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 120)
+        .slice(0, 250)
         .map((p) => this.enrichFeedPost(p, viewerUid)),
       stories: activeStories
         .slice()
@@ -6485,8 +7328,14 @@ class SawtnaStore {
 
   createFeedPost(
     uid: string,
-    payload: { mediaKind: FeedMediaKind; mediaUrl: string; caption?: string }
-  ): { ok: boolean; post?: FeedPost; error?: string } {
+    payload: {
+      mediaKind: FeedMediaKind;
+      mediaUrl: string;
+      caption?: string;
+      visibility?: 'public' | 'friends' | 'selected_friends';
+      allowedUids?: string[];
+    }
+  ): { ok: boolean; post?: FeedPost; viewerUids?: string[]; error?: string } {
     const user = this.data.users[uid];
     if (!user || user.isBanned) {
       return { ok: false, error: 'حسابك غير مصرح له بالنشر.' };
@@ -6497,6 +7346,11 @@ class SawtnaStore {
     const mediaKind: FeedMediaKind =
       payload.mediaKind === 'reel' || payload.mediaKind === 'video' ? payload.mediaKind : 'image';
     const caption = String(payload.caption || '').trim().slice(0, 600);
+    const { visibility, allowedUids } = this.normalizeVisibility(
+      payload.visibility,
+      payload.allowedUids,
+      uid
+    );
     const post: FeedPost = {
       id: `post_${Date.now()}_${randomBytes(3).toString('hex')}`,
       authorUid: uid,
@@ -6508,6 +7362,8 @@ class SawtnaStore {
       mediaKind,
       mediaUrl: payload.mediaUrl.trim(),
       caption,
+      visibility,
+      allowedUids,
       likeUids: [],
       comments: [],
       giftsTotal: 0,
@@ -6515,9 +7371,90 @@ class SawtnaStore {
       createdAt: Date.now(),
     };
     const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
-    this.data.feedPosts = [post, ...list].slice(0, 200);
-    this.scheduleSave();
-    return { ok: true, post: this.enrichFeedPost(post, uid) };
+    this.data.feedPosts = [post, ...list].slice(0, 500);
+    this.recordUserActivity(uid, 'feed_post', 1);
+    this.awardUserXp(uid, 25);
+    this.persistNow();
+    return {
+      ok: true,
+      post: this.enrichFeedPost(post, uid),
+      viewerUids: this.getFeedPostViewerUids(post),
+    };
+  }
+
+  updateFeedPostPrivacy(
+    uid: string,
+    postId: string,
+    rawVisibility: 'public' | 'friends' | 'selected_friends',
+    rawAllowedUids?: string[]
+  ): { ok: boolean; post?: FeedPost; prevViewerUids?: string[]; nextViewerUids?: string[]; error?: string } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const target = list.find((p) => p.id === postId);
+    if (!target) return { ok: false, error: 'المنشور غير موجود.' };
+    if (target.authorUid !== uid && !this.isPrimaryAdmin(uid)) {
+      return { ok: false, error: 'يمكنك تعديل خصوصية منشوراتك فقط.' };
+    }
+    const prevViewerUids = this.getFeedPostViewerUids(target);
+    const { visibility, allowedUids } = this.normalizeVisibility(
+      rawVisibility,
+      rawAllowedUids,
+      target.authorUid
+    );
+    target.visibility = visibility;
+    target.allowedUids = allowedUids;
+    const nextViewerUids = this.getFeedPostViewerUids(target);
+    this.persistNow();
+    return {
+      ok: true,
+      post: this.enrichFeedPost(target, uid),
+      prevViewerUids,
+      nextViewerUids,
+    };
+  }
+
+  toggleSaveFeedPost(
+    uid: string,
+    postId: string
+  ): { ok: boolean; saved?: boolean; savedPostIds?: string[]; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'غير مصرح لك بحفظ المنشورات.' };
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const target = list.find((p) => p.id === postId);
+    if (!target || !this.canViewFeedPost(target, uid)) {
+      return { ok: false, error: 'المنشور غير موجود أو غير متاح لك.' };
+    }
+    if (!this.data.savedPostIdsByUser) this.data.savedPostIdsByUser = {};
+    const current = this.getSavedIdsForUser(uid);
+    let saved = false;
+    let next: string[];
+    if (current.includes(postId)) {
+      next = current.filter((id) => id !== postId);
+      saved = false;
+    } else {
+      next = [postId, ...current].slice(0, 300);
+      saved = true;
+    }
+    this.data.savedPostIdsByUser[uid] = next;
+    this.persistNow();
+    return { ok: true, saved, savedPostIds: next };
+  }
+
+  getSavedFeedPosts(uid: string): FeedPost[] {
+    const savedIds = this.getSavedIdsForUser(uid);
+    if (savedIds.length === 0) return [];
+    const rawPosts = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const byId = new Map<string, FeedPost>();
+    for (const p of rawPosts) {
+      if (this.canViewFeedPost(p, uid)) {
+        byId.set(p.id, p);
+      }
+    }
+    return savedIds
+      .map((id) => byId.get(id))
+      .filter((p): p is FeedPost => Boolean(p))
+      .map((p) => this.enrichFeedPost(p, uid));
   }
 
   deleteFeedPost(
@@ -6533,7 +7470,15 @@ class SawtnaStore {
       return { ok: false, error: 'لا تملك صلاحية حذف هذا المنشور.' };
     }
     this.data.feedPosts = list.filter((p) => p.id !== postId);
-    this.scheduleSave();
+    if (this.data.savedPostIdsByUser) {
+      for (const ownerKey of Object.keys(this.data.savedPostIdsByUser)) {
+        const savedList = this.data.savedPostIdsByUser[ownerKey];
+        if (Array.isArray(savedList) && savedList.includes(postId)) {
+          this.data.savedPostIdsByUser[ownerKey] = savedList.filter((id) => id !== postId);
+        }
+      }
+    }
+    this.persistNow();
     return { ok: true, deletedUrl: target.mediaUrl };
   }
 
@@ -6546,13 +7491,18 @@ class SawtnaStore {
     const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
     const target = list.find((p) => p.id === postId);
     if (!target) return { ok: false, error: 'المنشور غير موجود.' };
+    if (!this.canViewFeedPost(target, uid)) {
+      return { ok: false, error: 'ليس لديك صلاحية التفاعل مع هذا المنشور.' };
+    }
     const likes = Array.isArray(target.likeUids) ? target.likeUids : [];
     if (likes.includes(uid)) {
       target.likeUids = likes.filter((id) => id !== uid);
     } else {
       target.likeUids = [...likes, uid];
+      this.recordUserActivity(uid, 'feed_interact', 1);
+      this.awardUserXp(uid, 4);
     }
-    this.scheduleSave();
+    this.persistNow();
     return { ok: true, post: this.enrichFeedPost(target, uid) };
   }
 
@@ -6591,7 +7541,9 @@ class SawtnaStore {
         fromName: user.displayName,
       });
     }
-    this.scheduleSave();
+    this.recordUserActivity(uid, 'feed_interact', 1);
+    this.awardUserXp(uid, 8);
+    this.persistNow();
     return { ok: true, post: this.enrichFeedPost(target, uid), comment, notification };
   }
 
@@ -6615,7 +7567,7 @@ class SawtnaStore {
       this.isPrimaryAdmin(uid);
     if (!canDelete) return { ok: false, error: 'لا تملك صلاحية حذف هذا التعليق.' };
     target.comments = comments.filter((c) => c.id !== commentId);
-    this.scheduleSave();
+    this.persistNow();
     return { ok: true, post: this.enrichFeedPost(target, uid) };
   }
 
@@ -6647,7 +7599,9 @@ class SawtnaStore {
       (s) => s.expiresAt > now
     );
     this.data.feedStories = [story, ...list].slice(0, 120);
-    this.scheduleSave();
+    this.recordUserActivity(uid, 'feed_post', 1);
+    this.awardUserXp(uid, 15);
+    this.persistNow();
     return { ok: true, story: this.enrichFeedStory(story) };
   }
 
@@ -6664,7 +7618,7 @@ class SawtnaStore {
       return { ok: false, error: 'لا تملك صلاحية حذف هذا الستوري.' };
     }
     this.data.feedStories = list.filter((s) => s.id !== storyId);
-    this.scheduleSave();
+    this.persistNow();
     return { ok: true, deletedUrl: target.mediaUrl };
   }
 
@@ -6705,6 +7659,8 @@ class SawtnaStore {
       sender.coins = Math.max(0, (Number(sender.coins) || 0) - totalCost);
     }
     sender.totalGiftsSent = (Number(sender.totalGiftsSent) || 0) + totalCost;
+    this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
+    this.recordUserActivity(sender.uid, 'gift_sent', 1);
     recipient.coins = (Number(recipient.coins) || 0) + totalCost;
     recipient.totalGiftsReceived = (Number(recipient.totalGiftsReceived) || 0) + totalCost;
 
@@ -6741,15 +7697,970 @@ class SawtnaStore {
       fromName: sender.displayName,
     });
 
-    this.scheduleSave();
+    this.persistNow();
     return {
       ok: true,
-      sender: { ...sender },
-      recipient: { ...recipient },
+      sender: this.decorateUser(sender),
+      recipient: this.decorateUser(recipient),
       post: updatedPost,
       gift,
       totalCost,
       notification,
+    };
+  }
+
+  // ==================== GEMS, AGENTS, CODES & AUDIT ====================
+
+  private ensureGemsAgentsStores() {
+    if (!this.data.agentsById) this.data.agentsById = {};
+    if (!this.data.gemCodesById) this.data.gemCodesById = {};
+    if (!this.data.agentLedgerByAgentId) this.data.agentLedgerByAgentId = {};
+  }
+
+  private findAgentByUid(uid: string): AgentProfile | undefined {
+    this.ensureGemsAgentsStores();
+    return Object.values(this.data.agentsById!).find((a) => a.uid === uid);
+  }
+
+  private findAgentByCode(rawCode: string): AgentProfile | undefined {
+    this.ensureGemsAgentsStores();
+    const clean = String(rawCode || '').trim().toUpperCase();
+    if (!clean) return undefined;
+    return Object.values(this.data.agentsById!).find(
+      (a) => a.agentCode.trim().toUpperCase() === clean
+    );
+  }
+
+  private generateUniqueAgentCode(): string {
+    this.ensureGemsAgentsStores();
+    const used = new Set(
+      Object.values(this.data.agentsById!).map((a) => a.agentCode.toUpperCase())
+    );
+    let idx = Object.keys(this.data.agentsById!).length + 101;
+    while (used.has(`AG-${idx}`)) idx += 1;
+    return `AG-${idx}`;
+  }
+
+  private generateUniqueRechargeCode(): string {
+    this.ensureGemsAgentsStores();
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const existing = new Set(
+      Object.values(this.data.gemCodesById!).map((c) => c.code.toUpperCase())
+    );
+    for (let attempt = 0; attempt < 25; attempt++) {
+      let partA = '';
+      let partB = '';
+      for (let i = 0; i < 4; i++) {
+        partA += alphabet[randomInt(0, alphabet.length)];
+        partB += alphabet[randomInt(0, alphabet.length)];
+      }
+      const code = `SWTN-${partA}-${partB}`;
+      if (!existing.has(code)) return code;
+    }
+    return `SWTN-${Date.now().toString(36).toUpperCase().slice(-8)}`;
+  }
+
+  private appendAgentLedger(
+    agent: AgentProfile,
+    entry: {
+      kind: AgentLedgerKind;
+      amount: number;
+      counterpartyUid?: string;
+      counterpartyName?: string;
+      counterpartyCode?: string;
+      rechargeCode?: string;
+      note?: string;
+    }
+  ): AgentLedgerEntry {
+    this.ensureGemsAgentsStores();
+    const record: AgentLedgerEntry = {
+      id: `agl_${Date.now()}_${randomBytes(3).toString('hex')}`,
+      agentId: agent.id,
+      agentCode: agent.agentCode,
+      agentName: agent.name,
+      kind: entry.kind,
+      amount: entry.amount,
+      balanceAfter: Math.max(0, Math.floor(Number(agent.gemsBalance) || 0)),
+      counterpartyUid: entry.counterpartyUid,
+      counterpartyName: entry.counterpartyName,
+      counterpartyCode: entry.counterpartyCode,
+      rechargeCode: entry.rechargeCode,
+      note: entry.note,
+      createdAt: Date.now(),
+    };
+    const list = this.data.agentLedgerByAgentId![agent.id] ?? [];
+    this.data.agentLedgerByAgentId![agent.id] = [record, ...list].slice(0, 300);
+    return record;
+  }
+
+  private resolveUserByQuery(query: string): UserProfile | undefined {
+    const clean = String(query || '').trim();
+    if (!clean) return undefined;
+    if (this.data.users[clean]) return this.data.users[clean];
+
+    const lower = clean.toLowerCase();
+    const upper = clean.toUpperCase();
+    const byAgent = this.findAgentByCode(upper);
+    if (byAgent && this.data.users[byAgent.uid]) {
+      return this.data.users[byAgent.uid];
+    }
+
+    const strippedCode = clean.replace(/^#/, '').trim();
+    for (const u of Object.values(this.data.users)) {
+      if (u.userCode && String(u.userCode).trim() === strippedCode) return u;
+      if (u.handle && u.handle.toLowerCase() === lower) return u;
+      if (u.handle && `@${u.handle.replace(/^@/, '').toLowerCase()}` === lower) return u;
+      const email = (this.data.userEmails[u.uid] || u.email || '').trim().toLowerCase();
+      if (email && email === lower) return u;
+    }
+    return undefined;
+  }
+
+  getPublicAgents(): { agents: PublicAgentInfo[]; governorates: string[] } {
+    this.ensureGemsAgentsStores();
+    const agents: PublicAgentInfo[] = Object.values(this.data.agentsById!)
+      .filter((a) => a.isActive)
+      .sort((a, b) => a.name.localeCompare(b.name, 'ar'))
+      .map((a) => ({
+        id: a.id,
+        uid: a.uid,
+        agentCode: a.agentCode,
+        name: a.name,
+        phone: a.phone,
+        governorate: a.governorate,
+        avatarUrl: a.avatarUrl,
+        isActive: a.isActive,
+      }));
+    const governorates = Array.from(
+      new Set(agents.map((a) => a.governorate.trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, 'ar'));
+    return { agents, governorates };
+  }
+
+  lookupUserPreview(rawQuery: string): LookupUserPreview | null {
+    const u = this.resolveUserByQuery(rawQuery);
+    if (!u) return null;
+    const agent = this.findAgentByUid(u.uid);
+    const isActiveAgent = Boolean(agent && agent.isActive);
+    return {
+      uid: u.uid,
+      userCode: u.userCode,
+      displayName: u.displayName,
+      handle: u.handle,
+      avatarUrl: u.avatarUrl,
+      isAgent: isActiveAgent,
+      agentId: isActiveAgent ? agent!.id : undefined,
+      agentCode: isActiveAgent ? agent!.agentCode : undefined,
+      agentName: isActiveAgent ? agent!.name : undefined,
+      agentGovernorate: isActiveAgent ? agent!.governorate : undefined,
+    };
+  }
+
+  redeemGemCode(
+    uid: string,
+    rawCode: string
+  ): {
+    ok: boolean;
+    user?: UserProfile;
+    tx?: WalletTransaction;
+    gemsAdded?: number;
+    agentName?: string;
+    code?: string;
+    error?: string;
+  } {
+    this.ensureGemsAgentsStores();
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+    if (user.isBanned) return { ok: false, error: 'هذا الحساب مقيد حالياً.' };
+
+    const cleanCode = String(rawCode || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanCode) return { ok: false, error: 'يرجى إدخال كود الشحن.' };
+
+    const record = Object.values(this.data.gemCodesById!).find(
+      (c) => c.code.trim().toUpperCase() === cleanCode
+    );
+    if (!record) return { ok: false, error: 'كود الشحن غير صحيح أو غير موجود.' };
+    if (record.status === 'redeemed') {
+      return { ok: false, error: 'تم استخدام هذا الكود مسبقاً.' };
+    }
+    if (record.status === 'cancelled') {
+      return { ok: false, error: 'هذا الكود ملغى ولا يمكن استخدامه.' };
+    }
+    if (record.expiresAt && record.expiresAt <= Date.now()) {
+      return { ok: false, error: 'انتهت صلاحية هذا الكود.' };
+    }
+
+    const now = Date.now();
+    record.status = 'redeemed';
+    record.redeemedByUid = user.uid;
+    record.redeemedByName = user.displayName;
+    record.redeemedByCode = user.userCode;
+    record.redeemedAt = now;
+
+    const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
+    user.gems = currentGems + record.gemsAmount;
+
+    const agent = this.data.agentsById![record.agentId];
+    if (agent) {
+      agent.totalCodesSold = (agent.totalCodesSold || 0) + record.gemsAmount;
+      agent.updatedAt = now;
+      this.appendAgentLedger(agent, {
+        kind: 'code_sold',
+        amount: 0,
+        counterpartyUid: user.uid,
+        counterpartyName: user.displayName,
+        counterpartyCode: user.userCode,
+        rechargeCode: record.code,
+        note: `تفعيل كود بقيمة ${record.gemsAmount.toLocaleString('en-US')} جوهرة`,
+      });
+    }
+
+    const tx = this.appendWalletTx(user.uid, {
+      currency: 'gems',
+      kind: 'gem_code_redeem',
+      title: `شحن جواهر بكود من الوكيل ${record.agentName}`,
+      amount: record.gemsAmount,
+      balanceAfter: user.gems,
+      agentId: record.agentId,
+      agentCode: record.agentCode,
+      agentName: record.agentName,
+      rechargeCode: record.code,
+      grossAmount: record.gemsAmount,
+      feeAmount: 0,
+    });
+
+    this.pushNotification(user.uid, {
+      type: 'system',
+      title: `تم شحن ${record.gemsAmount.toLocaleString('en-US')} جوهرة`,
+      body: `بواسطة كود ${record.code} من الوكيل ${record.agentName}`,
+    });
+
+    this.persistNow();
+    return {
+      ok: true,
+      user: this.decorateUser(user),
+      tx,
+      gemsAdded: record.gemsAmount,
+      agentName: record.agentName,
+      code: record.code,
+    };
+  }
+
+  transferGems(
+    senderUid: string,
+    targetIdentifier: string,
+    rawAmount: number,
+    rawNote?: string
+  ): {
+    ok: boolean;
+    sender?: UserProfile;
+    recipient?: UserProfile;
+    agent?: AgentProfile;
+    isToAgent?: boolean;
+    grossAmount?: number;
+    feeAmount?: number;
+    netAmount?: number;
+    tx?: WalletTransaction;
+    error?: string;
+  } {
+    this.ensureGemsAgentsStores();
+    const sender = this.data.users[senderUid];
+    if (!sender) return { ok: false, error: 'حساب المرسل غير موجود.' };
+    if (sender.isBanned) return { ok: false, error: 'هذا الحساب مقيد حالياً.' };
+
+    const amount = Math.floor(Number(rawAmount));
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 10_000_000) {
+      return { ok: false, error: 'أدخل كمية جواهر صحيحة أكبر من صفر.' };
+    }
+
+    const recipient = this.resolveUserByQuery(targetIdentifier);
+    if (!recipient) {
+      return { ok: false, error: 'لم يتم العثور على المستلم. تحقق من رمز الأيدي.' };
+    }
+    if (recipient.uid === sender.uid) {
+      return { ok: false, error: 'لا يمكنك تحويل الجواهر إلى حسابك نفسه.' };
+    }
+
+    const senderGems = Math.max(0, Math.floor(Number(sender.gems) || 0));
+    if (senderGems < amount) {
+      return {
+        ok: false,
+        error: `رصيد الجواهر غير كافٍ. المتاح ${senderGems.toLocaleString('en-US')} جوهرة.`,
+      };
+    }
+
+    const cleanNote = String(rawNote || '').trim().slice(0, 120);
+    const targetAgent = this.findAgentByUid(recipient.uid);
+    const isToAgent = Boolean(targetAgent && targetAgent.isActive);
+
+    if (isToAgent && targetAgent) {
+      // 0% commission when transferring to an active approved agent
+      sender.gems = senderGems - amount;
+      targetAgent.gemsBalance = Math.max(0, Math.floor(Number(targetAgent.gemsBalance) || 0)) + amount;
+      targetAgent.totalReceivedFromUsers = (targetAgent.totalReceivedFromUsers || 0) + amount;
+      targetAgent.updatedAt = Date.now();
+
+      const tx = this.appendWalletTx(sender.uid, {
+        currency: 'gems',
+        kind: 'gem_transfer_to_agent',
+        title: `تحويل جواهر إلى الوكيل ${targetAgent.name} (بدون عمولة)`,
+        amount: -amount,
+        balanceAfter: sender.gems,
+        agentId: targetAgent.id,
+        agentCode: targetAgent.agentCode,
+        agentName: targetAgent.name,
+        counterpartyUid: recipient.uid,
+        counterpartyName: targetAgent.name,
+        counterpartyCode: targetAgent.agentCode,
+        grossAmount: amount,
+        feeAmount: 0,
+        note: cleanNote || undefined,
+      });
+
+      this.appendAgentLedger(targetAgent, {
+        kind: 'user_transfer_in',
+        amount,
+        counterpartyUid: sender.uid,
+        counterpartyName: sender.displayName,
+        counterpartyCode: sender.userCode,
+        note: cleanNote || 'تحويل وارد من مستخدم (بدون عمولة)',
+      });
+
+      this.pushNotification(recipient.uid, {
+        type: 'system',
+        title: `استلمت ${amount.toLocaleString('en-US')} جوهرة في رصيد الوكالة`,
+        body: `من ${sender.displayName} (#${sender.userCode || ''}) بدون عمولة`,
+        fromUid: sender.uid,
+        fromName: sender.displayName,
+      });
+
+      this.persistNow();
+      return {
+        ok: true,
+        sender: this.decorateUser(sender),
+        recipient: this.decorateUser(recipient),
+        agent: targetAgent,
+        isToAgent: true,
+        grossAmount: amount,
+        feeAmount: 0,
+        netAmount: amount,
+        tx,
+      };
+    }
+
+    // Regular user-to-user transfer: 10% commission deducted
+    if (amount < 2) {
+      return { ok: false, error: 'الحد الأدنى للتحويل بين المستخدمين هو جوهرتان.' };
+    }
+    const feeAmount = Math.max(1, Math.ceil(amount * 0.1));
+    const netAmount = Math.max(0, amount - feeAmount);
+    if (netAmount <= 0) {
+      return { ok: false, error: 'المبلغ صغير جداً بعد احتساب عمولة 10%.' };
+    }
+
+    sender.gems = senderGems - amount;
+    const recGems = Math.max(0, Math.floor(Number(recipient.gems) || 0));
+    recipient.gems = recGems + netAmount;
+
+    const tx = this.appendWalletTx(sender.uid, {
+      currency: 'gems',
+      kind: 'gem_transfer_sent',
+      title: `إرسال جواهر إلى ${recipient.displayName} (عمولة 10%)`,
+      amount: -amount,
+      balanceAfter: sender.gems,
+      counterpartyUid: recipient.uid,
+      counterpartyName: recipient.displayName,
+      counterpartyCode: recipient.userCode,
+      grossAmount: amount,
+      feeAmount,
+      note: cleanNote || undefined,
+    });
+
+    this.appendWalletTx(recipient.uid, {
+      currency: 'gems',
+      kind: 'gem_transfer_received',
+      title: `استلام جواهر من ${sender.displayName} (بعد عمولة 10%)`,
+      amount: netAmount,
+      balanceAfter: recipient.gems,
+      counterpartyUid: sender.uid,
+      counterpartyName: sender.displayName,
+      counterpartyCode: sender.userCode,
+      grossAmount: amount,
+      feeAmount,
+      note: cleanNote || undefined,
+    });
+
+    this.pushNotification(recipient.uid, {
+      type: 'system',
+      title: `وصلتك ${netAmount.toLocaleString('en-US')} جوهرة`,
+      body: `من ${sender.displayName} (أُرسلت ${amount.toLocaleString('en-US')} · عمولة ${feeAmount.toLocaleString('en-US')})`,
+      fromUid: sender.uid,
+      fromName: sender.displayName,
+    });
+
+    this.persistNow();
+    return {
+      ok: true,
+      sender: this.decorateUser(sender),
+      recipient: this.decorateUser(recipient),
+      isToAgent: false,
+      grossAmount: amount,
+      feeAmount,
+      netAmount,
+      tx,
+    };
+  }
+
+  getAgentPortalData(uid: string): { ok: boolean; data?: AgentPortalPayload; error?: string } {
+    this.ensureGemsAgentsStores();
+    const agent = this.findAgentByUid(uid);
+    if (!agent || !agent.isActive) {
+      return { ok: false, error: 'هذا الحساب ليس وكيلاً معتمداً نشطاً.' };
+    }
+    const codes = Object.values(this.data.gemCodesById!)
+      .filter((c) => c.agentId === agent.id)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const ledger = (this.data.agentLedgerByAgentId![agent.id] ?? []).slice(0, 200);
+    const availableCodes = codes.filter((c) => c.status === 'available');
+    const redeemedCodes = codes.filter((c) => c.status === 'redeemed');
+    return {
+      ok: true,
+      data: {
+        agent: { ...agent },
+        codes,
+        ledger,
+        summary: {
+          availableCodesCount: availableCodes.length,
+          availableCodesValue: availableCodes.reduce((sum, c) => sum + c.gemsAmount, 0),
+          redeemedCodesCount: redeemedCodes.length,
+          redeemedCodesValue: redeemedCodes.reduce((sum, c) => sum + c.gemsAmount, 0),
+          totalDirectCharged: agent.totalDirectCharged || 0,
+          totalReceivedFromUsers: agent.totalReceivedFromUsers || 0,
+        },
+      },
+    };
+  }
+
+  agentDirectChargeUser(
+    actorUid: string,
+    targetIdentifier: string,
+    rawAmount: number,
+    rawNote?: string
+  ): {
+    ok: boolean;
+    agent?: AgentProfile;
+    targetUser?: UserProfile;
+    tx?: WalletTransaction;
+    error?: string;
+  } {
+    this.ensureGemsAgentsStores();
+    const agent = this.findAgentByUid(actorUid);
+    if (!agent || !agent.isActive) {
+      return { ok: false, error: 'غير مصرح لك بتنفيذ الشحن المباشر.' };
+    }
+
+    const amount = Math.floor(Number(rawAmount));
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 10_000_000) {
+      return { ok: false, error: 'أدخل كمية جواهر صحيحة أكبر من صفر.' };
+    }
+
+    const target = this.resolveUserByQuery(targetIdentifier);
+    if (!target) {
+      return { ok: false, error: 'لم يتم العثور على المستخدم المطلوب شحنه.' };
+    }
+    if (agent.gemsBalance < amount) {
+      return {
+        ok: false,
+        error: `رصيد الوكالة غير كافٍ. المتاح ${agent.gemsBalance.toLocaleString('en-US')} جوهرة.`,
+      };
+    }
+
+    const cleanNote = String(rawNote || '').trim().slice(0, 120);
+    agent.gemsBalance = Math.max(0, agent.gemsBalance - amount);
+    agent.totalDirectCharged = (agent.totalDirectCharged || 0) + amount;
+    agent.updatedAt = Date.now();
+
+    const targetGems = Math.max(0, Math.floor(Number(target.gems) || 0));
+    target.gems = targetGems + amount;
+
+    this.appendAgentLedger(agent, {
+      kind: 'direct_charge',
+      amount: -amount,
+      counterpartyUid: target.uid,
+      counterpartyName: target.displayName,
+      counterpartyCode: target.userCode,
+      note: cleanNote || 'شحن مباشر للمستخدم',
+    });
+
+    const tx = this.appendWalletTx(target.uid, {
+      currency: 'gems',
+      kind: 'gem_agent_direct',
+      title: `شحن مباشر من الوكيل ${agent.name}`,
+      amount,
+      balanceAfter: target.gems,
+      agentId: agent.id,
+      agentCode: agent.agentCode,
+      agentName: agent.name,
+      counterpartyUid: agent.uid,
+      counterpartyName: agent.name,
+      counterpartyCode: agent.agentCode,
+      grossAmount: amount,
+      feeAmount: 0,
+      note: cleanNote || undefined,
+    });
+
+    this.pushNotification(target.uid, {
+      type: 'system',
+      title: `تم شحن حسابك بـ ${amount.toLocaleString('en-US')} جوهرة`,
+      body: `شحن مباشر من الوكيل المعتمد ${agent.name} (${agent.agentCode})`,
+      fromUid: agent.uid,
+      fromName: agent.name,
+    });
+
+    this.persistNow();
+    return {
+      ok: true,
+      agent: { ...agent },
+      targetUser: this.decorateUser(target),
+      tx,
+    };
+  }
+
+  getAdminAgentsOverview(): AdminAgentsOverview {
+    this.ensureGemsAgentsStores();
+    const allCodes = Object.values(this.data.gemCodesById!).sort(
+      (a, b) => b.createdAt - a.createdAt
+    );
+    const allAgents = Object.values(this.data.agentsById!)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((a) => {
+        const u = this.data.users[a.uid];
+        const agentCodes = allCodes.filter((c) => c.agentId === a.id);
+        return {
+          ...a,
+          userHandle: u?.handle,
+          userCode: u?.userCode,
+          userEmail: this.data.userEmails[a.uid] || u?.email,
+          availableCodesCount: agentCodes.filter((c) => c.status === 'available').length,
+          redeemedCodesCount: agentCodes.filter((c) => c.status === 'redeemed').length,
+        };
+      });
+
+    const ledger: AgentLedgerEntry[] = [];
+    for (const entries of Object.values(this.data.agentLedgerByAgentId!)) {
+      ledger.push(...entries);
+    }
+    ledger.sort((a, b) => b.createdAt - a.createdAt);
+
+    const availableCodes = allCodes.filter((c) => c.status === 'available');
+    return {
+      agents: allAgents,
+      codes: allCodes.slice(0, 400),
+      ledger: ledger.slice(0, 300),
+      totals: {
+        totalAgents: allAgents.length,
+        activeAgents: allAgents.filter((a) => a.isActive).length,
+        totalAgentBalance: allAgents.reduce((s, a) => s + (a.gemsBalance || 0), 0),
+        totalCodesAvailable: availableCodes.length,
+        totalCodesAvailableValue: availableCodes.reduce((s, c) => s + c.gemsAmount, 0),
+        totalCodesSoldValue: allAgents.reduce((s, a) => s + (a.totalCodesSold || 0), 0),
+        totalDirectChargedValue: allAgents.reduce((s, a) => s + (a.totalDirectCharged || 0), 0),
+        totalReceivedFromUsersValue: allAgents.reduce(
+          (s, a) => s + (a.totalReceivedFromUsers || 0),
+          0
+        ),
+      },
+    };
+  }
+
+  adminUpsertAgent(
+    actorUid: string,
+    payload: {
+      agentId?: string;
+      userIdentifier?: string;
+      name: string;
+      phone: string;
+      governorate: string;
+      avatarUrl?: string;
+      agentCode?: string;
+      isActive?: boolean;
+      initialBalance?: number;
+    }
+  ): { ok: boolean; agent?: AgentProfile; user?: UserProfile; error?: string } {
+    this.ensureGemsAgentsStores();
+    const name = String(payload.name || '').trim().slice(0, 60);
+    const phone = String(payload.phone || '').trim().slice(0, 32);
+    const governorate = String(payload.governorate || '').trim().slice(0, 40);
+    const avatarUrl = String(payload.avatarUrl || '').trim().slice(0, 400);
+
+    if (!name || !phone || !governorate) {
+      return { ok: false, error: 'الاسم ورقم الهاتف والمحافظة حقول إلزامية.' };
+    }
+
+    const now = Date.now();
+    if (payload.agentId && this.data.agentsById![payload.agentId]) {
+      const existing = this.data.agentsById![payload.agentId];
+      const requestedCode = String(payload.agentCode || existing.agentCode)
+        .trim()
+        .toUpperCase()
+        .slice(0, 20);
+      const duplicate = Object.values(this.data.agentsById!).find(
+        (a) => a.id !== existing.id && a.agentCode.toUpperCase() === requestedCode
+      );
+      if (duplicate) {
+        return { ok: false, error: 'رمز الوكيل مستخدم بالفعل لوكيل آخر.' };
+      }
+      existing.name = name;
+      existing.phone = phone;
+      existing.governorate = governorate;
+      if (avatarUrl) existing.avatarUrl = avatarUrl;
+      existing.agentCode = requestedCode || existing.agentCode;
+      if (typeof payload.isActive === 'boolean') existing.isActive = payload.isActive;
+      existing.updatedAt = now;
+
+      const linkedUser = this.data.users[existing.uid];
+      if (linkedUser) {
+        linkedUser.isAgent = existing.isActive;
+        linkedUser.agentId = existing.id;
+      }
+
+      this.pushAudit(actorUid, 'تعديل بيانات وكيل', `${existing.name} (${existing.agentCode})`);
+      this.persistNow();
+      return {
+        ok: true,
+        agent: { ...existing },
+        user: linkedUser ? this.decorateUser(linkedUser) : undefined,
+      };
+    }
+
+    const targetUser = this.resolveUserByQuery(payload.userIdentifier || '');
+    if (!targetUser) {
+      return { ok: false, error: 'لم يتم العثور على المستخدم لتعيينه كوكيل.' };
+    }
+    const alreadyAgent = this.findAgentByUid(targetUser.uid);
+    if (alreadyAgent) {
+      return { ok: false, error: 'هذا المستخدم معيّن كوكيل مسبقاً. يمكنك تعديل بياناته من القائمة.' };
+    }
+
+    const agentCode = payload.agentCode
+      ? String(payload.agentCode).trim().toUpperCase().slice(0, 20)
+      : this.generateUniqueAgentCode();
+    if (this.findAgentByCode(agentCode)) {
+      return { ok: false, error: 'رمز الوكيل مستخدم مسبقاً. اختر رمزاً آخر.' };
+    }
+
+    const initialBalance = Math.max(0, Math.floor(Number(payload.initialBalance) || 0));
+    const id = `agent_${Date.now()}_${randomBytes(3).toString('hex')}`;
+    const agent: AgentProfile = {
+      id,
+      uid: targetUser.uid,
+      agentCode,
+      name,
+      phone,
+      governorate,
+      avatarUrl: avatarUrl || targetUser.avatarUrl,
+      gemsBalance: initialBalance,
+      totalCodesIssued: 0,
+      totalCodesSold: 0,
+      totalDirectCharged: 0,
+      totalReceivedFromUsers: 0,
+      isActive: payload.isActive !== false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.data.agentsById![id] = agent;
+    targetUser.isAgent = agent.isActive;
+    targetUser.agentId = id;
+
+    if (initialBalance > 0) {
+      this.appendAgentLedger(agent, {
+        kind: 'admin_topup',
+        amount: initialBalance,
+        counterpartyUid: actorUid,
+        counterpartyName: this.data.users[actorUid]?.displayName || 'مدير النظام',
+        note: 'رصيد افتتاحي عند تعيين الوكيل',
+      });
+    }
+
+    this.pushNotification(targetUser.uid, {
+      type: 'system',
+      title: 'تم تعيينك كوكيل معتمد!',
+      body: `رمز الوكالة: ${agent.agentCode} · يمكنك الآن فتح بوابة الوكيل من ملفك الشخصي.`,
+    });
+
+    this.pushAudit(actorUid, 'تعيين وكيل جديد', `${agent.name} (${agent.agentCode}) · ${agent.governorate}`);
+    this.persistNow();
+    return { ok: true, agent: { ...agent }, user: this.decorateUser(targetUser) };
+  }
+
+  adminAdjustAgentBalance(
+    actorUid: string,
+    agentId: string,
+    rawDelta: number,
+    rawNote?: string
+  ): { ok: boolean; agent?: AgentProfile; entry?: AgentLedgerEntry; error?: string } {
+    this.ensureGemsAgentsStores();
+    const agent = this.data.agentsById![agentId];
+    if (!agent) return { ok: false, error: 'الوكيل غير موجود.' };
+
+    const delta = Math.floor(Number(rawDelta));
+    if (!Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 50_000_000) {
+      return { ok: false, error: 'أدخل مبلغاً صحيحاً غير صفري.' };
+    }
+    if (agent.gemsBalance + delta < 0) {
+      return { ok: false, error: 'لا يمكن خصم مبلغ يتجاوز رصيد الوكيل المتاح.' };
+    }
+
+    const cleanNote = String(rawNote || '').trim().slice(0, 140);
+    agent.gemsBalance += delta;
+    agent.updatedAt = Date.now();
+
+    const entry = this.appendAgentLedger(agent, {
+      kind: delta > 0 ? 'admin_topup' : 'admin_deduct',
+      amount: delta,
+      counterpartyUid: actorUid,
+      counterpartyName: this.data.users[actorUid]?.displayName || 'مدير النظام',
+      note: cleanNote || (delta > 0 ? 'تزويد رصيد من المدير' : 'خصم رصيد من المدير'),
+    });
+
+    this.pushNotification(agent.uid, {
+      type: 'system',
+      title:
+        delta > 0
+          ? `تم إضافة ${delta.toLocaleString('en-US')} جوهرة لرصيد الوكالة`
+          : `تم خصم ${Math.abs(delta).toLocaleString('en-US')} جوهرة من رصيد الوكالة`,
+      body: cleanNote || '',
+    });
+
+    this.pushAudit(
+      actorUid,
+      `تعديل رصيد وكيل (${delta > 0 ? `+${delta}` : delta})`,
+      `${agent.name} (${agent.agentCode})${cleanNote ? ` · ${cleanNote}` : ''}`
+    );
+    this.persistNow();
+    return { ok: true, agent: { ...agent }, entry };
+  }
+
+  adminCreateGemCodes(
+    actorUid: string,
+    payload: {
+      agentId: string;
+      gemsAmount: number;
+      count: number;
+      expiresInDays?: number;
+      deductFromAgent?: boolean;
+      note?: string;
+    }
+  ): { ok: boolean; codes?: GemRechargeCode[]; agent?: AgentProfile; error?: string } {
+    this.ensureGemsAgentsStores();
+    const agent = this.data.agentsById![payload.agentId];
+    if (!agent) return { ok: false, error: 'الوكيل المختار غير موجود.' };
+
+    const gemsAmount = Math.floor(Number(payload.gemsAmount));
+    const count = Math.floor(Number(payload.count));
+    if (!Number.isSafeInteger(gemsAmount) || gemsAmount <= 0 || gemsAmount > 5_000_000) {
+      return { ok: false, error: 'قيمة كل كود يجب أن تكون عدداً صحيحاً موجباً.' };
+    }
+    if (!Number.isSafeInteger(count) || count < 1 || count > 50) {
+      return { ok: false, error: 'عدد الأكواد يجب أن يكون بين 1 و 50.' };
+    }
+
+    const totalCost = gemsAmount * count;
+    const deductFromAgent = payload.deductFromAgent !== false;
+    if (deductFromAgent && agent.gemsBalance < totalCost) {
+      return {
+        ok: false,
+        error: `رصيد الوكيل (${agent.gemsBalance.toLocaleString('en-US')}) غير كافٍ لخصم إجمالي الأكواد (${totalCost.toLocaleString('en-US')} جوهرة).`,
+      };
+    }
+
+    const now = Date.now();
+    const expiresInDays = Number(payload.expiresInDays || 0);
+    const expiresAt =
+      Number.isFinite(expiresInDays) && expiresInDays > 0
+        ? now + Math.floor(expiresInDays) * 24 * 60 * 60 * 1000
+        : undefined;
+    const cleanNote = String(payload.note || '').trim().slice(0, 120);
+
+    if (deductFromAgent) {
+      agent.gemsBalance -= totalCost;
+    }
+    agent.totalCodesIssued = (agent.totalCodesIssued || 0) + count;
+    agent.updatedAt = now;
+
+    const created: GemRechargeCode[] = [];
+    for (let i = 0; i < count; i++) {
+      const codeStr = this.generateUniqueRechargeCode();
+      const id = `gcode_${now}_${i}_${randomBytes(3).toString('hex')}`;
+      const record: GemRechargeCode = {
+        id,
+        code: codeStr,
+        gemsAmount,
+        agentId: agent.id,
+        agentCode: agent.agentCode,
+        agentName: agent.name,
+        deductedFromAgent: deductFromAgent,
+        status: 'available',
+        createdByUid: actorUid,
+        createdAt: now,
+        expiresAt,
+        note: cleanNote || undefined,
+      };
+      this.data.gemCodesById![id] = record;
+      created.push(record);
+    }
+
+    this.appendAgentLedger(agent, {
+      kind: 'code_issued',
+      amount: deductFromAgent ? -totalCost : 0,
+      counterpartyUid: actorUid,
+      counterpartyName: this.data.users[actorUid]?.displayName || 'مدير النظام',
+      rechargeCode: created.length === 1 ? created[0].code : `${count} أكواد`,
+      note: cleanNote || `إصدار ${count} كود بقيمة ${gemsAmount.toLocaleString('en-US')} جوهرة لكل كود`,
+    });
+
+    this.pushNotification(agent.uid, {
+      type: 'system',
+      title: `تم إضافة ${count} كود شحن جديد بلوحة الوكيل`,
+      body: `قيمة كل كود: ${gemsAmount.toLocaleString('en-US')} جوهرة`,
+    });
+
+    this.pushAudit(
+      actorUid,
+      `إصدار ${count} كود جواهر`,
+      `${agent.name} (${agent.agentCode}) · ${gemsAmount}×${count}`
+    );
+    this.persistNow();
+    return { ok: true, codes: created, agent: { ...agent } };
+  }
+
+  adminCancelGemCode(
+    actorUid: string,
+    codeId: string
+  ): { ok: boolean; code?: GemRechargeCode; agent?: AgentProfile; error?: string } {
+    this.ensureGemsAgentsStores();
+    const record = this.data.gemCodesById![codeId];
+    if (!record) return { ok: false, error: 'الكود غير موجود.' };
+    if (record.status !== 'available') {
+      return { ok: false, error: 'يمكن إلغاء الأكواد المتاحة فقط.' };
+    }
+
+    record.status = 'cancelled';
+    record.cancelledAt = Date.now();
+
+    const agent = this.data.agentsById![record.agentId];
+    if (agent && record.deductedFromAgent) {
+      agent.gemsBalance += record.gemsAmount;
+      agent.updatedAt = Date.now();
+      this.appendAgentLedger(agent, {
+        kind: 'code_cancelled_refund',
+        amount: record.gemsAmount,
+        counterpartyUid: actorUid,
+        counterpartyName: this.data.users[actorUid]?.displayName || 'مدير النظام',
+        rechargeCode: record.code,
+        note: 'استرجاع رصيد كود شحن ملغى من المدير',
+      });
+    }
+
+    this.pushAudit(actorUid, 'إلغاء كود شحن جواهر', `${record.code} · ${record.agentName}`);
+    this.persistNow();
+    return { ok: true, code: { ...record }, agent: agent ? { ...agent } : undefined };
+  }
+
+  private getWalletSourceLabel(kind: string): string {
+    switch (kind) {
+      case 'gift_sent':
+        return 'هدايا مرسلة';
+      case 'gift_received':
+        return 'هدايا مستلمة';
+      case 'topup':
+        return 'شحن / تعبئة رصيد';
+      case 'daily_reward':
+        return 'مكافآت يومية ومهام';
+      case 'game_reward':
+        return 'مكافآت الألعاب';
+      case 'theme_purchase':
+        return 'شراء خلفيات غرف';
+      case 'vip_purchase':
+        return 'شراء باقات VIP';
+      case 'cosmetic_purchase':
+        return 'شراء عناصر المتجر';
+      case 'admin_adjust':
+        return 'تعديل مدير النظام';
+      case 'gem_code_redeem':
+        return 'شحن عبر كود وكيل';
+      case 'gem_agent_direct':
+        return 'شحن مباشر من وكيل';
+      case 'gem_transfer_sent':
+        return 'تحويل لمستخدم (عمولة 10%)';
+      case 'gem_transfer_received':
+        return 'استلام تحويل من مستخدم';
+      case 'gem_transfer_to_agent':
+        return 'تحويل إلى وكيل (بدون عمولة)';
+      case 'gem_purchase':
+        return 'مشتريات المتجر بالجواهر';
+      default:
+        return kind || 'حركة أخرى';
+    }
+  }
+
+  getAdminUserCurrencyAudit(targetUid: string): {
+    ok: boolean;
+    audit?: UserCurrencyAuditResponse;
+    error?: string;
+  } {
+    const user = this.data.users[targetUid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+
+    const txs = (this.data.walletTransactionsByUser[targetUid] ?? []).slice().sort(
+      (a, b) => b.createdAt - a.createdAt
+    );
+
+    const buildBreakdown = (currency: CurrencyType): UserCurrencySourceBreakdown => {
+      const relevant = txs.filter((t) => (t.currency || 'coins') === currency);
+      const map = new Map<string, CurrencySourceSummaryItem>();
+      let totalIn = 0;
+      let totalOut = 0;
+      for (const tx of relevant) {
+        const amt = Number(tx.amount) || 0;
+        if (amt >= 0) totalIn += amt;
+        else totalOut += Math.abs(amt);
+        const existing = map.get(tx.kind) ?? {
+          kind: tx.kind,
+          label: this.getWalletSourceLabel(tx.kind),
+          totalIn: 0,
+          totalOut: 0,
+          count: 0,
+        };
+        if (amt >= 0) existing.totalIn += amt;
+        else existing.totalOut += Math.abs(amt);
+        existing.count += 1;
+        map.set(tx.kind, existing);
+      }
+      const bySource = Array.from(map.values()).sort(
+        (a, b) => b.totalIn + b.totalOut - (a.totalIn + a.totalOut)
+      );
+      return {
+        currency,
+        balance:
+          currency === 'gems'
+            ? Math.max(0, Math.floor(Number(user.gems) || 0))
+            : Math.max(0, Math.floor(Number(user.coins) || 0)),
+        totalIn,
+        totalOut,
+        bySource,
+      };
+    };
+
+    return {
+      ok: true,
+      audit: {
+        user: this.decorateUser(user),
+        coinsSummary: buildBreakdown('coins'),
+        gemsSummary: buildBreakdown('gems'),
+        transactions: txs,
+      },
     };
   }
 }

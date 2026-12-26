@@ -264,7 +264,7 @@ export function canPerformRoomAction(
   if (room.hostId === actorUid) return true;
   const member = room.members?.find((m) => m.uid === actorUid);
   if (!member) return false;
-  if (member.role === 'owner') return true;
+  if (member.role === 'owner' || member.role === 'co_owner') return true;
   if (member.role === 'moderator') {
     return member.permissions.includes(permission);
   }
