@@ -37,6 +37,11 @@ import type {
   UserCurrencyAuditResponse,
   UserProfile,
   VoiceRoom,
+  VotingMatch,
+  VotingMatchOutcome,
+  VotingMatchStatus,
+  VotingMatchWithMyVote,
+  MatchVote,
   WalletTransaction,
 } from '../types';
 
@@ -409,7 +414,16 @@ export function sendDirectMessageApi(
 
 export function submitReportApi(
   uid: string,
-  payload: { targetType: 'user' | 'room' | 'message'; targetId: string; targetLabel?: string; roomId?: string; reason: string }
+  payload: {
+    targetType: import('../types').ModerationReportTargetType;
+    targetId: string;
+    targetUid?: string;
+    targetName?: string;
+    targetLabel?: string;
+    roomId?: string;
+    reason: string;
+    evidence?: Partial<import('../types').ReportEvidence>;
+  }
 ) {
   return apiFetch<{ ok: true; report: ModerationReport }>('/api/reports', uid, {
     method: 'POST',
@@ -494,7 +508,12 @@ export function matchmakeOnlineGameApi(
   gameType: RoomGameType,
   mode: 'matchmake' | 'create_public' = 'matchmake',
   maxPlayers?: 2 | 4,
-  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  matchConfig?: {
+    matchMode?: DominoMatchMode;
+    targetPoints?: number;
+    stakeCurrency?: 'coins' | 'gems';
+    entryFee?: number;
+  }
 ) {
   return apiFetch<{ ok: true; matched: boolean; game: RoomGameState }>(
     '/api/online-games/matchmake',
@@ -537,9 +556,14 @@ export function challengeFriendGameApi(
   gameType: RoomGameType,
   friendUid: string,
   maxPlayers?: 2 | 4,
-  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  matchConfig?: {
+    matchMode?: DominoMatchMode;
+    targetPoints?: number;
+    stakeCurrency?: CurrencyType;
+    entryFee?: number;
+  }
 ) {
-  return apiFetch<{ ok: true; invite: OnlineGameInvite; game: RoomGameState }>(
+  return apiFetch<{ ok: true; invite: OnlineGameInvite; game: RoomGameState; user?: UserProfile }>(
     '/api/online-games/challenge',
     uid,
     {
@@ -677,6 +701,37 @@ export function fetchAdminActivityLogsApi(
   const qs = params.toString();
   return apiFetch<{ ok: true; logs: import('../types').MemberActivityEntry[] }>(
     `/api/admin/activity-logs${qs ? `?${qs}` : ''}`,
+    uid,
+    {
+      headers: { 'x-admin-token': adminToken },
+    }
+  );
+}
+
+export interface AdminReportDetailsResponse {
+  ok: true;
+  report: ModerationReport;
+  targetUser: UserProfile | null;
+  targetUserPosts: import('../types').FeedPost[];
+  targetUserRooms: Array<{
+    id: string;
+    title: string;
+    coverImage?: string;
+    description?: string;
+    status: string;
+    listenerCount: number;
+  }>;
+  recentRoomMessages: import('../types').RoomMessage[];
+  recentDirectMessages: import('../types').DirectMessage[];
+}
+
+export function fetchAdminReportDetailsApi(
+  uid: string,
+  adminToken: string,
+  reportId: string
+) {
+  return apiFetch<AdminReportDetailsResponse>(
+    `/api/admin/reports/${encodeURIComponent(reportId)}/details`,
     uid,
     {
       headers: { 'x-admin-token': adminToken },
@@ -1505,6 +1560,102 @@ export function fetchAdminUserCurrencyAuditApi(
   targetUid: string
 ): Promise<{ ok: true; audit: UserCurrencyAuditResponse }> {
   return apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}/currency-audit`, uid, {
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+/* ==================== REAL MATCH VOTING (GEMS ONLY) ==================== */
+
+export interface MatchVotingSnapshot {
+  ok: true;
+  matches: VotingMatchWithMyVote[];
+  myVotes: MatchVote[];
+  lastMatchSyncAt: number;
+}
+
+export function fetchMatchVotingApi(uid: string): Promise<MatchVotingSnapshot> {
+  return apiFetch<MatchVotingSnapshot>('/api/match-voting/matches', uid);
+}
+
+export function placeMatchVoteApi(
+  uid: string,
+  matchId: string,
+  choice: VotingMatchOutcome,
+  amount: number
+): Promise<{
+  ok: true;
+  match: VotingMatchWithMyVote;
+  vote: MatchVote;
+  user?: UserProfile;
+}> {
+  return apiFetch('/api/match-voting/vote', uid, {
+    method: 'POST',
+    body: JSON.stringify({ matchId, choice, amount }),
+  });
+}
+
+export function syncAdminMatchVotingApi(
+  uid: string,
+  adminToken: string
+): Promise<
+  MatchVotingSnapshot & {
+    sourceOk: boolean;
+    added: number;
+    updated: number;
+    settledCount: number;
+  }
+> {
+  return apiFetch('/api/admin/match-voting/sync', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function upsertAdminVotingMatchApi(
+  uid: string,
+  adminToken: string,
+  payload: {
+    id?: string;
+    leagueName: string;
+    homeTeam: string;
+    awayTeam: string;
+    homeLogo?: string;
+    awayLogo?: string;
+    kickoffAt: number;
+    status?: VotingMatchStatus;
+    scoreHome?: number;
+    scoreAway?: number;
+  }
+): Promise<MatchVotingSnapshot & { match: VotingMatch }> {
+  return apiFetch('/api/admin/match-voting/matches', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function settleAdminVotingMatchApi(
+  uid: string,
+  adminToken: string,
+  matchId: string,
+  decision: VotingMatchOutcome | 'cancelled',
+  scoreHome?: number,
+  scoreAway?: number
+): Promise<MatchVotingSnapshot & { match: VotingMatch }> {
+  return apiFetch(`/api/admin/match-voting/matches/${encodeURIComponent(matchId)}/settle`, uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify({ decision, scoreHome, scoreAway }),
+  });
+}
+
+export function deleteAdminVotingMatchApi(
+  uid: string,
+  adminToken: string,
+  matchId: string
+): Promise<MatchVotingSnapshot> {
+  return apiFetch(`/api/admin/match-voting/matches/${encodeURIComponent(matchId)}`, uid, {
+    method: 'DELETE',
     headers: { 'x-admin-token': adminToken },
   });
 }

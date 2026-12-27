@@ -132,12 +132,13 @@ export function StoreView({
         return;
       }
 
-      const res = await onPurchaseCosmetic(item.id, payWith);
+      const itemCurrency: CurrencyType = item.currency === 'gems' ? 'gems' : 'coins';
+      const res = await onPurchaseCosmetic(item.id, itemCurrency);
       if (!res.ok) {
         setStatusMsg(res.error || 'تعذر إتمام الشراء.');
         return;
       }
-      if (payWith === 'gems') {
+      if (itemCurrency === 'gems') {
         const remGems = typeof res.remainingGems === 'number' ? res.remainingGems : Math.max(0, myGems - item.price);
         setStatusMsg(
           isUnlimited
@@ -152,7 +153,7 @@ export function StoreView({
         setStatusMsg(
           isUnlimited
             ? `تم الحصول على "${item.name}" · الرصيد: ∞ بلا حدود`
-            : `تم شراء "${item.name}" · تم خصم ${(res.deductedAmount ?? item.price).toLocaleString('en-US')} عملة · المتبقي: ${remCoins.toLocaleString('en-US')} عملة`
+            : `تم شراء "${item.name}" · تم خصم ${(res.deductedAmount ?? item.price).toLocaleString('en-US')} ذهب · المتبقي: ${remCoins.toLocaleString('en-US')} ذهب`
         );
       }
     } finally {
@@ -164,15 +165,17 @@ export function StoreView({
     const owned = isUnlimited || ownedCosmeticSet.has(item.id);
     const equippable = item.category !== 'sticker_pack';
     const isEquipped = equippable && getEquippedForCategory(item.category) === item.id;
-    const activeBalance = payWith === 'gems' ? myGems : currentUser.coins;
+    const itemCurrency: CurrencyType = item.currency === 'gems' ? 'gems' : 'coins';
+    const activeBalance = itemCurrency === 'gems' ? myGems : currentUser.coins;
     const canAfford = isUnlimited || owned || activeBalance >= item.price;
     const remainingAfter = Math.max(0, activeBalance - item.price);
 
     return (
       <div className="mt-2.5 flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2 text-[10.5px]">
-          <span className={`font-mono-num font-bold ${payWith === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
-            {item.price.toLocaleString('en-US')} {payWith === 'gems' ? 'جوهرة' : 'عملة'}
+          <span className={`inline-flex items-center gap-1 font-mono-num font-bold ${itemCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
+            {itemCurrency === 'gems' ? <Gem className="h-3 w-3" /> : <Coins className="h-3 w-3" />}
+            {item.price.toLocaleString('en-US')} {itemCurrency === 'gems' ? 'جوهرة' : 'ذهب'}
           </span>
           {!owned && !isUnlimited && (
             <span className={`font-mono-num truncate text-[10px] ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
@@ -250,7 +253,7 @@ export function StoreView({
               </button>
             </div>
             <span className="text-[10px] text-slate-300/80" data-testid="store-coins-balance">
-              الدفع بـ {payWith === 'gems' ? 'الجواهر' : 'العملات'}
+              الدفع بـ {payWith === 'gems' ? 'الجواهر' : 'الذهب'}
             </span>
           </div>
         </div>
@@ -329,12 +332,12 @@ export function StoreView({
                         </span>
                       </div>
                       <p className="text-xs font-bold text-amber-300">
-                        <span className="font-mono-num">{pkg.priceCoins.toLocaleString('en-US')}</span> عملة
+                        <span className="font-mono-num">{pkg.priceCoins.toLocaleString('en-US')}</span> ذهب
                       </p>
                       {!isOwned && !isUnlimited && (
                         <p className={`text-[10px] font-mono-num ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
                           {canAfford
-                            ? `المتبقي بعد التفعيل: ${remainingAfter.toLocaleString('en-US')} عملة`
+                            ? `المتبقي بعد التفعيل: ${remainingAfter.toLocaleString('en-US')} ذهب`
                             : 'الرصيد غير كافٍ للتفعيل'}
                         </p>
                       )}
@@ -361,7 +364,7 @@ export function StoreView({
                       setStatusMsg(
                         isUnlimited
                           ? `تم تفعيل ${pkg.name} لحسابك! الرصيد: ∞ بلا حدود`
-                          : `تم تفعيل ${pkg.name} · المتبقي: ${remValue.toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'عملة'}`
+                          : `تم تفعيل ${pkg.name} · المتبقي: ${remValue.toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'ذهب'}`
                       );
                     }}
                     className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-extrabold disabled:opacity-55 ${
@@ -447,7 +450,12 @@ export function StoreView({
       {subTab === 'badges' && (
         <div className="grid grid-cols-2 gap-3" data-testid="store-badges-grid">
           {liveBadges.map((item) => (
-            <div key={item.id} className="studio-card flex flex-col justify-between rounded-2xl p-3">
+            <div key={item.id} className="studio-card relative flex flex-col justify-between rounded-2xl p-3">
+              {(item.isAnimated || item.badgeAnimation) && (
+                <span className="absolute top-2 left-2 z-20 rounded-md border border-teal-300/45 bg-teal-500/20 px-1.5 py-0.5 text-[9px] font-black text-teal-200 backdrop-blur-xs">
+                  متحرك ✨
+                </span>
+              )}
               <div>
                 <div className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#12062a] px-2.5 py-3">
                   <UserVerifyBadge badgeId={item.id} size="md" />
@@ -603,7 +611,8 @@ export function StoreView({
         <div className="grid grid-cols-2 gap-3" data-testid="store-themes-grid">
           {liveThemes.map((theme) => {
             const isOwned = theme.price === 0 || isRoyalVip || ownedThemeSet.has(theme.id);
-            const activeBalance = payWith === 'gems' ? myGems : currentUser.coins;
+            const themeCurrency: CurrencyType = theme.currency === 'gems' ? 'gems' : 'coins';
+            const activeBalance = themeCurrency === 'gems' ? myGems : currentUser.coins;
             const canAfford = isUnlimited || isOwned || activeBalance >= theme.price;
             return (
               <div
@@ -623,10 +632,10 @@ export function StoreView({
                       متحرك ✨
                     </span>
                   )}
-                  <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                    <Palette className="h-3 w-3" />
+                  <span className={`absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-bold ${themeCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
+                    {themeCurrency === 'gems' ? <Gem className="h-3 w-3" /> : <Coins className="h-3 w-3" />}
                     <span className="font-mono-num">
-                      {theme.price === 0 ? 'مجاني' : theme.price.toLocaleString('en-US')}
+                      {theme.price === 0 ? 'مجاني' : `${theme.price.toLocaleString('en-US')} ${themeCurrency === 'gems' ? 'جوهرة' : 'ذهب'}`}
                     </span>
                   </span>
                 </div>
@@ -634,7 +643,7 @@ export function StoreView({
                 {!isOwned && !isUnlimited && (
                   <p className={`px-1 text-[10px] font-mono-num ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
                     {canAfford
-                      ? `المتبقي بعد الشراء: ${(currentUser.coins - theme.price).toLocaleString('en-US')}`
+                      ? `المتبقي بعد الشراء: ${(activeBalance - theme.price).toLocaleString('en-US')} ${themeCurrency === 'gems' ? 'جوهرة' : 'ذهب'}`
                       : 'الرصيد غير كافٍ'}
                   </p>
                 )}
@@ -642,13 +651,13 @@ export function StoreView({
                   type="button"
                   disabled={isOwned || (!canAfford && !isUnlimited)}
                   onClick={async () => {
-                    const res = await onPurchaseTheme(theme.id, payWith);
+                    const res = await onPurchaseTheme(theme.id, themeCurrency);
                     if (!res.ok) {
                       setStatusMsg(res.error || 'تعذر شراء الخلفية.');
                       return;
                     }
                     const remValue =
-                      payWith === 'gems'
+                      themeCurrency === 'gems'
                         ? typeof res.remainingGems === 'number'
                           ? res.remainingGems
                           : Math.max(0, myGems - theme.price)
@@ -658,7 +667,7 @@ export function StoreView({
                     setStatusMsg(
                       isUnlimited
                         ? `تم امتلاك خلفية "${theme.name}" · الرصيد: ∞ بلا حدود`
-                        : `تم امتلاك "${theme.name}" · تم خصم ${(res.deductedAmount ?? theme.price).toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'عملة'} · المتبقي: ${remValue.toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'عملة'}`
+                        : `تم امتلاك "${theme.name}" · تم خصم ${(res.deductedAmount ?? theme.price).toLocaleString('en-US')} ${themeCurrency === 'gems' ? 'جوهرة' : 'ذهب'} · المتبقي: ${remValue.toLocaleString('en-US')} ${themeCurrency === 'gems' ? 'جوهرة' : 'ذهب'}`
                     );
                   }}
                   className={`mt-2 min-h-[34px] w-full rounded-xl text-[11px] font-extrabold disabled:opacity-50 ${

@@ -7,6 +7,7 @@ import {
   Coins,
   Crown,
   Film,
+  Gem,
   Gift,
   Send,
   Sparkles,
@@ -37,6 +38,7 @@ interface GiftDrawerModalProps {
   onClose: () => void;
   currentUserUid: string;
   currentUserCoins: number;
+  currentUserGems?: number;
   currentUserHasUnlimitedCoins?: boolean;
   speakers: RoomSeat[];
   listeners?: UserProfile[];
@@ -83,6 +85,7 @@ export function GiftDrawerModal({
   onClose,
   currentUserUid,
   currentUserCoins,
+  currentUserGems = 0,
   currentUserHasUnlimitedCoins = false,
   speakers,
   listeners = [],
@@ -256,14 +259,19 @@ export function GiftDrawerModal({
   const selectedFrame =
     frameCatalog.find((f) => f.id === selectedFrameId) ?? frameCatalog[0] ?? null;
 
+  const giftCurrency = !isFrameMode && selectedGift.currency === 'gems' ? 'gems' : 'coins';
+  const currencyLabel = giftCurrency === 'gems' ? 'جوهرة' : 'ذهب';
+  const activeBalance = giftCurrency === 'gems' ? currentUserGems : currentUserCoins;
   const multiplierCount = isAllSpeakers ? occupiedSpeakers.length : 1;
   const totalCost = isFrameMode
     ? (selectedFrame?.price ?? 0) * multiplierCount
     : selectedGift.price * quantity * multiplierCount;
-  const canAfford = currentUserHasUnlimitedCoins || currentUserCoins >= totalCost;
-  const remainingAfterSend = currentUserHasUnlimitedCoins
-    ? null
-    : Math.max(0, currentUserCoins - totalCost);
+  const canAfford =
+    (giftCurrency === 'coins' && currentUserHasUnlimitedCoins) || activeBalance >= totalCost;
+  const remainingAfterSend =
+    giftCurrency === 'coins' && currentUserHasUnlimitedCoins
+      ? null
+      : Math.max(0, activeBalance - totalCost);
   const resolvedConfig = resolveGiftConfig(selectedGift, quantity);
 
   const handleConfirm = async () => {
@@ -279,7 +287,7 @@ export function GiftDrawerModal({
     }
     if (!canAfford) {
       setErrorMsg(
-        `رصيدك غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, currentUserCoins).toLocaleString('en-US')} عملة.`
+        `رصيدك غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} ${currencyLabel} والمتاح ${Math.max(0, activeBalance).toLocaleString('en-US')} ${currencyLabel}.`
       );
       return;
     }
@@ -668,8 +676,16 @@ export function GiftDrawerModal({
                             <span className="w-full truncate text-[10.5px] font-bold leading-tight text-slate-100">
                               {gift.name}
                             </span>
-                            <span className="mt-0.5 inline-flex items-center gap-0.5 font-mono-num text-[10px] font-extrabold leading-none text-amber-300 tabular-nums">
-                              <Coins className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+                            <span
+                              className={`mt-0.5 inline-flex items-center gap-0.5 font-mono-num text-[10px] font-extrabold leading-none tabular-nums ${
+                                gift.currency === 'gems' ? 'text-teal-300' : 'text-amber-300'
+                              }`}
+                            >
+                              {gift.currency === 'gems' ? (
+                                <Gem className="h-2.5 w-2.5 text-teal-300" aria-hidden="true" />
+                              ) : (
+                                <Coins className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+                              )}
                               {gift.price.toLocaleString('en-US')}
                             </span>
                           </div>
@@ -762,7 +778,7 @@ export function GiftDrawerModal({
         {/* Equal 3-way split note (no deduction breakdown preview) */}
         <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-amber-300/15 bg-[#150a2c]/85 px-2.5 py-1.5 text-[10px]">
           <span className="truncate text-slate-300">
-            تقسيم متساوٍ ÷3: المستلم · صاحب الغرفة · الإدارة
+            تقسيم متساوٍ ÷3 بنفس العملة ({currencyLabel}): المستلم · صاحب الغرفة · الإدارة
           </span>
           {!canAfford && (
             <span
@@ -804,7 +820,7 @@ export function GiftDrawerModal({
                   : 'إرسال الهدية'}
             </span>
             <span className="font-mono-num text-[11px] opacity-85">
-              ({totalCost.toLocaleString('en-US')})
+              ({totalCost.toLocaleString('en-US')} {currencyLabel})
             </span>
           </button>
 

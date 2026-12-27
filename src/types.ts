@@ -54,6 +54,10 @@ export interface UserProfile {
   isDemoAccount?: boolean;
   email?: string;
   isBanned?: boolean;
+  banReason?: string;
+  banExpiresAt?: number | null;
+  bannedAt?: number;
+  bannedByName?: string;
   ownedThemes?: string[];
   ownedCosmetics?: string[];
   equippedAvatarFrame?: string;
@@ -257,6 +261,7 @@ export interface GiftItem {
   name: string;
   subtitle: string;
   price: number;
+  currency?: CurrencyType;
   tier: GiftTier;
   accentHex: string;
   displayMode?: GiftDisplayMode;
@@ -282,6 +287,7 @@ export interface GiftEvent {
   gift: GiftItem;
   quantity: number;
   totalCoins: number;
+  currency?: CurrencyType;
   createdAt: number;
 }
 
@@ -304,6 +310,7 @@ export interface RoomThemeItem {
   name: string;
   category: 'gallery' | 'premium' | 'customize';
   price: number;
+  currency?: CurrencyType;
   gradientCss: string;
   imageUrl?: string;
   accentHex: string;
@@ -349,6 +356,7 @@ export interface CosmeticItem {
   name: string;
   description: string;
   price: number;
+  currency?: CurrencyType;
   accentHex: string;
   ringCss?: string;
   glowCss?: string;
@@ -361,6 +369,7 @@ export interface CosmeticItem {
   badgeBg?: string;
   badgeImageUrl?: string;
   badgeKind?: 'check' | 'crown' | 'diamond' | 'shield' | 'flame' | 'star';
+  badgeAnimation?: 'pulse_ring' | 'shimmer' | 'rainbow' | 'sparkle';
   bubbleBg?: string;
   bubbleBorder?: string;
   bubbleShadow?: string;
@@ -425,7 +434,11 @@ export type WalletTxKind =
   | 'gem_transfer_sent'
   | 'gem_transfer_received'
   | 'gem_transfer_to_agent'
-  | 'gem_purchase';
+  | 'gem_purchase'
+  | 'game_commission'
+  | 'match_vote_stake'
+  | 'match_vote_payout'
+  | 'match_vote_refund';
 
 export interface WalletTransaction {
   id: string;
@@ -526,15 +539,58 @@ export interface AppNotification {
   createdAt: number;
 }
 
+export type ModerationReportTargetType =
+  | 'user'
+  | 'room'
+  | 'message'
+  | 'dm_message'
+  | 'room_image'
+  | 'room_cover'
+  | 'post'
+  | 'reel'
+  | 'comment';
+
+export interface ReportContextMessage {
+  id: string;
+  senderUid?: string;
+  senderName: string;
+  text: string;
+  imageUrl?: string;
+  stickerUrl?: string;
+  createdAt: number;
+  isReported?: boolean;
+}
+
+export interface ReportEvidence {
+  reportedText?: string;
+  mediaUrl?: string;
+  mediaKind?: 'image' | 'video' | 'reel' | 'sticker';
+  caption?: string;
+  parentPostId?: string;
+  commentId?: string;
+  messageId?: string;
+  roomTitle?: string;
+  roomCoverUrl?: string;
+  roomDescription?: string;
+  contextMessages?: ReportContextMessage[];
+  capturedAt: number;
+}
+
 export interface ModerationReport {
   id: string;
   reporterId: string;
   reporterName: string;
-  targetType: 'user' | 'room' | 'message';
+  targetType: ModerationReportTargetType;
   targetId: string;
+  targetUid?: string;
+  targetName?: string;
   targetLabel?: string;
   roomId?: string;
   reason: string;
+  evidence?: ReportEvidence;
+  adminNote?: string;
+  resolvedAt?: number;
+  resolvedByName?: string;
   status: 'open' | 'resolved' | 'dismissed';
   createdAt: number;
 }
@@ -586,13 +642,17 @@ export interface MatchPlayerOutcome {
   result: 'winner' | 'loser' | 'draw';
   rank?: number;
   coinsDelta: number;
+  currency?: CurrencyType;
   message: string;
 }
 
 export interface MatchSummaryResult {
   prizePoolCoins: number;
+  commissionAmount?: number;
+  netPrizePool?: number;
   winnerCoins: number;
   loserCoins: number;
+  currency?: CurrencyType;
   winnerMessage: string;
   loserMessage: string;
   reasonText?: string;
@@ -612,6 +672,7 @@ export interface RoomGameState {
   matchMode?: DominoMatchMode;
   targetPoints?: number;
   entryFee?: number;
+  stakeCurrency?: CurrencyType;
   status: 'waiting' | 'playing' | 'finished';
   hostUid: string;
   players: RoomGamePlayer[];
@@ -838,6 +899,7 @@ export interface UserProgressState {
   dailyClaimedIds: string[];
   totals: Record<string, number>;
   achievementsClaimedIds: string[];
+  achievementTiersClaimed?: Record<string, number>;
 }
 
 export interface DailyTaskStatus {
@@ -861,6 +923,8 @@ export interface AchievementStatus {
   tier: 'bronze' | 'silver' | 'gold' | 'royal';
   current: number;
   target: number;
+  stage?: number;
+  nextTarget?: number;
   rewardCoins: number;
   rewardXp: number;
   completed: boolean;
@@ -1061,6 +1125,55 @@ export interface MemberActivityEntry {
   roomTitle?: string;
   meta?: Record<string, string | number | boolean>;
   createdAt: number;
+}
+
+export type VotingMatchStatus = 'upcoming' | 'live' | 'finished' | 'cancelled';
+export type VotingMatchOutcome = 'home' | 'draw' | 'away';
+
+export interface VotingMatch {
+  id: string;
+  source: 'auto' | 'manual';
+  externalId?: string;
+  leagueSlug?: string;
+  leagueName: string;
+  homeTeam: string;
+  homeLogo?: string;
+  awayTeam: string;
+  awayLogo?: string;
+  kickoffAt: number;
+  status: VotingMatchStatus;
+  scoreHome?: number;
+  scoreAway?: number;
+  result?: VotingMatchOutcome;
+  manualOverride?: boolean;
+  poolHomeGems: number;
+  poolDrawGems: number;
+  poolAwayGems: number;
+  totalPoolGems: number;
+  votersCount: number;
+  settledAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MatchVoteStatus = 'pending' | 'won' | 'lost' | 'refunded';
+
+export interface MatchVote {
+  id: string;
+  matchId: string;
+  uid: string;
+  displayName: string;
+  choice: VotingMatchOutcome;
+  amountGems: number;
+  status: MatchVoteStatus;
+  payoutGems: number;
+  createdAt: number;
+  updatedAt: number;
+  settledAt?: number;
+}
+
+export interface VotingMatchWithMyVote extends VotingMatch {
+  myVote: MatchVote | null;
 }
 
 

@@ -55,7 +55,7 @@ export function RoomThemeModal({
           ? res.remainingCoins
           : Math.max(0, userCoins - deducted);
       setSuccessMsg(
-        `تم شراء "${theme.name}" · تم خصم ${deducted.toLocaleString('en-US')} عملة · المتبقي: ${rem.toLocaleString('en-US')} عملة`
+        `تم شراء "${theme.name}" · تم خصم ${deducted.toLocaleString('en-US')} ذهب · المتبقي: ${rem.toLocaleString('en-US')} ذهب`
       );
     } else {
       setSuccessMsg(`تم تفعيل خلفية "${theme.name}" بنجاح`);

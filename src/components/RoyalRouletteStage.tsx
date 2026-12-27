@@ -680,7 +680,7 @@ export function RoyalRouletteStage({
             </p>
             {isElim4 && (event.winnerPrize ?? event.prizePool) > 0 && (
               <p className="mt-0.5 text-[10px] font-bold text-emerald-300">
-                الجائزة {(event.winnerPrize ?? event.prizePool).toLocaleString()} عملة
+                الجائزة {(event.winnerPrize ?? event.prizePool).toLocaleString()} ذهب
                 {event.fundingMode === 'entry_fee' && (event.hostFee ?? 0) > 0
                   ? ` · مدير الروم 5%: ${(event.hostFee ?? 0).toLocaleString()}`
                   : ''}

@@ -194,11 +194,14 @@ interface VoiceRoomStageProps {
   ) => void;
   onDeleteMessage: (msgId: string) => void;
   onSubmitReport: (payload: {
-    targetType: 'user' | 'room' | 'message';
+    targetType: import('../types').ModerationReportTargetType;
     targetId: string;
+    targetUid?: string;
+    targetName?: string;
     targetLabel?: string;
     roomId?: string;
     reason: string;
+    evidence?: Partial<import('../types').ReportEvidence>;
   }) => Promise<void>;
   onOpenGiftDrawer: (recipientUid?: string) => void;
   onSendFriendRequest: (user: UserProfile) => void;
@@ -450,9 +453,12 @@ export function VoiceRoomStage({
   const [showAnnouncementEdit, setShowAnnouncementEdit] = useState(false);
   const [announcementDraft, setAnnouncementDraft] = useState(room.announcement || '');
   const [reportModal, setReportModal] = useState<{
-    targetType: 'user' | 'room' | 'message';
+    targetType: import('../types').ModerationReportTargetType;
     targetId: string;
+    targetUid?: string;
+    targetName?: string;
     targetLabel: string;
+    evidence?: Partial<import('../types').ReportEvidence>;
   } | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [invitedUids, setInvitedUids] = useState<Record<string, boolean>>({});
@@ -2161,7 +2167,7 @@ export function VoiceRoomStage({
                         ? isDone
                           ? isFreeWheel
                             ? `الفائز: ${activeEvent.winnerName || 'لاعب'}`
-                            : `الفائز: ${activeEvent.winnerName || 'لاعب'} · ${(activeEvent.winnerPrize ?? activeEvent.prizePool).toLocaleString()} عملة`
+                            : `الفائز: ${activeEvent.winnerName || 'لاعب'} · ${(activeEvent.winnerPrize ?? activeEvent.prizePool).toLocaleString()} ذهب`
                           : isFreeWheel
                             ? `${activeEvent.participants.length} مشاركين · اضغط لإظهار العجلة`
                             : activeEvent.status === 'waiting'
@@ -2765,7 +2771,7 @@ export function VoiceRoomStage({
                         <span aria-hidden="true" className="text-[#f2d06b]/70">·</span>
                         <span className="font-mono-num font-bold text-white">
                           {giftInfo.coins.toLocaleString('en-US')}{' '}
-                          <span className="font-sans font-semibold text-amber-100/95">عملة</span>
+                          <span className="font-sans font-semibold text-amber-100/95">ذهب</span>
                         </span>
                       </>
                     )}
@@ -2881,9 +2887,19 @@ export function VoiceRoomStage({
                           type="button"
                           onClick={() =>
                             setReportModal({
-                              targetType: 'message',
+                              targetType: safeMsgImageUrl ? 'room_image' : 'message',
                               targetId: msg.id,
-                              targetLabel: `${msg.senderName}: ${msg.text.slice(0, 40)}`,
+                              targetUid: msg.senderId,
+                              targetName: msg.senderName,
+                              targetLabel: safeMsgImageUrl
+                                ? `صورة من ${msg.senderName} في الغرفة`
+                                : `${msg.senderName}: ${msg.text.slice(0, 40)}`,
+                              evidence: {
+                                reportedText: msg.text,
+                                mediaUrl: safeMsgImageUrl || undefined,
+                                mediaKind: safeMsgImageUrl ? 'image' : undefined,
+                                roomTitle: room.title,
+                              },
                             })
                           }
                           aria-label="إبلاغ عن رسالة"
@@ -4933,6 +4949,32 @@ export function VoiceRoomStage({
                   <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{room.description}</p>
                 )}
               </div>
+              {roomCoverUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRoomInfoModal(false);
+                    setReportModal({
+                      targetType: 'room_cover',
+                      targetId: room.id,
+                      targetUid: room.hostId,
+                      targetName: room.hostName,
+                      targetLabel: `صورة غلاف غرفة "${room.title}"`,
+                      evidence: {
+                        mediaUrl: roomCoverUrl,
+                        mediaKind: 'image',
+                        roomCoverUrl,
+                        roomTitle: room.title,
+                      },
+                    });
+                  }}
+                  title="الإبلاغ عن صورة الغلاف"
+                  aria-label="الإبلاغ عن صورة غلاف الغرفة"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+                >
+                  <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             {/* Level & Member Count */}

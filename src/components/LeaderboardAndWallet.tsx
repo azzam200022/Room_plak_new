@@ -84,7 +84,7 @@ export function LeaderboardView({ communityUsers, currentUser }: LeaderboardView
                 {isUserPrimaryOwner(entry) && <OwnerEmblem variant="icon" />}
               </div>
               <p className="mt-0.5 font-mono-num text-xs text-amber-400 font-semibold">
-                {entry.coins.toLocaleString('en-US')} عملة
+                {entry.coins.toLocaleString('en-US')} ذهب
               </p>
             </div>
             <Award
@@ -126,7 +126,7 @@ export function LeaderboardView({ communityUsers, currentUser }: LeaderboardView
                 </td>
                 <td className="px-5 py-3.5 font-mono-num text-slate-400">Lv.{entry.level}</td>
                 <td className="px-5 py-3.5 text-left font-mono-num font-semibold text-amber-400">
-                  {entry.coins.toLocaleString('en-US')} عملة
+                  {entry.coins.toLocaleString('en-US')} ذهب
                 </td>
               </tr>
             ))}
@@ -170,11 +170,11 @@ export function WalletView({
                 {formatUserCoins(currentUser, { withLabel: true })}
               </span>
               {!isUserPrimaryOwner(currentUser) && (
-                <span className="text-sm text-slate-400">عملة صَوتنا</span>
+                <span className="text-sm text-slate-400">ذهب صَوتنا</span>
               )}
             </div>
             <p className="mt-3 text-xs text-slate-400 leading-relaxed">
-              تُستخدم العملات لإرسال الهدايا داخل الغرف الصوتية ودعم المضيفين والأصدقاء، مع إمكانية جمع المكافأة اليومية.
+              يُستخدم الذهب لإرسال الهدايا داخل الغرف الصوتية ودعم المضيفين والأصدقاء، مع إمكانية جمع المكافأة اليومية.
             </p>
           </div>
 
@@ -190,7 +190,7 @@ export function WalletView({
               }`}
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
-              <span>{dailyClaimed ? 'تم استلام المكافأة اليومية' : 'استلم 300 عملة يومية مجاناً'}</span>
+              <span>{dailyClaimed ? 'تم استلام المكافأة اليومية' : 'استلم 300 ذهب يومية مجاناً'}</span>
             </button>
           </div>
         </div>
@@ -228,7 +228,7 @@ export function WalletView({
                 <h3 className="mt-3 text-sm font-bold text-white">{gift.name}</h3>
                 <p className="mt-0.5 text-xs text-slate-400">{gift.subtitle}</p>
                 <p className="mt-2.5 font-mono-num text-xs font-semibold text-amber-400">
-                  {GiftTierLabel(gift.tier)} · {gift.price.toLocaleString('en-US')} عملة
+                  {GiftTierLabel(gift.tier)} · {gift.price.toLocaleString('en-US')} ذهب
                 </p>
               </div>
 

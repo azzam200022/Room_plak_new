@@ -4121,9 +4121,18 @@ export function GamePlayArenaOverlay({
                     {!isDraw && winnerOutcome && myOutcome && myOutcome.uid !== winnerOutcome.uid && (
                       <p className="mt-0.5 text-[10.5px] font-semibold text-amber-300/85">
                         الفائز: {winnerOutcome.displayName} (+
-                        {winnerOutcome.coinsDelta.toLocaleString('en-US')} عملة)
+                        {winnerOutcome.coinsDelta.toLocaleString('en-US')}{' '}
+                        {game.matchResult?.currency === 'gems' ? 'جوهرة' : 'ذهب'}
+                        )
                       </p>
                     )}
+                    {typeof game.matchResult?.commissionAmount === 'number' &&
+                      game.matchResult.commissionAmount > 0 && (
+                        <p className="mt-0.5 text-[10px] font-semibold text-rose-200/85 tabular-nums">
+                          المجموع: {(game.matchResult.prizePoolCoins ?? 0).toLocaleString('en-US')} · رسوم الطاولة (10%): -{game.matchResult.commissionAmount.toLocaleString('en-US')} · صافي الفائز: {(game.matchResult.netPrizePool ?? 0).toLocaleString('en-US')}{' '}
+                          {game.matchResult.currency === 'gems' ? 'جوهرة' : 'ذهب'}
+                        </p>
+                      )}
                     {game.gameType === 'domino' && (
                       <div className="mt-2 space-y-2 text-right">
                         {/* Cumulative Match Scores & Remaining Pips */}

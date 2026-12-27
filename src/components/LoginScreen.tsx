@@ -246,7 +246,7 @@ export function LoginScreen({
               </span>
               <div>
                 <p className="text-sm font-bold text-white">حفظ الرصيد والترتيب والمقتنيات</p>
-                <p className="text-xs text-slate-400">عملاتك، هداياك، وأصدقاؤك محفوظون دائماً في حسابك</p>
+                <p className="text-xs text-slate-400">ذهبك، هداياك، وأصدقاؤك محفوظون دائماً في حسابك</p>
               </div>
             </div>
           </div>

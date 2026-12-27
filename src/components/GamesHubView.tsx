@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Eye,
+  Gem,
   Loader2,
   Play,
   Sparkles,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
@@ -22,6 +24,8 @@ import {
   type GameLaunchConfig,
   type HubGameMeta,
 } from './GameDetailsModal';
+import { MatchVotingView } from './MatchVotingView';
+import matchVotingIcon from '../assets/images/match_voting_icon_1798364514178.jpg';
 
 interface GamesHubOngoingRoomMatch {
   game: RoomGameState;
@@ -41,7 +45,12 @@ interface GamesHubViewProps {
   onMatchmake: (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      stakeCurrency?: 'coins' | 'gems';
+      entryFee?: number;
+    }
   ) => Promise<void>;
   onStartPractice: (
     gameType: RoomGameType,
@@ -52,12 +61,19 @@ interface GamesHubViewProps {
     gameType: RoomGameType,
     friendUid: string,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      stakeCurrency?: 'coins' | 'gems';
+      entryFee?: number;
+    }
   ) => Promise<void>;
   onJoinOnlineGame: (gameId: string) => Promise<void>;
   onOpenOnlineGame: (gameId: string) => void;
   onSpectateGame?: (gameId: string) => Promise<void> | void;
   onRespondInvite: (inviteId: string, decision: 'accepted' | 'declined') => Promise<void>;
+  onUserUpdated?: (user: UserProfile) => void;
+  matchVotingRefreshTick?: number;
 }
 
 const HUB_UI_ASSETS = {
@@ -163,9 +179,12 @@ export function GamesHubView({
   onOpenOnlineGame,
   onSpectateGame,
   onRespondInvite,
+  onUserUpdated,
+  matchVotingRefreshTick = 0,
 }: GamesHubViewProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedGameType, setSelectedGameType] = useState<RoomGameType | null>(null);
+  const [showMatchVoting, setShowMatchVoting] = useState(false);
   const [modalBusyAction, setModalBusyAction] = useState<'matchmake' | 'practice' | null>(null);
   const [challengeContext, setChallengeContext] = useState<{
     gameType: RoomGameType;
@@ -247,12 +266,48 @@ export function GamesHubView({
       data-testid="games-hub-view"
       dir="rtl"
     >
+      {/* Real Football Match Voting Banner (Gems Only · 0% House Fee) */}
+      <button
+        type="button"
+        data-testid="open-match-voting-card"
+        onClick={() => {
+          gameSoundFx.unlock();
+          gameSoundFx.playUiTap();
+          setShowMatchVoting(true);
+        }}
+        className="group relative flex w-full shrink-0 items-center justify-between gap-3 overflow-hidden rounded-[22px] border border-teal-300/45 bg-gradient-to-l from-[#103843] via-[#1c1042] to-[#2e1455] p-3 text-right shadow-[0_10px_28px_rgba(4,20,30,0.55)] transition-transform active:scale-[0.99]"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <img
+            src={matchVotingIcon}
+            alt="صوّت لفريقك المفضل"
+            className="h-14 w-14 shrink-0 rounded-2xl object-cover ring-2 ring-teal-300/45 shadow-lg transition-transform duration-200 group-hover:scale-105"
+            draggable={false}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Trophy className="h-4 w-4 shrink-0 text-amber-300" />
+              <h2 className="truncate font-display text-base font-black text-amber-200">
+                صوّت لفريقك المفضل
+              </h2>
+            </div>
+            <p className="mt-0.5 truncate text-[11px] font-bold text-teal-100/85">
+              مباريات حقيقية · شجّع فريقك واربح الجوائز
+            </p>
+          </div>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-teal-200/50 bg-teal-400/20 px-3 py-2 text-xs font-black text-teal-100">
+          <Gem className="h-3.5 w-3.5 text-teal-300" />
+          <span>ادخل</span>
+        </span>
+      </button>
+
       {/* Main 2x2 Royal Purple & Gold Games Grid filling the full phone screen between header and bottom nav */}
       <section
         aria-label="الألعاب المتاحة"
         className={`grid w-full grid-cols-2 grid-rows-2 gap-3 ${
           hasSecondarySections
-            ? 'min-h-[calc(100dvh-156px)] shrink-0 md:min-h-[680px]'
+            ? 'min-h-[calc(100dvh-230px)] shrink-0 md:min-h-[600px]'
             : 'min-h-0 flex-1'
         }`}
         data-testid="games-hub-grid-2x2"
@@ -640,13 +695,13 @@ export function GamesHubView({
           if (!selectedGame) return;
           setModalBusyAction('matchmake');
           try {
-            await onMatchmake(
-              selectedGame.type,
-              cfg.maxPlayers,
-              selectedGame.type === 'domino'
+            await onMatchmake(selectedGame.type, cfg.maxPlayers, {
+              ...(selectedGame.type === 'domino'
                 ? { matchMode: cfg.matchMode, targetPoints: cfg.targetPoints }
-                : undefined
-            );
+                : {}),
+              stakeCurrency: cfg.stakeCurrency,
+              entryFee: cfg.entryFee,
+            });
             setSelectedGameType(null);
           } finally {
             setModalBusyAction(null);
@@ -740,9 +795,13 @@ export function GamesHubView({
                             gameType,
                             friend.uid,
                             config.maxPlayers,
-                            gameType === 'domino'
-                              ? { matchMode: config.matchMode, targetPoints: config.targetPoints }
-                              : undefined
+                            {
+                              ...(gameType === 'domino'
+                                ? { matchMode: config.matchMode, targetPoints: config.targetPoints }
+                                : {}),
+                              stakeCurrency: config.stakeCurrency,
+                              entryFee: config.entryFee,
+                            }
                           );
                           setBusyKey(null);
                           setChallengeContext(null);
@@ -762,6 +821,15 @@ export function GamesHubView({
             </div>
           </div>
         </div>
+      )}
+
+      {showMatchVoting && (
+        <MatchVotingView
+          currentUser={currentUser}
+          onClose={() => setShowMatchVoting(false)}
+          onUserUpdated={onUserUpdated}
+          refreshSignal={matchVotingRefreshTick}
+        />
       )}
     </div>
   );

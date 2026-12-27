@@ -47,16 +47,31 @@ export function UserVerifyBadge({
     item.badgeKind === 'diamond' ||
     item.badgeKind === 'flame';
 
+  const isAnimated = Boolean(item.isAnimated || item.badgeAnimation);
+  const animKind = item.badgeAnimation;
+
   if (item.badgeImageUrl) {
     return (
-      <img
-        src={item.badgeImageUrl}
-        alt={item.name}
-        title={item.name}
-        className={`inline-block shrink-0 rounded-full object-contain drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)] ${
-          isRoyalBadge ? 'royal-crest-glow' : ''
-        } ${sizeClass} ${className}`}
-      />
+      <span className={`relative inline-flex shrink-0 items-center justify-center ${sizeClass} ${className}`}>
+        {isAnimated && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[2px] rounded-full opacity-80 animate-spin"
+            style={{
+              background: `conic-gradient(from 0deg, transparent, ${item.accentHex}, #ffffff, transparent)`,
+              animationDuration: '3.2s',
+            }}
+          />
+        )}
+        <img
+          src={item.badgeImageUrl}
+          alt={item.name}
+          title={item.name}
+          className={`relative z-[1] h-full w-full rounded-full object-contain drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)] ${
+            isRoyalBadge ? 'royal-crest-glow' : ''
+          }`}
+        />
+      </span>
     );
   }
 
@@ -64,17 +79,67 @@ export function UserVerifyBadge({
     <span
       title={item.name}
       aria-label={item.name}
-      className={`inline-flex shrink-0 items-center justify-center rounded-full ${
-        isRoyalBadge
-          ? 'royal-badge-sheen royal-crest-glow ring-1 ring-amber-200/55 shadow-[0_0_10px_rgba(251,191,36,0.48)]'
-          : 'shadow-[0_1px_6px_rgba(0,0,0,0.45)]'
-      } ${sizeClass} ${className}`}
-      style={{
-        background: item.badgeBg || item.accentHex,
-        color: item.badgeColor || '#ffffff',
-      }}
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full ${sizeClass} ${className}`}
     >
-      <Icon className={`${iconClass} stroke-[2.8]`} aria-hidden="true" />
+      {isAnimated && animKind === 'rainbow' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[2.5px] rounded-full animate-spin"
+          style={{
+            background: 'conic-gradient(from 0deg, #f43f5e, #f59e0b, #22c55e, #06b6d4, #8b5cf6, #ec4899, #f43f5e)',
+            animationDuration: '2.4s',
+          }}
+        />
+      )}
+      {isAnimated && animKind === 'pulse_ring' && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[2px] rounded-full animate-ping opacity-55"
+            style={{ backgroundColor: item.accentHex, animationDuration: '1.9s' }}
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[1.5px] rounded-full animate-spin opacity-90"
+            style={{
+              background: `conic-gradient(from 0deg, transparent 0deg, ${item.accentHex} 90deg, #fff 130deg, transparent 190deg)`,
+              animationDuration: '2.8s',
+            }}
+          />
+        </>
+      )}
+      {isAnimated && (animKind === 'shimmer' || (!animKind && isAnimated)) && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[2px] rounded-full animate-spin opacity-85"
+          style={{
+            background: `conic-gradient(from 0deg, transparent, ${item.accentHex}, #ffffff, transparent)`,
+            animationDuration: '2.6s',
+          }}
+        />
+      )}
+      {isAnimated && animKind === 'sparkle' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[2.5px] rounded-full animate-pulse opacity-85"
+          style={{
+            boxShadow: `0 0 10px ${item.accentHex}, 0 0 4px #ffffff`,
+          }}
+        />
+      )}
+      <span
+        className={`relative z-[1] inline-flex h-full w-full items-center justify-center rounded-full ${
+          isRoyalBadge || isAnimated
+            ? 'royal-badge-sheen royal-crest-glow ring-1 ring-amber-100/70 shadow-[0_0_10px_rgba(251,191,36,0.52)]'
+            : 'shadow-[0_1px_6px_rgba(0,0,0,0.45)]'
+        } ${animKind === 'sparkle' ? 'animate-pulse' : ''}`}
+        style={{
+          background: item.badgeBg || item.accentHex,
+          color: item.badgeColor || '#ffffff',
+        }}
+      >
+        <Icon className={`${iconClass} stroke-[2.8]`} aria-hidden="true" />
+      </span>
     </span>
   );
 }

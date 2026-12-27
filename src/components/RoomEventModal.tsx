@@ -340,7 +340,7 @@ export function RoomEventModal({
 
   const handleStartElim4Wheel = async () => {
     if (safeEntryFee < 10) {
-      setErrorMsg('الحد الأدنى لرسوم الدخول 10 عملات.');
+      setErrorMsg('الحد الأدنى لرسوم الدخول 10 ذهب.');
       return;
     }
     setBusy(true);

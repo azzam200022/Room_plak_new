@@ -368,7 +368,7 @@ export const INITIAL_MESSAGES_BY_ROOM: Record<string, RoomMessage[]> = {
       roomId: 'room_oud_night',
       senderId: 'host_noura',
       senderName: 'نورة القحطاني',
-      text: 'أرسلت عود شرقي (120 عملة) إلى طارق المنصور',
+      text: 'أرسلت عود شرقي (120 ذهب) إلى طارق المنصور',
       type: 'gift',
       giftId: 'oud',
       giftName: 'عود شرقي',

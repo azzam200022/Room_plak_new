@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Check,
   Crown,
+  Flag,
   Headphones,
   ImageOff,
   ImagePlus,
@@ -29,6 +30,7 @@ import {
   getChatWallpaperStyle,
 } from './CosmeticVisuals';
 import { OwnerEmblem } from './OwnerEmblem';
+import { ReportContentModal, type ReportTargetRequest } from './ReportContentModal';
 
 interface FriendChatViewProps {
   currentUser: UserProfile;
@@ -83,6 +85,8 @@ export function FriendChatView({
   const [showWallpaperPicker, setShowWallpaperPicker] = useState(false);
   const [busyWallpaperId, setBusyWallpaperId] = useState<string | null>(null);
   const [wallpaperError, setWallpaperError] = useState('');
+  const [reportTarget, setReportTarget] = useState<ReportTargetRequest | null>(null);
+  const [reportToast, setReportToast] = useState('');
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -432,9 +436,34 @@ export function FriendChatView({
                         )}
                       </span>
                     </button>
-                    <span className="shrink-0 text-[10px] tabular-nums text-[#e8d5a8]/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-                      {formatMessageTime(msg.createdAt)}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!isMe && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReportTarget({
+                              targetType: 'dm_message',
+                              targetId: msg.id,
+                              targetUid: msg.senderUid,
+                              targetName: friend.displayName,
+                              targetLabel: `رسالة خاصة من ${friend.displayName}`,
+                              evidence: {
+                                reportedText: msg.text,
+                                mediaUrl: msg.imageUrl,
+                                mediaKind: msg.imageUrl ? 'image' : undefined,
+                              },
+                            })
+                          }
+                          aria-label="الإبلاغ عن هذه الرسالة"
+                          className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/30 text-slate-300/75 hover:bg-rose-500/20 hover:text-rose-200"
+                        >
+                          <Flag className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                      <span className="text-[10px] tabular-nums text-[#e8d5a8]/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                        {formatMessageTime(msg.createdAt)}
+                      </span>
+                    </div>
                   </div>
 
                   {stickerOnly ? (
@@ -790,6 +819,22 @@ export function FriendChatView({
           </div>
         </div>
       )}
+
+      {reportToast && (
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[120] -translate-x-1/2 rounded-xl border border-amber-300/35 bg-[#240d49]/95 px-4 py-2 text-xs font-bold text-amber-100 shadow-2xl">
+          {reportToast}
+        </div>
+      )}
+
+      <ReportContentModal
+        reporterUid={currentUser.uid}
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+        onSubmitted={(msg) => {
+          setReportToast(msg);
+          window.setTimeout(() => setReportToast(''), 3000);
+        }}
+      />
     </div>
   );
 }

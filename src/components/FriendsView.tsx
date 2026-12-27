@@ -5,12 +5,10 @@ import {
   ChevronLeft,
   Clock,
   Eye,
-  EyeOff,
   Gamepad2,
   Headphones,
   Loader2,
   MessageSquare,
-  Radio,
   Search,
   User,
   UserPlus,
@@ -45,10 +43,6 @@ interface FriendsViewProps {
   onJoinRoom: (roomId: string) => void;
   onSpectateGame?: (gameId: string) => void;
   onVisitProfile?: (uid: string) => void;
-  onUpdateFriendPrivacy?: (patch: {
-    allowFriendRoomFollow?: boolean;
-    allowFriendGameSpectate?: boolean;
-  }) => void;
   onBlockUser?: (targetUid: string, targetName?: string) => void;
   onUnblockUser?: (targetUid: string, targetName?: string) => void;
 }
@@ -105,7 +99,6 @@ export function FriendsView({
   onJoinRoom,
   onSpectateGame,
   onVisitProfile,
-  onUpdateFriendPrivacy,
   onBlockUser,
   onUnblockUser,
 }: FriendsViewProps) {
@@ -122,8 +115,6 @@ export function FriendsView({
 
   const normalizedSearch = searchQuery.trim().replace(/^#/, '');
   const blockedUidSet = new Set(currentUser.blockedUids ?? []);
-  const allowRoomFollow = currentUser.allowFriendRoomFollow !== false;
-  const allowGameSpectate = currentUser.allowFriendGameSpectate !== false;
 
   useEffect(() => {
     if (subTab !== 'blocked') return;
@@ -352,61 +343,6 @@ export function FriendsView({
             المحظورون{blockedUidSet.size > 0 ? ` (${blockedUidSet.size})` : ''}
           </button>
         </div>
-
-        {/* Friend tracking & spectating privacy switches */}
-        {onUpdateFriendPrivacy && (
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allowRoomFollow}
-              data-testid="toggle-allow-room-follow"
-              onClick={() =>
-                onUpdateFriendPrivacy({ allowFriendRoomFollow: !allowRoomFollow })
-              }
-              className={`flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 text-[10.5px] font-bold transition-colors ${
-                allowRoomFollow
-                  ? 'border-amber-300/35 bg-amber-400/12 text-amber-100'
-                  : 'border-rose-400/35 bg-rose-500/12 text-rose-200'
-              }`}
-            >
-              <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                <Radio className="h-3 w-3 shrink-0" />
-                <span className="truncate">تتبع الغرفة</span>
-              </span>
-              <span className="shrink-0 text-[9.5px]">
-                {allowRoomFollow ? 'مسموح' : 'مخفي'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allowGameSpectate}
-              data-testid="toggle-allow-game-spectate"
-              onClick={() =>
-                onUpdateFriendPrivacy({ allowFriendGameSpectate: !allowGameSpectate })
-              }
-              className={`flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 text-[10.5px] font-bold transition-colors ${
-                allowGameSpectate
-                  ? 'border-sky-300/35 bg-sky-500/12 text-sky-100'
-                  : 'border-rose-400/35 bg-rose-500/12 text-rose-200'
-              }`}
-            >
-              <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                {allowGameSpectate ? (
-                  <Eye className="h-3 w-3 shrink-0" />
-                ) : (
-                  <EyeOff className="h-3 w-3 shrink-0" />
-                )}
-                <span className="truncate">مشاهدة اللعب</span>
-              </span>
-              <span className="shrink-0 text-[9.5px]">
-                {allowGameSpectate ? 'مسموح' : 'مغلق'}
-              </span>
-            </button>
-          </div>
-        )}
       </section>
 
       {/* Search Bar (shared cleanly for Friends & Discover, supports userCode ID) */}

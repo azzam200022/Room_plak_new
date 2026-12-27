@@ -10,6 +10,8 @@ import {
   Clapperboard,
   Coins,
   Film,
+  Flag,
+  Gem,
   Gift,
   Globe,
   Heart,
@@ -43,6 +45,7 @@ import {
   deleteFeedCommentApi,
   deleteFeedPostApi,
   deleteFeedStoryApi,
+  fetchSavedFeedPostsApi,
   sendFeedGiftApi,
   toggleFeedLikeApi,
   toggleSaveFeedPostApi,
@@ -51,6 +54,7 @@ import {
 } from '../services/apiClient';
 import { OwnerEmblem } from './OwnerEmblem';
 import { UserVerifyBadge } from './CosmeticVisuals';
+import { ReportContentModal, type ReportTargetRequest } from './ReportContentModal';
 import { formatUserCoins, hasUserUnlimitedCoins } from '../utils/ownerPrivileges';
 
 interface FeedFriendOption {
@@ -83,7 +87,7 @@ function getVisibilityMeta(vis?: FeedPostVisibility): {
   return { label: 'عام', Icon: Globe };
 }
 
-type FeedFilter = 'all' | 'image' | 'reel' | 'video';
+type FeedFilter = 'all' | 'image' | 'reel' | 'video' | 'saved';
 type ComposerTarget = 'image' | 'reel' | 'video' | 'story';
 
 function formatRelativeTime(timestamp: number): string {
@@ -109,6 +113,7 @@ function ReelSlide({
   onOpenGift,
   onEditPrivacy,
   onDeletePost,
+  onReportPost,
   onVisitProfile,
 }: {
   post: FeedPost;
@@ -122,6 +127,7 @@ function ReelSlide({
   onOpenGift: (post: FeedPost) => void;
   onEditPrivacy: (post: FeedPost) => void;
   onDeletePost: (post: FeedPost) => void;
+  onReportPost: (post: FeedPost) => void;
   onVisitProfile: (uid: string) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -254,6 +260,17 @@ function ReelSlide({
           </button>
         )}
 
+        {!isMine && (
+          <button
+            type="button"
+            onClick={() => onReportPost(post)}
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-rose-400/30 bg-black/45 text-rose-200 backdrop-blur-md"
+            aria-label="الإبلاغ عن الريلز"
+          >
+            <Flag className="h-4 w-4" />
+          </button>
+        )}
+
         {canDelete && (
           <button
             type="button"
@@ -319,6 +336,8 @@ export function SocialFeedView({
   onRefresh,
 }: SocialFeedViewProps) {
   const [filter, setFilter] = useState<FeedFilter>('all');
+  const [savedPosts, setSavedPosts] = useState<FeedPost[] | null>(null);
+  const [savedLoading, setSavedLoading] = useState(false);
   const [showComposer, setShowComposer] = useState(false);
   const [composerTarget, setComposerTarget] = useState<ComposerTarget>('image');
   // Staged file from studio: user must explicitly tap "نعم، إضافة" before it is confirmed
@@ -356,6 +375,7 @@ export function SocialFeedView({
 
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [storyProgress, setStoryProgress] = useState(0);
+  const [reportTarget, setReportTarget] = useState<ReportTargetRequest | null>(null);
 
   // Full-screen swipeable reels/videos viewer
   const [reelsViewerOpen, setReelsViewerOpen] = useState(false);
@@ -446,15 +466,40 @@ export function SocialFeedView({
     return () => window.clearInterval(timer);
   }, [activeStory, stories.length, giftTarget]);
 
+  const loadSavedPosts = useCallback(async () => {
+    setSavedLoading(true);
+    try {
+      const res = await fetchSavedFeedPostsApi(currentUser.uid);
+      setSavedPosts(res.posts);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'تعذر تحميل المنشورات المحفوظة');
+    } finally {
+      setSavedLoading(false);
+    }
+  }, [currentUser.uid, onShowToast]);
+
+  useEffect(() => {
+    if (filter === 'saved') {
+      void loadSavedPosts();
+    }
+  }, [filter, loadSavedPosts]);
+
   const filteredPosts = useMemo(() => {
     if (filter === 'all') return posts;
+    if (filter === 'saved') {
+      return savedPosts ?? posts.filter((p) => p.savedByMe);
+    }
     return posts.filter((p) => p.mediaKind === filter);
-  }, [posts, filter]);
+  }, [posts, filter, savedPosts]);
 
-  const activeCommentPost = useMemo(
-    () => (commentPostId ? posts.find((p) => p.id === commentPostId) ?? null : null),
-    [commentPostId, posts]
-  );
+  const activeCommentPost = useMemo(() => {
+    if (!commentPostId) return null;
+    return (
+      posts.find((p) => p.id === commentPostId) ??
+      savedPosts?.find((p) => p.id === commentPostId) ??
+      null
+    );
+  }, [commentPostId, posts, savedPosts]);
 
   const clearStagedMedia = useCallback(() => {
     setStagedFile(null);
@@ -584,6 +629,9 @@ export function SocialFeedView({
     try {
       const res = await toggleFeedLikeApi(currentUser.uid, post.id);
       onPostsChange((prev) => prev.map((p) => (p.id === post.id ? res.post : p)));
+      setSavedPosts((prev) =>
+        prev ? prev.map((p) => (p.id === post.id ? { ...res.post, savedByMe: p.savedByMe } : p)) : prev
+      );
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'تعذر تحديث الإعجاب');
     }
@@ -595,7 +643,18 @@ export function SocialFeedView({
       onPostsChange((prev) =>
         prev.map((p) => (p.id === post.id ? { ...p, savedByMe: res.saved } : p))
       );
-      onShowToast(res.saved ? 'تم حفظ المنشور في المحفوظات بملفك الشخصي' : 'تمت إزالة المنشور من المحفوظات');
+      setSavedPosts((prev) => {
+        if (!prev) return prev;
+        if (!res.saved) return prev.filter((p) => p.id !== post.id);
+        return prev.some((p) => p.id === post.id)
+          ? prev.map((p) => (p.id === post.id ? { ...p, savedByMe: true } : p))
+          : [{ ...post, savedByMe: true }, ...prev];
+      });
+      onShowToast(
+        res.saved
+          ? 'تم حفظ المنشور في المحفوظات بقسم اللحظات'
+          : 'تمت إزالة المنشور من المحفوظات'
+      );
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'تعذر تحديث الحفظ');
     }
@@ -620,6 +679,9 @@ export function SocialFeedView({
         allowedUids: privacyDraft === 'selected_friends' ? privacyAllowedDraft : undefined,
       });
       onPostsChange((prev) => prev.map((p) => (p.id === privacyEditPost.id ? res.post : p)));
+      setSavedPosts((prev) =>
+        prev ? prev.map((p) => (p.id === privacyEditPost.id ? res.post : p)) : prev
+      );
       setPrivacyEditPost(null);
       onShowToast('تم تحديث خصوصية المنشور');
     } catch (err) {
@@ -640,6 +702,7 @@ export function SocialFeedView({
     try {
       await deleteFeedPostApi(currentUser.uid, post.id);
       onPostsChange((prev) => prev.filter((p) => p.id !== post.id));
+      setSavedPosts((prev) => (prev ? prev.filter((p) => p.id !== post.id) : prev));
       if (activeReelId === post.id) {
         setActiveReelId(null);
       }
@@ -675,6 +738,9 @@ export function SocialFeedView({
     try {
       const res = await addFeedCommentApi(currentUser.uid, activeCommentPost.id, commentDraft.trim());
       onPostsChange((prev) => prev.map((p) => (p.id === activeCommentPost.id ? res.post : p)));
+      setSavedPosts((prev) =>
+        prev ? prev.map((p) => (p.id === activeCommentPost.id ? res.post : p)) : prev
+      );
       setCommentDraft('');
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'تعذر إرسال التعليق');
@@ -687,6 +753,7 @@ export function SocialFeedView({
     try {
       const res = await deleteFeedCommentApi(currentUser.uid, postId, commentId);
       onPostsChange((prev) => prev.map((p) => (p.id === postId ? res.post : p)));
+      setSavedPosts((prev) => (prev ? prev.map((p) => (p.id === postId ? res.post : p)) : prev));
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'تعذر حذف التعليق');
     }
@@ -729,15 +796,19 @@ export function SocialFeedView({
   };
 
   const selectedGift = availableGifts.find((g) => g.id === selectedGiftId) ?? availableGifts[0];
+  const selectedGiftCurrency = selectedGift?.currency === 'gems' ? 'gems' : 'coins';
   const selectedTotalCost = selectedGift ? selectedGift.price * selectedQty : 0;
   const canAffordSelected =
-    hasUserUnlimitedCoins(currentUser) || (Number(currentUser.coins) || 0) >= selectedTotalCost;
+    selectedGiftCurrency === 'gems'
+      ? Math.max(0, Math.floor(Number(currentUser.gems) || 0)) >= selectedTotalCost
+      : hasUserUnlimitedCoins(currentUser) || (Number(currentUser.coins) || 0) >= selectedTotalCost;
 
   const filterTabs: { id: FeedFilter; label: string; icon: typeof Sparkles }[] = [
     { id: 'all', label: 'الكل', icon: Sparkles },
     { id: 'image', label: 'صور', icon: ImageIcon },
     { id: 'reel', label: 'ريلز', icon: Clapperboard },
-    { id: 'video', label: 'فيديوهات', icon: Film },
+    { id: 'video', label: 'فيديو', icon: Film },
+    { id: 'saved', label: 'المحفوظات', icon: Bookmark },
   ];
 
   return (
@@ -819,7 +890,7 @@ export function SocialFeedView({
       </section>
 
       {/* Filter Tabs */}
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-amber-300/20 bg-[#180734]/80 p-1">
+      <div className="grid grid-cols-5 gap-1 rounded-2xl border border-amber-300/20 bg-[#180734]/80 p-1">
         {filterTabs.map(({ id, label, icon: Icon }) => {
           const active = filter === id;
           return (
@@ -836,7 +907,7 @@ export function SocialFeedView({
                   );
                 }
               }}
-              className={`flex min-h-[38px] items-center justify-center gap-1 rounded-xl px-2 text-xs font-extrabold transition-all ${
+              className={`flex min-h-[36px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-extrabold whitespace-nowrap transition-all ${
                 active
                   ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-500 text-[#2e1302] shadow'
                   : 'text-purple-100/80 hover:bg-white/5 hover:text-amber-100'
@@ -862,7 +933,12 @@ export function SocialFeedView({
       )}
 
       {/* Posts List */}
-      {loading && posts.length === 0 ? (
+      {filter === 'saved' && savedLoading && filteredPosts.length === 0 ? (
+        <div className="studio-panel flex flex-col items-center justify-center gap-3 rounded-2xl py-14 text-purple-100/80">
+          <Loader2 className="h-7 w-7 animate-spin text-amber-300" />
+          <p className="text-xs font-bold">جاري تحميل المحفوظات...</p>
+        </div>
+      ) : loading && posts.length === 0 && filter !== 'saved' ? (
         <div className="studio-panel flex flex-col items-center justify-center gap-3 rounded-2xl py-14 text-purple-100/80">
           <Loader2 className="h-7 w-7 animate-spin text-amber-300" />
           <p className="text-xs font-bold">جاري تحميل المنشورات...</p>
@@ -870,34 +946,55 @@ export function SocialFeedView({
       ) : filteredPosts.length === 0 ? (
         <div className="studio-panel flex flex-col items-center justify-center gap-3 rounded-2xl px-6 py-12 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-300/30 bg-amber-400/10 text-amber-300">
-            <Camera className="h-7 w-7" />
+            {filter === 'saved' ? (
+              <Bookmark className="h-7 w-7" />
+            ) : (
+              <Camera className="h-7 w-7" />
+            )}
           </div>
           <div className="space-y-1">
             <h2 className="text-sm font-black text-amber-100">
-              {filter === 'all' ? 'لا توجد منشورات حتى الآن' : 'لا يوجد محتوى في هذا القسم بعد'}
+              {filter === 'saved'
+                ? 'لا توجد منشورات محفوظة بعد'
+                : filter === 'all'
+                  ? 'لا توجد منشورات حتى الآن'
+                  : 'لا يوجد محتوى في هذا القسم بعد'}
             </h2>
             <p className="text-xs text-purple-200/75">
-              كن أول من يشارك صورة أو ريلز أو فيديو مع مجتمع صوتنا.
+              {filter === 'saved'
+                ? 'اضغط على أيقونة الحفظ على أي صورة أو ريلز أو فيديو لتظهر هنا.'
+                : 'كن أول من يشارك صورة أو ريلز أو فيديو مع مجتمع صوتنا.'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {filter === 'saved' ? (
             <button
               type="button"
-              onClick={() => openComposer('image')}
+              onClick={() => setFilter('all')}
               className="luxe-gold-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 text-xs font-black"
             >
-              <ImageIcon className="h-4 w-4" />
-              <span>نشر صورة</span>
+              <Sparkles className="h-4 w-4" />
+              <span>استكشف اللحظات</span>
             </button>
-            <button
-              type="button"
-              onClick={() => openComposer('reel')}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300/40 bg-purple-900/60 px-4 text-xs font-bold text-amber-100 transition-colors hover:bg-purple-800/70"
-            >
-              <Clapperboard className="h-4 w-4" />
-              <span>نشر ريلز</span>
-            </button>
-          </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => openComposer('image')}
+                className="luxe-gold-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 text-xs font-black"
+              >
+                <ImageIcon className="h-4 w-4" />
+                <span>نشر صورة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openComposer('reel')}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300/40 bg-purple-900/60 px-4 text-xs font-bold text-amber-100 transition-colors hover:bg-purple-800/70"
+              >
+                <Clapperboard className="h-4 w-4" />
+                <span>نشر ريلز</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -977,6 +1074,36 @@ export function SocialFeedView({
                         className="flex h-8 w-8 items-center justify-center rounded-full text-amber-200/80 transition-colors hover:bg-amber-400/15 hover:text-amber-200"
                       >
                         <Lock className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {!isMine && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReportTarget({
+                            targetType: post.mediaKind === 'reel' ? 'reel' : 'post',
+                            targetId: post.id,
+                            targetUid: post.authorUid,
+                            targetName: post.authorName,
+                            targetLabel:
+                              post.mediaKind === 'reel'
+                                ? `ريلز من ${post.authorName}`
+                                : `منشور من ${post.authorName}`,
+                            evidence: {
+                              mediaUrl: post.mediaUrl,
+                              mediaKind:
+                                post.mediaKind === 'reel' || post.mediaKind === 'video'
+                                  ? 'video'
+                                  : 'image',
+                              caption: post.caption,
+                            },
+                          })
+                        }
+                        aria-label="الإبلاغ عن المنشور"
+                        title="إبلاغ"
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-purple-200/70 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                      >
+                        <Flag className="h-3.5 w-3.5" />
                       </button>
                     )}
                     {canDelete && (
@@ -1188,6 +1315,20 @@ export function SocialFeedView({
                   }
                   onEditPrivacy={(p) => openPrivacyEditor(p)}
                   onDeletePost={(p) => handleDeletePost(p)}
+                  onReportPost={(p) =>
+                    setReportTarget({
+                      targetType: 'reel',
+                      targetId: p.id,
+                      targetUid: p.authorUid,
+                      targetName: p.authorName,
+                      targetLabel: `ريلز من ${p.authorName}`,
+                      evidence: {
+                        mediaUrl: p.mediaUrl,
+                        mediaKind: 'video',
+                        caption: p.caption,
+                      },
+                    })
+                  }
                   onVisitProfile={(uid) => {
                     setReelsViewerOpen(false);
                     onVisitProfile(uid);
@@ -1589,16 +1730,47 @@ export function SocialFeedView({
                               {formatRelativeTime(cmt.createdAt)}
                             </span>
                           </div>
-                          {canDel && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteComment(activeCommentPost.id, cmt.id)}
-                              className="text-purple-300/60 hover:text-rose-300"
-                              aria-label="حذف التعليق"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
+                          <div className="flex items-center gap-2">
+                            {cmt.authorUid !== currentUser.uid && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReportTarget({
+                                    targetType: 'comment',
+                                    targetId: cmt.id,
+                                    targetUid: cmt.authorUid,
+                                    targetName: cmt.authorName,
+                                    targetLabel: `تعليق من ${cmt.authorName}`,
+                                    evidence: {
+                                      reportedText: cmt.text,
+                                      parentPostId: activeCommentPost.id,
+                                      commentId: cmt.id,
+                                      mediaUrl: activeCommentPost.mediaUrl,
+                                      mediaKind:
+                                        activeCommentPost.mediaKind === 'reel' ||
+                                        activeCommentPost.mediaKind === 'video'
+                                          ? 'video'
+                                          : 'image',
+                                    },
+                                  })
+                                }
+                                className="text-purple-300/60 hover:text-rose-300"
+                                aria-label="الإبلاغ عن التعليق"
+                              >
+                                <Flag className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {canDel && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteComment(activeCommentPost.id, cmt.id)}
+                                className="text-purple-300/60 hover:text-rose-300"
+                                aria-label="حذف التعليق"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <p className="mt-1 text-xs leading-relaxed text-purple-50 break-words">
                           {cmt.text}
@@ -1653,8 +1825,19 @@ export function SocialFeedView({
                   إرسال هدية إلى {giftTarget.recipientName}
                 </h2>
                 <p className="flex items-center gap-1 text-[11px] text-amber-200/80">
-                  <Coins className="h-3 w-3" />
-                  <span>رصيدك: {formatUserCoins(currentUser, { withLabel: true })}</span>
+                  {selectedGiftCurrency === 'gems' ? (
+                    <>
+                      <Gem className="h-3 w-3 text-teal-300" />
+                      <span className="text-teal-200">
+                        رصيد الجواهر: {Math.max(0, Math.floor(Number(currentUser.gems) || 0)).toLocaleString('en-US')}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Coins className="h-3 w-3" />
+                      <span>رصيدك: {formatUserCoins(currentUser, { withLabel: true })}</span>
+                    </>
+                  )}
                 </p>
               </div>
               <button
@@ -1695,8 +1878,16 @@ export function SocialFeedView({
                     <span className="w-full truncate text-[11px] font-black text-amber-50">
                       {gift.name}
                     </span>
-                    <span className="font-mono-num inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-300">
-                      <Coins className="h-2.5 w-2.5" />
+                    <span
+                      className={`font-mono-num inline-flex items-center gap-0.5 text-[10px] font-bold ${
+                        gift.currency === 'gems' ? 'text-teal-300' : 'text-amber-300'
+                      }`}
+                    >
+                      {gift.currency === 'gems' ? (
+                        <Gem className="h-2.5 w-2.5" />
+                      ) : (
+                        <Coins className="h-2.5 w-2.5" />
+                      )}
                       {gift.price.toLocaleString('en-US')}
                     </span>
                   </button>
@@ -1737,11 +1928,17 @@ export function SocialFeedView({
                   <>
                     <Gift className="h-4 w-4" />
                     <span>
-                      إرسال ({selectedTotalCost.toLocaleString('en-US')} عملة)
+                      إرسال ({selectedTotalCost.toLocaleString('en-US')}{' '}
+                      {selectedGiftCurrency === 'gems' ? 'جوهرة' : 'ذهب'})
                     </span>
                   </>
                 )}
               </button>
+              <p className="text-center text-[10px] text-slate-300/80">
+                يحصل المستلم على ÷3 من قيمة الهدية بنفس العملة (
+                {Math.floor(selectedTotalCost / 3).toLocaleString('en-US')}{' '}
+                {selectedGiftCurrency === 'gems' ? 'جوهرة' : 'ذهب'})
+              </p>
             </div>
           </div>
         </div>
@@ -2056,6 +2253,13 @@ export function SocialFeedView({
           </div>
         </div>
       )}
+
+      <ReportContentModal
+        reporterUid={currentUser.uid}
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+        onSubmitted={(msg) => onShowToast(msg)}
+      />
     </div>
   );
 }

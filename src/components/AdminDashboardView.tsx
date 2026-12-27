@@ -40,6 +40,8 @@ import { GiftSvg, GiftTierLabel } from './GiftArtwork';
 import { AdminStoreManager } from './AdminStoreManager';
 import { AdminAgentsTab, AdminCurrencyAuditPanel } from './AdminAgentsAndAuditPanel';
 import { AdminActivityLogTab } from './AdminActivityLogTab';
+import { AdminReportDetailsModal } from './AdminReportDetailsModal';
+import { AdminMatchVotingTab } from './AdminMatchVotingTab';
 import { OwnerEmblem } from './OwnerEmblem';
 import { formatUserCoins, PRIMARY_OWNER_EMAIL } from '../utils/ownerPrivileges';
 import { auth } from '../firebase';
@@ -75,7 +77,7 @@ interface AdminDashboardViewProps {
   latestActivity?: import('../types').MemberActivityEntry | null;
 }
 
-type AdminTab = 'stats' | 'users' | 'agents' | 'audit' | 'activity' | 'rooms' | 'gifts' | 'store' | 'reports' | 'games';
+type AdminTab = 'stats' | 'users' | 'agents' | 'audit' | 'activity' | 'rooms' | 'gifts' | 'store' | 'reports' | 'games' | 'match_voting';
 type UserFilter = 'all' | 'vip' | 'banned' | 'admins';
 type RoomFilter = 'all' | 'live' | 'ended' | 'featured';
 type GiftFilter = 'all' | 'classic' | 'featured' | 'royal';
@@ -143,6 +145,7 @@ export function AdminDashboardView({
   const [editGiftImageUrl, setEditGiftImageUrl] = useState('');
   const [editGiftVideoUrl, setEditGiftVideoUrl] = useState('');
   const [editGiftTier, setEditGiftTier] = useState<GiftItem['tier']>('classic');
+  const [editGiftCurrency, setEditGiftCurrency] = useState<'coins' | 'gems'>('coins');
   const [editGiftEnabled, setEditGiftEnabled] = useState(true);
   const [newGiftName, setNewGiftName] = useState('');
   const [newGiftPrice, setNewGiftPrice] = useState('350');
@@ -152,12 +155,19 @@ export function AdminDashboardView({
   const [newGiftTier, setNewGiftTier] = useState<GiftItem['tier']>(() =>
     resolveGiftSectionByValue(350)
   );
+  const [newGiftCurrency, setNewGiftCurrency] = useState<'coins' | 'gems'>('coins');
   const [newGiftEnabled, setNewGiftEnabled] = useState(true);
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
 
   const [reportFilter, setReportFilter] = useState<ReportFilter>('open');
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
+  const [inspectReportId, setInspectReportId] = useState<string | null>(null);
+
+  const [banModalUser, setBanModalUser] = useState<UserProfile | null>(null);
+  const [banType, setBanType] = useState<'temporary' | 'permanent'>('temporary');
+  const [banDurationHours, setBanDurationHours] = useState<number>(24);
+  const [banReason, setBanReason] = useState<string>('');
 
   const checkSecurityAndLoad = async (tokenOverride?: string) => {
     setError('');
@@ -407,6 +417,7 @@ export function AdminDashboardView({
           name: newGiftName.trim(),
           subtitle: newGiftSubtitle.trim() || undefined,
           price: priceNum,
+          currency: newGiftCurrency,
           tier: newGiftTier,
           enabled: newGiftEnabled,
           imageUrl: newGiftImageUrl.trim() || undefined,
@@ -419,6 +430,7 @@ export function AdminDashboardView({
     setNewGiftSubtitle('');
     setNewGiftImageUrl('');
     setNewGiftVideoUrl('');
+    setNewGiftCurrency('coins');
     setNewGiftEnabled(true);
   };
 
@@ -546,8 +558,8 @@ export function AdminDashboardView({
                 {pinSubmitting
                   ? 'جاري التحقق...'
                   : isSetup
-                    ? 'حفظ الرمز وفتح لوحة الإدارة'
-                    : 'فتح لوحة الإدارة'}
+                    ? 'حفظ الرمز والمتابعة'
+                    : 'فتح الإشراف'}
               </span>
             </button>
           </form>
@@ -567,7 +579,7 @@ export function AdminDashboardView({
             </span>
             <div className="min-w-0">
               <h1 className="truncate font-display text-base font-extrabold text-white">
-                لوحة الإدارة العامة
+                الإشراف والتحكم
               </h1>
               <p className="text-[11px] text-slate-300">تحكم شامل وآمن بالمنصة</p>
             </div>
@@ -588,7 +600,7 @@ export function AdminDashboardView({
                 onAdminTokenChange('');
                 setDash(null);
               }}
-              aria-label="قفل لوحة الإدارة"
+              aria-label="قفل الإشراف"
               data-testid="admin-lock-btn"
               className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/10 bg-[#161230] px-2.5 text-[11px] font-bold text-slate-200 hover:text-amber-300"
             >
@@ -617,6 +629,7 @@ export function AdminDashboardView({
             { id: 'store', label: 'المتجر' },
             { id: 'reports', label: 'البلاغات' },
             { id: 'games', label: 'الألعاب والسجل' },
+            { id: 'match_voting', label: 'مباريات التصويت' },
           ].map((t) => (
             <button
               key={t.id}
@@ -656,7 +669,7 @@ export function AdminDashboardView({
             {[
               { label: 'إجمالي المستخدمين', val: dash.stats.totalUsers },
               { label: 'الغرف النشطة الآن', val: `${dash.stats.liveRooms} / ${dash.stats.totalRooms}` },
-              { label: 'العملات المتداولة', val: dash.stats.totalCoinsInCirculation },
+              { label: 'الذهب المتداول', val: dash.stats.totalCoinsInCirculation },
               { label: 'عائد الإدارة (33%)', val: dash.stats.totalAdminRevenue },
               { label: 'بلاغات مفتوحة', val: dash.stats.openReports },
               { label: 'حسابات محظورة', val: dash.stats.bannedUsers },
@@ -748,15 +761,27 @@ export function AdminDashboardView({
                         {!u.isPrimaryOwner && u.isAdmin && (
                           <span className="text-[10px] font-semibold text-violet-300">· مشرف</span>
                         )}
-                        {u.isBanned && <span className="text-[10px] text-rose-400">(محظور)</span>}
+                        {u.isBanned && (
+                          <span className="text-[10px] font-bold text-rose-400">
+                            (محظور{u.banExpiresAt ? ' مؤقتاً' : ' نهائياً'})
+                          </span>
+                        )}
                       </div>
                       <p className="font-mono-num text-[10px] text-slate-300 truncate">
                         {u.hasUnlimitedCoins || u.isPrimaryOwner
                           ? formatUserCoins(u, { withLabel: true })
-                          : `${u.coins.toLocaleString('en-US')} عملة`}{' '}
+                          : `${u.coins.toLocaleString('en-US')} ذهب`}{' '}
                         · Lv.{u.level}
                         {u.email ? ` · ${u.email}` : ''}
                       </p>
+                      {u.isBanned && (u.banReason || u.banExpiresAt) && (
+                        <p className="mt-0.5 text-[10px] text-rose-300/90">
+                          {u.banReason ? `السبب: ${u.banReason}` : ''}
+                          {u.banExpiresAt
+                            ? ` · ينتهي: ${new Date(u.banExpiresAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}`
+                            : ' · حظر دائم'}
+                        </p>
+                      )}
                     </div>
                   </div>
                   {expanded ? (
@@ -799,7 +824,7 @@ export function AdminDashboardView({
                                 amount: amt,
                                 reason: coinReasonInput.trim(),
                               },
-                              `تمت إضافة ${amt} عملة لـ ${u.displayName}`
+                              `تمت إضافة ${amt} ذهب لـ ${u.displayName}`
                             );
                           }}
                           className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200"
@@ -818,7 +843,7 @@ export function AdminDashboardView({
                                 amount: -amt,
                                 reason: coinReasonInput.trim(),
                               },
-                              `تم خصم ${amt} عملة من ${u.displayName}`
+                              `تم خصم ${amt} ذهب من ${u.displayName}`
                             );
                           }}
                           className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200"
@@ -952,12 +977,19 @@ export function AdminDashboardView({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              void runAction(
-                                { action: u.isBanned ? 'unban_user' : 'ban_user', targetId: u.uid },
-                                u.isBanned ? 'تم فك الحظر' : 'تم حظر الحساب'
-                              )
-                            }
+                            onClick={() => {
+                              if (u.isBanned) {
+                                void runAction(
+                                  { action: 'unban_user', targetId: u.uid },
+                                  'تم فك الحظر'
+                                );
+                              } else {
+                                setBanModalUser(u);
+                                setBanType('temporary');
+                                setBanDurationHours(24);
+                                setBanReason('');
+                              }
+                            }}
                             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${
                               u.isBanned
                                 ? 'bg-emerald-500/20 text-emerald-200'
@@ -1213,7 +1245,7 @@ export function AdminDashboardView({
               />
             </div>
 
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
               <select
                 data-testid="admin-new-gift-tier"
                 value={newGiftTier}
@@ -1224,6 +1256,16 @@ export function AdminDashboardView({
                 <option value="classic">فئة: عادية</option>
                 <option value="featured">فئة: مميزة</option>
                 <option value="royal">فئة: ملكية</option>
+              </select>
+              <select
+                data-testid="admin-new-gift-currency"
+                value={newGiftCurrency}
+                onChange={(e) => setNewGiftCurrency(e.target.value as 'coins' | 'gems')}
+                aria-label="عملة الهدية"
+                className="min-h-[34px] rounded-xl border border-white/10 bg-[#0A0817] px-2 text-[11px] font-bold text-amber-200"
+              >
+                <option value="coins">ذهب</option>
+                <option value="gems">جواهر</option>
               </select>
               <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-[#0A0817] px-3 text-[11px] font-semibold text-slate-200">
                 <input
@@ -1432,8 +1474,8 @@ export function AdminDashboardView({
                           </span>
                         )}
                       </div>
-                      <p className="font-mono-num text-[10px] text-amber-300">
-                        {g.price.toLocaleString('en-US')} عملة · {GiftTierLabel(g.tier)}
+                      <p className={`font-mono-num text-[10px] ${g.currency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
+                        {g.price.toLocaleString('en-US')} {g.currency === 'gems' ? 'جوهرة' : 'ذهب'} · {GiftTierLabel(g.tier)}
                       </p>
                     </div>
                   </div>
@@ -1464,6 +1506,7 @@ export function AdminDashboardView({
                           setEditGiftImageUrl(g.imageUrl || '');
                           setEditGiftVideoUrl(g.videoUrl || '');
                           setEditGiftTier(g.tier);
+                          setEditGiftCurrency(g.currency === 'gems' ? 'gems' : 'coins');
                           setEditGiftEnabled(g.enabled !== false);
                         }
                       }}
@@ -1524,7 +1567,7 @@ export function AdminDashboardView({
                         className="min-h-[32px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 font-mono-num text-xs text-white"
                       />
                     </div>
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5">
                       <select
                         value={editGiftTier}
                         onChange={(e) => setEditGiftTier(e.target.value as GiftItem['tier'])}
@@ -1534,6 +1577,15 @@ export function AdminDashboardView({
                         <option value="classic">فئة: عادية</option>
                         <option value="featured">فئة: مميزة</option>
                         <option value="royal">فئة: ملكية</option>
+                      </select>
+                      <select
+                        value={editGiftCurrency}
+                        onChange={(e) => setEditGiftCurrency(e.target.value as 'coins' | 'gems')}
+                        aria-label="عملة الهدية"
+                        className="min-h-[32px] rounded-lg border border-white/10 bg-[#0A0817] px-2 text-[11px] font-bold text-amber-200"
+                      >
+                        <option value="coins">ذهب</option>
+                        <option value="gems">جواهر</option>
                       </select>
                       <label className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-[#0A0817] px-2.5 text-[11px] text-slate-200">
                         <input
@@ -1636,6 +1688,7 @@ export function AdminDashboardView({
                                 name: editGiftName,
                                 subtitle: editGiftSubtitle,
                                 price: Number(editGiftPrice),
+                                currency: editGiftCurrency,
                                 tier: editGiftTier,
                                 enabled: editGiftEnabled,
                                 imageUrl: editGiftImageUrl.trim(),
@@ -1731,7 +1784,17 @@ export function AdminDashboardView({
                 </span>
               </div>
               <p className="text-[11px] text-slate-300">{rep.reason}</p>
-              <p className="text-[10px] text-slate-400">المُبلّغ: {rep.reporterName}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[10px] text-slate-400">المُبلّغ: {rep.reporterName}</p>
+                <button
+                  type="button"
+                  data-testid={`inspect-report-${rep.id}`}
+                  onClick={() => setInspectReportId(rep.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300/45 bg-amber-500/15 px-2.5 py-1 text-[10.5px] font-bold text-amber-200 hover:bg-amber-500/25"
+                >
+                  <Search className="h-3 w-3" /> عرض التفاصيل والأدلة
+                </button>
+              </div>
               {rep.status === 'open' && (
                 <div className="space-y-2 border-t border-white/10 pt-2">
                   <input
@@ -1849,6 +1912,8 @@ export function AdminDashboardView({
             </div>
           </div>
         </div>
+      ) : tab === 'match_voting' ? (
+        <AdminMatchVotingTab currentUid={currentUser.uid} adminToken={adminToken} />
       ) : null}
 
       {tab === 'activity' && dash && (
@@ -1888,6 +1953,132 @@ export function AdminDashboardView({
           initialTargetUid={auditModalUid}
           onCloseModal={() => setAuditModalUid(null)}
         />
+      )}
+
+      {inspectReportId && (
+        <AdminReportDetailsModal
+          currentUserUid={currentUser.uid}
+          adminToken={adminToken}
+          reportId={inspectReportId}
+          onClose={() => setInspectReportId(null)}
+          onExecuteAction={runAction}
+        />
+      )}
+
+      {banModalUser && (
+        <div
+          dir="rtl"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setBanModalUser(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[380px] space-y-3 rounded-3xl border border-rose-500/40 bg-[#1a0a28] p-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-1.5 text-sm font-black text-rose-200">
+                <Ban className="h-4 w-4" />
+                حظر {banModalUser.displayName}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBanModalUser(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-slate-300"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setBanType('temporary')}
+                className={`h-9 rounded-xl text-xs font-bold border ${
+                  banType === 'temporary'
+                    ? 'border-amber-300/60 bg-amber-500/20 text-amber-200'
+                    : 'border-white/10 bg-[#0d051a] text-slate-300'
+                }`}
+              >
+                حظر مؤقت
+              </button>
+              <button
+                type="button"
+                onClick={() => setBanType('permanent')}
+                className={`h-9 rounded-xl text-xs font-bold border ${
+                  banType === 'permanent'
+                    ? 'border-rose-400/60 bg-rose-500/25 text-rose-200'
+                    : 'border-white/10 bg-[#0d051a] text-slate-300'
+                }`}
+              >
+                حظر نهائي
+              </button>
+            </div>
+
+            {banType === 'temporary' && (
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-300">مدة الحظر</label>
+                <select
+                  value={banDurationHours}
+                  onChange={(e) => setBanDurationHours(Number(e.target.value))}
+                  className="min-h-[38px] w-full rounded-xl border border-white/15 bg-[#0d051a] px-3 text-xs text-white"
+                >
+                  <option value={1}>ساعة واحدة</option>
+                  <option value={6}>6 ساعات</option>
+                  <option value={24}>يوم واحد (24 ساعة)</option>
+                  <option value={72}>3 أيام</option>
+                  <option value={168}>أسبوع</option>
+                  <option value={720}>شهر</option>
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                سبب الحظر (يظهر للعضو المحظور)
+              </label>
+              <textarea
+                value={banReason}
+                onChange={(e) => setBanReason(e.target.value)}
+                rows={3}
+                placeholder="اكتب سبب الحظر بوضوح..."
+                className="w-full rounded-xl border border-white/15 bg-[#0d051a] p-2.5 text-xs text-white placeholder:text-slate-500"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const cleanReason = banReason.trim() || 'مخالفة شروط الاستخدام';
+                  const target = banModalUser;
+                  setBanModalUser(null);
+                  void runAction(
+                    {
+                      action: 'ban_user',
+                      targetId: target.uid,
+                      banType,
+                      banDurationHours: banType === 'temporary' ? banDurationHours : undefined,
+                      reason: cleanReason,
+                    },
+                    banType === 'temporary'
+                      ? `تم حظر ${target.displayName} مؤقتاً`
+                      : `تم حظر ${target.displayName} نهائياً`
+                  );
+                }}
+                className="min-h-[40px] flex-1 rounded-xl bg-rose-600 text-xs font-black text-white hover:bg-rose-500"
+              >
+                تأكيد الحظر
+              </button>
+              <button
+                type="button"
+                onClick={() => setBanModalUser(null)}
+                className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-4 text-xs font-bold text-slate-200"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

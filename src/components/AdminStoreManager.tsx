@@ -15,7 +15,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { CosmeticCategory, CosmeticItem, RoomThemeItem } from '../types';
+import type { CosmeticCategory, CosmeticItem, CurrencyType, RoomThemeItem } from '../types';
 import {
   deleteAdminCosmeticApi,
   deleteAdminThemeApi,
@@ -88,12 +88,14 @@ export function AdminStoreManager({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('1000');
+  const [currency, setCurrency] = useState<CurrencyType>('coins');
   const [accentHex, setAccentHex] = useState('#F5C451');
   const [imageUrl, setImageUrl] = useState('');
   const [frameVideoUrl, setFrameVideoUrl] = useState('');
   const [frameFit, setFrameFit] = useState<'contain' | 'screen_ring'>('screen_ring');
   const [frameAnimation, setFrameAnimation] = useState<'' | NonNullable<CosmeticItem['frameAnimation']>>('');
   const [badgeKind, setBadgeKind] = useState<NonNullable<CosmeticItem['badgeKind']>>('check');
+  const [badgeAnimation, setBadgeAnimation] = useState<'' | NonNullable<CosmeticItem['badgeAnimation']>>('');
   const [themeTier, setThemeTier] = useState<'gallery' | 'premium' | 'customize'>('premium');
   const [stickers, setStickers] = useState<string[]>([]);
   const [enabled, setEnabled] = useState(true);
@@ -108,12 +110,14 @@ export function AdminStoreManager({
     setName('');
     setDescription('');
     setPrice('1000');
+    setCurrency('coins');
     setAccentHex('#F5C451');
     setImageUrl('');
     setFrameVideoUrl('');
     setFrameFit('screen_ring');
     setFrameAnimation('');
     setBadgeKind('check');
+    setBadgeAnimation('');
     setThemeTier('premium');
     setStickers([]);
     setEnabled(true);
@@ -132,6 +136,7 @@ export function AdminStoreManager({
     setName(item.name);
     setDescription(item.description || '');
     setPrice(String(item.price));
+    setCurrency(item.currency === 'gems' ? 'gems' : 'coins');
     setAccentHex(item.accentHex || '#F5C451');
     const rawFrameUrl = item.frameImageUrl || item.imageUrl || '';
     if (item.category === 'avatar_frame') {
@@ -150,6 +155,7 @@ export function AdminStoreManager({
       setFrameAnimation('');
     }
     setBadgeKind(item.badgeKind || 'check');
+    setBadgeAnimation(item.badgeAnimation || '');
     setStickers(item.stickers ?? []);
     setEnabled(item.enabled !== false);
     setFormError('');
@@ -162,6 +168,7 @@ export function AdminStoreManager({
     setName(item.name);
     setDescription('');
     setPrice(String(item.price));
+    setCurrency(item.currency === 'gems' ? 'gems' : 'coins');
     setAccentHex(item.accentHex || '#F5C451');
     setImageUrl(item.imageUrl || '');
     setThemeTier(item.category || 'premium');
@@ -216,6 +223,7 @@ export function AdminStoreManager({
           name: trimmedName,
           category: themeTier,
           price: parsedPrice,
+          currency,
           imageUrl: imageUrl.trim() || undefined,
           accentHex,
           enabled,
@@ -242,6 +250,7 @@ export function AdminStoreManager({
           name: trimmedName,
           description: description.trim(),
           price: parsedPrice,
+          currency,
           accentHex,
           enabled,
           imageUrl: trimmedImg || undefined,
@@ -253,9 +262,13 @@ export function AdminStoreManager({
           isAnimated:
             category === 'avatar_frame'
               ? Boolean(finalFrameVideo || frameAnimation)
-              : undefined,
+              : category === 'verify_badge'
+                ? Boolean(badgeAnimation)
+                : undefined,
           badgeImageUrl: category === 'verify_badge' ? trimmedImg || '' : undefined,
           badgeKind: category === 'verify_badge' ? badgeKind : undefined,
+          badgeAnimation:
+            category === 'verify_badge' ? (badgeAnimation || undefined) : undefined,
           stickers: category === 'sticker_pack' ? stickers : undefined,
         });
         setLiveCosmeticsCatalog(res.storeCosmetics);
@@ -407,14 +420,14 @@ export function AdminStoreManager({
             {editingId ? 'تعديل منتج في المتجر' : 'إضافة منتج جديد للمتجر'}
           </p>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="mb-1 block text-[10px] text-slate-300">الفئة</label>
               <select
                 value={category}
                 disabled={Boolean(editingId)}
                 onChange={(e) => setCategory(e.target.value as StoreManageCategory)}
-                className="min-h-[36px] w-full rounded-xl border border-white/12 bg-[#0A0817] px-2.5 text-[11px] text-white"
+                className="min-h-[36px] w-full rounded-xl border border-white/12 bg-[#0A0817] px-2 text-[11px] text-white"
               >
                 {CATEGORY_META.map((cat) => (
                   <option key={cat.id} value={cat.id}>
@@ -424,15 +437,26 @@ export function AdminStoreManager({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[10px] text-slate-300">السعر (عملة)</label>
+              <label className="mb-1 block text-[10px] text-slate-300">السعر</label>
               <input
                 type="number"
                 min={0}
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
                 required
-                className="font-mono-num min-h-[36px] w-full rounded-xl border border-white/12 bg-[#0A0817] px-2.5 text-[11px] text-white"
+                className="font-mono-num min-h-[36px] w-full rounded-xl border border-white/12 bg-[#0A0817] px-2 text-[11px] text-white"
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-[10px] text-slate-300">العملة</label>
+              <select
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value as CurrencyType)}
+                className="min-h-[36px] w-full rounded-xl border border-white/12 bg-[#0A0817] px-2 text-[11px] font-bold text-amber-200"
+              >
+                <option value="coins">ذهب</option>
+                <option value="gems">جواهر</option>
+              </select>
             </div>
           </div>
 
@@ -475,23 +499,50 @@ export function AdminStoreManager({
           )}
 
           {category === 'verify_badge' && (
-            <div>
-              <label className="mb-1 block text-[10px] text-slate-300">شكل الأيقونة الافتراضي</label>
-              <div className="flex flex-wrap gap-1">
-                {BADGE_KINDS.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => setBadgeKind(b.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[10px] font-bold ${
-                      badgeKind === b.id
-                        ? 'border-amber-300 bg-amber-400/25 text-amber-100'
-                        : 'border-white/10 bg-[#0A0817] text-slate-300'
-                    }`}
-                  >
-                    {b.label}
-                  </button>
-                ))}
+            <div className="space-y-2 rounded-xl border border-amber-300/20 bg-[#0d0720] p-2.5">
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-300">شكل الأيقونة الافتراضي</label>
+                <div className="flex flex-wrap gap-1">
+                  {BADGE_KINDS.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBadgeKind(b.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-[10px] font-bold ${
+                        badgeKind === b.id
+                          ? 'border-amber-300 bg-amber-400/25 text-amber-100'
+                          : 'border-white/10 bg-[#0A0817] text-slate-300'
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-300">حركة شارة التوثيق</label>
+                <div className="flex flex-wrap gap-1">
+                  {([
+                    { id: '', label: 'ثابت' },
+                    { id: 'pulse_ring', label: 'نبض ملكي' },
+                    { id: 'shimmer', label: 'بريق لامع' },
+                    { id: 'rainbow', label: 'قوس قزح VIP' },
+                    { id: 'sparkle', label: 'شرارة نجوم' },
+                  ] as const).map((a) => (
+                    <button
+                      key={a.id || 'none'}
+                      type="button"
+                      onClick={() => setBadgeAnimation(a.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-[10px] font-bold ${
+                        badgeAnimation === a.id
+                          ? 'border-teal-300 bg-teal-400/25 text-teal-100'
+                          : 'border-white/10 bg-[#0A0817] text-slate-300'
+                      }`}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -798,8 +849,8 @@ export function AdminStoreManager({
                   </p>
                   <p className="text-[10px] text-slate-400">
                     {catLabel} ·{' '}
-                    <span className="font-mono-num font-bold text-amber-300">
-                      {item.price.toLocaleString('en-US')} عملة
+                    <span className={`font-mono-num font-bold ${item.currency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
+                      {item.price.toLocaleString('en-US')} {item.currency === 'gems' ? 'جوهرة' : 'ذهب'}
                     </span>
                     {item.enabled === false ? ' · مخفي' : ''}
                   </p>
@@ -867,8 +918,8 @@ export function AdminStoreManager({
                 <p className="truncate text-xs font-bold text-white">{theme.name}</p>
                 <p className="text-[10px] text-slate-400">
                   خلفية غرف ·{' '}
-                  <span className="font-mono-num font-bold text-amber-300">
-                    {theme.price.toLocaleString('en-US')} عملة
+                  <span className={`font-mono-num font-bold ${theme.currency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
+                    {theme.price.toLocaleString('en-US')} {theme.currency === 'gems' ? 'جوهرة' : 'ذهب'}
                   </span>
                   {theme.enabled === false ? ' · مخفي' : ''}
                 </p>

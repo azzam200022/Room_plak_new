@@ -143,7 +143,7 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
       onSnapshotUpdated?.(res.snapshot);
       onUserUpdated?.(res.user);
       onNotify?.(
-        `تم استلام +${res.rewardCoins.toLocaleString('en-US')} عملة و +${res.rewardXp} خبرة!`
+        `تم استلام +${res.rewardCoins.toLocaleString('en-US')} ذهب و +${res.rewardXp} خبرة!`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر استلام المكافأة.');
@@ -162,7 +162,7 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
       onSnapshotUpdated?.(res.snapshot);
       onUserUpdated?.(res.user);
       onNotify?.(
-        `مبروك الإنجاز! حصلت على +${res.rewardCoins.toLocaleString('en-US')} عملة و +${res.rewardXp} خبرة`
+        `مبروك! حصلت على +${res.rewardCoins.toLocaleString('en-US')} ذهب و +${res.rewardXp} خبرة — تقدّمت للمرحلة التالية!`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر استلام مكافأة الإنجاز.');
@@ -267,7 +267,7 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
           }`}
         >
           <Award className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>الإنجازات</span>
+          <span>الألقاب</span>
           {snapshot && snapshot.unclaimedAchievementsCount > 0 && (
             <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-black text-white">
               {snapshot.unclaimedAchievementsCount}
@@ -367,6 +367,9 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
         </div>
       ) : snapshot ? (
         <div className="space-y-2.5">
+          <p className="rounded-xl border border-amber-300/20 bg-[#1c0b38]/80 px-3 py-2 text-[11px] font-semibold text-purple-200/85">
+            الألقاب متواصلة: عند استلام مكافأة أي مرحلة ينتقل اللقب تلقائياً إلى المرحلة التالية بهدف أعلى وجائزة أكبر.
+          </p>
           {snapshot.achievements.map((ach) => {
             const pct = Math.min(100, Math.round((ach.current / Math.max(1, ach.target)) * 100));
             const tier = TIER_STYLES[ach.tier];
@@ -394,19 +397,24 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="flex min-w-0 items-center gap-1.5 flex-wrap">
                         <h3 className="truncate text-[13px] font-black text-white">{ach.title}</h3>
                         <span
                           className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-black ${tier.badge}`}
                         >
-                          {tier.label}
+                          {ach.stage ? `المرحلة ${ach.stage} · ${tier.label}` : tier.label}
                         </span>
                       </div>
-                      <span className="shrink-0 text-[11px] font-extrabold text-purple-200/90">
+                      <span className="shrink-0 text-[11px] font-extrabold text-purple-200/90 tabular-nums">
                         {ach.current.toLocaleString('en-US')}/{ach.target.toLocaleString('en-US')}
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11px] text-purple-200/75">{ach.description}</p>
+                    {typeof ach.nextTarget === 'number' && (
+                      <p className="mt-0.5 text-[10px] font-bold text-amber-200/75">
+                        المرحلة التالية: {ach.nextTarget.toLocaleString('en-US')}
+                      </p>
+                    )}
                     <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/40">
                       <div
                         className={`h-full rounded-full transition-all ${

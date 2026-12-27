@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bot,
   Coins,
+  Gem,
   Loader2,
   Lock,
   Swords,
@@ -11,7 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { DominoMatchMode, RoomGameType, UserProfile } from '../types';
+import type { CurrencyType, DominoMatchMode, RoomGameType, UserProfile } from '../types';
 import { formatUserCoins, hasUserUnlimitedCoins } from '../utils/ownerPrivileges';
 import { gameSoundFx } from '../three/soundFx';
 
@@ -29,7 +30,8 @@ export interface GameLaunchConfig {
   modeKey: string;
   matchMode?: DominoMatchMode;
   targetPoints?: number;
-  entryFee: 0 | 500 | 1000;
+  stakeCurrency: CurrencyType;
+  entryFee: 50 | 100 | 500 | 1000;
 }
 
 interface GameDetailsModalProps {
@@ -42,8 +44,9 @@ interface GameDetailsModalProps {
   onStartPractice: (config: GameLaunchConfig) => Promise<void>;
 }
 
-const ENTRY_FEE_OPTIONS: ReadonlyArray<{ value: 0 | 500 | 1000; label: string }> = [
-  { value: 0, label: 'مجاني' },
+const ENTRY_FEE_OPTIONS: ReadonlyArray<{ value: 50 | 100 | 500 | 1000; label: string }> = [
+  { value: 50, label: '50' },
+  { value: 100, label: '100' },
   { value: 500, label: '500' },
   { value: 1000, label: '1,000' },
 ];
@@ -71,9 +74,16 @@ export const GAME_MODE_OPTIONS: Record<
   ],
 };
 
-export function calculateWinnerPrize(entryFee: 0 | 500 | 1000, maxPlayers: 2 | 4): number {
-  if (entryFee === 0) return 0;
-  return Math.round(entryFee * maxPlayers * 0.9);
+export function calculateWinnerPrize(entryFee: number, maxPlayers: 2 | 4): number {
+  const pot = Math.round(entryFee * maxPlayers);
+  const commission = Math.floor(pot * 0.1);
+  return Math.max(0, pot - commission);
+}
+
+export function calculateMatchFeeBreakdown(entryFee: number, maxPlayers: 2 | 4) {
+  const pot = Math.round(entryFee * maxPlayers);
+  const commission = Math.floor(pot * 0.1);
+  return { pot, commission, netPrize: Math.max(0, pot - commission) };
 }
 
 export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
@@ -87,7 +97,8 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
 }) => {
   const [maxPlayers, setMaxPlayers] = useState<2 | 4>(2);
   const [modeKey, setModeKey] = useState<string>('classic');
-  const [entryFee, setEntryFee] = useState<0 | 500 | 1000>(0);
+  const [stakeCurrency, setStakeCurrency] = useState<CurrencyType>('coins');
+  const [entryFee, setEntryFee] = useState<50 | 100 | 500 | 1000>(100);
 
   // Reset options cleanly whenever the selected game changes
   useEffect(() => {
@@ -98,15 +109,20 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
         ? 'points_101'
         : GAME_MODE_OPTIONS[game.type][0]?.key ?? 'classic';
     setModeKey(defaultMode);
-    setEntryFee(0);
+    setStakeCurrency('coins');
+    setEntryFee(100);
   }, [game]);
 
   const isUnlimited = hasUserUnlimitedCoins(currentUser);
   const currentCoins = Number.isFinite(currentUser.coins) ? currentUser.coins : 0;
-  const hasInsufficientBalance = !isUnlimited && entryFee > 0 && currentCoins < entryFee;
+  const currentGems = Math.max(0, Math.floor(Number(currentUser.gems) || 0));
+  const activeBalance = stakeCurrency === 'gems' ? currentGems : currentCoins;
+  const currencyLabel = stakeCurrency === 'gems' ? 'جوهرة' : 'ذهب';
+  const hasInsufficientBalance =
+    (stakeCurrency === 'gems' || !isUnlimited) && activeBalance < entryFee;
   const effectivePlayers: 2 | 4 = game?.supportsFour ? maxPlayers : 2;
-  const winnerPrize = useMemo(
-    () => calculateWinnerPrize(entryFee, effectivePlayers),
+  const feeBreakdown = useMemo(
+    () => calculateMatchFeeBreakdown(entryFee, effectivePlayers),
     [entryFee, effectivePlayers]
   );
 
@@ -120,6 +136,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
     modeKey: selectedModeObj.key,
     matchMode: selectedModeObj.matchMode,
     targetPoints: selectedModeObj.targetPoints,
+    stakeCurrency,
     entryFee,
   };
 
@@ -265,26 +282,67 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
           </div>
         </div>
 
-        {/* 3) Entry Fee & Winner Prize Calculator + Current Balance */}
+        {/* 3) Currency & Entry Fee & Winner Prize Calculator */}
         <div className="mt-3 rounded-2xl border border-amber-300/30 bg-[#120626]/85 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
-              <Coins className="h-4 w-4 text-amber-300" aria-hidden="true" />
-              <span>تكلفة الدخول</span>
+              {stakeCurrency === 'gems' ? (
+                <Gem className="h-4 w-4 text-teal-300" aria-hidden="true" />
+              ) : (
+                <Coins className="h-4 w-4 text-amber-300" aria-hidden="true" />
+              )}
+              <span>عملة وتكلفة الدخول</span>
             </span>
             <span
               data-testid="modal-user-balance"
               className="font-mono-num text-[11px] font-bold text-purple-100/90"
             >
               رصيدك:{' '}
-              <strong className="text-amber-300">
-                {formatUserCoins(currentUser)}
+              <strong className={stakeCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'}>
+                {stakeCurrency === 'gems'
+                  ? currentGems.toLocaleString('en-US')
+                  : formatUserCoins(currentUser)}
               </strong>{' '}
-              {isUnlimited ? '' : 'عملة'}
+              {stakeCurrency === 'gems' ? 'جوهرة' : isUnlimited ? '' : 'ذهب'}
             </span>
           </div>
 
-          <div className="mt-2 grid grid-cols-3 gap-2">
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              data-testid="modal-currency-coins"
+              onClick={() => {
+                gameSoundFx.unlock();
+                gameSoundFx.playUiTap();
+                setStakeCurrency('coins');
+              }}
+              className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-black transition-all ${
+                stakeCurrency === 'coins'
+                  ? 'border-amber-200 bg-amber-400/25 text-amber-100'
+                  : 'border-white/10 bg-white/[0.04] text-slate-300'
+              }`}
+            >
+              <Coins className="h-3.5 w-3.5 text-amber-300" /> لعب بذهب
+            </button>
+            <button
+              type="button"
+              data-testid="modal-currency-gems"
+              onClick={() => {
+                gameSoundFx.unlock();
+                gameSoundFx.playUiTap();
+                setStakeCurrency('gems');
+              }}
+              className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-black transition-all ${
+                stakeCurrency === 'gems'
+                  ? 'border-teal-300 bg-teal-500/25 text-teal-100'
+                  : 'border-white/10 bg-white/[0.04] text-slate-300'
+              }`}
+            >
+              <Gem className="h-3.5 w-3.5 text-teal-300" /> لعب بجواهر
+            </button>
+          </div>
+
+          <div className="mt-2 grid grid-cols-4 gap-1.5">
             {ENTRY_FEE_OPTIONS.map((fee) => {
               const active = entryFee === fee.value;
               return (
@@ -297,33 +355,55 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
                     gameSoundFx.playUiTap();
                     setEntryFee(fee.value);
                   }}
-                  className={`min-h-[38px] rounded-xl border font-mono-num text-xs font-black transition-all ${
+                  className={`min-h-[40px] rounded-xl border font-mono-num text-xs font-black transition-all ${
                     active
-                      ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow'
+                      ? stakeCurrency === 'gems'
+                        ? 'border-teal-200 bg-gradient-to-b from-teal-300 to-teal-500 text-[#072627] shadow'
+                        : 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow'
                       : 'border-white/12 bg-white/[0.05] text-amber-100/90 hover:bg-white/10'
                   }`}
                 >
                   {fee.label}
-                  {fee.value > 0 ? ' عملة' : ''}
                 </button>
               );
             })}
           </div>
 
-          {/* Prize summary line */}
-          <div className="mt-2.5 flex items-center justify-between rounded-xl border border-amber-300/25 bg-gradient-to-l from-amber-400/15 to-purple-500/10 px-3 py-2">
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-amber-100">
-              <Trophy className="h-4 w-4 text-amber-300" aria-hidden="true" />
-              <span>جائزة الفائز</span>
-            </span>
-            <span
-              data-testid="modal-winner-prize"
-              className="font-mono-num text-xs font-black text-amber-300"
-            >
-              {entryFee === 0
-                ? 'مكافأة +60 إلى +300 عملة'
-                : `${winnerPrize.toLocaleString('en-US')} عملة`}
-            </span>
+          {/* Transparent Pot / 10% Commission / Winner Net Prize Breakdown */}
+          <div
+            className={`mt-2.5 space-y-1.5 rounded-xl border px-3 py-2.5 ${
+              stakeCurrency === 'gems'
+                ? 'border-teal-300/30 bg-gradient-to-l from-teal-400/15 to-purple-500/10'
+                : 'border-amber-300/25 bg-gradient-to-l from-amber-400/15 to-purple-500/10'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] text-purple-100/80">
+              <span>إجمالي الجائزة ({effectivePlayers} × {entryFee.toLocaleString('en-US')})</span>
+              <span className="font-mono-num font-bold tabular-nums">
+                {feeBreakdown.pot.toLocaleString('en-US')} {currencyLabel}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-rose-200/90">
+              <span>رسوم الطاولة (10%)</span>
+              <span className="font-mono-num font-bold tabular-nums">
+                -{feeBreakdown.commission.toLocaleString('en-US')} {currencyLabel}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-t border-white/10 pt-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-100">
+                <Trophy
+                  className={`h-4 w-4 ${stakeCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}
+                  aria-hidden="true"
+                />
+                <span>صافي جائزة الفائز</span>
+              </span>
+              <span
+                data-testid="modal-winner-prize"
+                className={`font-mono-num text-sm font-black tabular-nums ${stakeCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}
+              >
+                {feeBreakdown.netPrize.toLocaleString('en-US')} {currencyLabel}
+              </span>
+            </div>
           </div>
 
           {/* Insufficient Balance Warning */}
@@ -335,7 +415,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
             >
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
               <span>
-                رصيدك الحالي غير كافٍ لدخول هذه الطاولة. اختر «مجاني» أو العب تجريبياً ضد البوت.
+                رصيدك من {stakeCurrency === 'gems' ? 'الجواهر' : 'الذهب'} غير كافٍ. لا يوجد دخول مجاني للتنافس، يمكنك التدريب ضد البوت مجاناً.
               </span>
             </div>
           )}

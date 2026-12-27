@@ -103,7 +103,7 @@ export function mergeUserActivityTimeline(params: {
       detail: [
         tx.counterpartyName ? `مع ${tx.counterpartyName}` : 'عملية مسجلة في الرصيد',
         typeof tx.balanceAfter === 'number'
-          ? `المتبقي: ${tx.balanceAfter.toLocaleString('en-US')} عملة`
+          ? `المتبقي: ${tx.balanceAfter.toLocaleString('en-US')} ذهب`
           : '',
       ]
         .filter(Boolean)

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Bookmark,
   Camera,
   Check,
   ChevronDown,
@@ -10,16 +9,22 @@ import {
   Copy,
   Crown,
   Edit3,
+  Eye,
+  EyeOff,
   Film,
   Gamepad2,
   Gem,
+  Gift,
   Headphones,
+  Heart,
   History,
+  Image as ImageIcon,
   KeyRound,
   Loader2,
   LogIn,
   LogOut,
   Mail,
+  MessageCircle,
   Plus,
   Radio,
   Shield,
@@ -48,8 +53,8 @@ import type {
   WalletTransaction,
 } from '../types';
 import {
-  fetchSavedFeedPostsApi,
-  toggleSaveFeedPostApi,
+  deleteFeedPostApi,
+  fetchFeedApi,
   uploadUserImageApi,
 } from '../services/apiClient';
 import { GIFT_CATALOG } from '../data/seedData';
@@ -105,10 +110,17 @@ interface ProfileViewProps {
     category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
     itemId: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateFriendPrivacy?: (patch: {
+    allowFriendRoomFollow?: boolean;
+    allowFriendGameSpectate?: boolean;
+  }) => void;
+  feedPosts?: FeedPost[];
+  onFeedPostsChange?: (updater: (prev: FeedPost[]) => FeedPost[]) => void;
+  onOpenFeed?: () => void;
   onNotify?: (text: string) => void;
 }
 
-type ProfileTab = 'overview' | 'saved' | 'quests' | 'history' | 'settings';
+type ProfileTab = 'overview' | 'posts' | 'quests' | 'history' | 'settings';
 
 const DEMO_ACCOUNTS = [
   { uid: 'guest_samar_user', label: 'خالد العتيبي (VIP)' },
@@ -246,6 +258,10 @@ export function ProfileView({
   onUserUpdated,
   storeCosmetics = [],
   onEquipCosmetic,
+  onUpdateFriendPrivacy,
+  feedPosts,
+  onFeedPostsChange,
+  onOpenFeed,
   onNotify,
 }: ProfileViewProps) {
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');
@@ -255,9 +271,11 @@ export function ProfileView({
   const [showFramePicker, setShowFramePicker] = useState(false);
   const [equippingFrameId, setEquippingFrameId] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [savedPosts, setSavedPosts] = useState<FeedPost[]>([]);
-  const [savedLoading, setSavedLoading] = useState(false);
-  const [previewSavedPost, setPreviewSavedPost] = useState<FeedPost | null>(null);
+  const [loadedMyPosts, setLoadedMyPosts] = useState<FeedPost[] | null>(null);
+  const [myPostsLoading, setMyPostsLoading] = useState(false);
+  const [previewMyPost, setPreviewMyPost] = useState<FeedPost | null>(null);
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [nameInput, setNameInput] = useState(currentUser.displayName);
   const [bioInput, setBioInput] = useState(currentUser.bio);
   const [validationError, setValidationError] = useState('');
@@ -283,23 +301,31 @@ export function ProfileView({
   const [pwErr, setPwErr] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
 
-  const loadSavedPosts = useCallback(async () => {
-    setSavedLoading(true);
+  const loadMyPosts = useCallback(async () => {
+    setMyPostsLoading(true);
     try {
-      const res = await fetchSavedFeedPostsApi(currentUser.uid);
-      setSavedPosts(res.posts);
+      const res = await fetchFeedApi(currentUser.uid);
+      if (onFeedPostsChange) {
+        onFeedPostsChange(() => res.posts);
+      }
+      setLoadedMyPosts(res.posts.filter((p) => p.authorUid === currentUser.uid));
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'تعذر تحميل المنشورات المحفوظة');
+      onNotify?.(err instanceof Error ? err.message : 'تعذر تحميل منشوراتك');
     } finally {
-      setSavedLoading(false);
+      setMyPostsLoading(false);
     }
-  }, [currentUser.uid, onNotify]);
+  }, [currentUser.uid, onFeedPostsChange, onNotify]);
 
   useEffect(() => {
-    if (profileTab === 'saved') {
-      void loadSavedPosts();
+    if (profileTab === 'posts') {
+      void loadMyPosts();
     }
-  }, [profileTab, loadSavedPosts]);
+  }, [profileTab, loadMyPosts]);
+
+  const myPosts = useMemo(() => {
+    const source = feedPosts && feedPosts.length > 0 ? feedPosts : loadedMyPosts ?? [];
+    return source.filter((p) => p.authorUid === currentUser.uid);
+  }, [feedPosts, loadedMyPosts, currentUser.uid]);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -351,14 +377,20 @@ export function ProfileView({
     }
   };
 
-  const handleUnsavePost = async (postId: string) => {
+  const handleDeleteMyPost = async (postId: string) => {
+    if (deletingPostId) return;
+    setDeletingPostId(postId);
     try {
-      await toggleSaveFeedPostApi(currentUser.uid, postId);
-      setSavedPosts((prev) => prev.filter((p) => p.id !== postId));
-      if (previewSavedPost?.id === postId) setPreviewSavedPost(null);
-      onNotify?.('تمت إزالة المنشور من المحفوظات');
+      await deleteFeedPostApi(currentUser.uid, postId);
+      setLoadedMyPosts((prev) => (prev ? prev.filter((p) => p.id !== postId) : prev));
+      onFeedPostsChange?.((prev) => prev.filter((p) => p.id !== postId));
+      if (previewMyPost?.id === postId) setPreviewMyPost(null);
+      setConfirmDeletePostId(null);
+      onNotify?.('تم حذف المنشور');
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'تعذر إزالة الحفظ');
+      onNotify?.(err instanceof Error ? err.message : 'تعذر حذف المنشور');
+    } finally {
+      setDeletingPostId(null);
     }
   };
 
@@ -833,12 +865,12 @@ export function ProfileView({
             className="royal-badge-sheen relative z-10 mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-[#f2ca68]/85 bg-[linear-gradient(180deg,rgba(120,86,44,0.64)_0%,rgba(68,42,36,0.78)_100%)] px-4 text-[13px] font-extrabold text-[#ffe9a8] shadow-[inset_0_1px_0_rgba(255,235,175,0.34),0_8px_20px_rgba(0,0,0,0.45),0_0_14px_rgba(245,196,81,0.22)] transition-all hover:brightness-110 active:scale-[0.99]"
           >
             <Shield className="royal-crest-glow h-4 w-4 text-[#f5cb62]" aria-hidden="true" />
-            <span>فتح لوحة الإدارة العامة</span>
+            <span>الإشراف والتحكم</span>
           </button>
         )}
       </section>
 
-      {/* 2. Luxury 5-Tab Segmented Pill Bar (نظرة عامة · المحفوظات · المهام · السجل · الإعدادات) */}
+      {/* 2. Luxury 5-Tab Segmented Pill Bar (عام · منشوراتي · المهام · السجل · الإعدادات) */}
       <div
         role="tablist"
         aria-label="أقسام الملف الشخصي"
@@ -846,7 +878,7 @@ export function ProfileView({
       >
         {[
           { id: 'overview', label: 'عام' },
-          { id: 'saved', label: 'المحفوظات' },
+          { id: 'posts', label: 'منشوراتي' },
           { id: 'quests', label: 'المهام', badge: progressionSnapshot?.unclaimedTotalCount ?? 0 },
           { id: 'history', label: 'السجل' },
           { id: 'settings', label: 'الإعدادات' },
@@ -878,42 +910,65 @@ export function ProfileView({
       </div>
 
       {/* 3. Tab Panels */}
-      {profileTab === 'saved' ? (
+      {profileTab === 'posts' ? (
         <section
-          data-testid="profile-saved-panel"
+          data-testid="profile-posts-panel"
           className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82)]"
         >
           <div className="mb-3 flex items-center justify-between gap-2 border-b border-amber-300/15 pb-2.5">
             <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
-              <Bookmark className="h-4 w-4 text-amber-300 fill-amber-300/40" aria-hidden="true" />
-              <span>المنشورات المحفوظة ({savedPosts.length})</span>
+              <ImageIcon className="h-4 w-4 text-amber-300" aria-hidden="true" />
+              <span>منشوراتي ({myPosts.length})</span>
             </h2>
-            <button
-              type="button"
-              onClick={() => void loadSavedPosts()}
-              className="text-[11px] font-bold text-amber-200 hover:underline"
-            >
-              تحديث
-            </button>
+            <div className="flex items-center gap-2">
+              {onOpenFeed && (
+                <button
+                  type="button"
+                  onClick={onOpenFeed}
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-400/15 px-2.5 py-1 text-[10.5px] font-bold text-amber-100 hover:bg-amber-400/25"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>نشر</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadMyPosts()}
+                className="text-[11px] font-bold text-amber-200 hover:underline"
+              >
+                تحديث
+              </button>
+            </div>
           </div>
 
-          {savedLoading ? (
+          {myPostsLoading && myPosts.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-10 text-purple-200/80">
               <Loader2 className="h-6 w-6 animate-spin text-amber-300" />
-              <p className="text-xs font-bold">جاري تحميل المحفوظات...</p>
+              <p className="text-xs font-bold">جاري تحميل منشوراتك...</p>
             </div>
-          ) : savedPosts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
-              <Bookmark className="h-9 w-9 text-amber-300/40" />
-              <p className="text-xs font-bold text-amber-100">لا توجد منشورات محفوظة بعد</p>
+          ) : myPosts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-center">
+              <ImageIcon className="h-9 w-9 text-amber-300/40" />
+              <p className="text-xs font-bold text-amber-100">لم تنشر أي محتوى بعد</p>
               <p className="text-[11px] text-purple-200/75">
-                اضغط على أيقونة الحفظ على أي صورة أو ريلز أو فيديو لتظهر هنا.
+                شارك صورك والريلز والفيديوهات من قسم اللحظات لتظهر هنا في ملفك الشخصي.
               </p>
+              {onOpenFeed && (
+                <button
+                  type="button"
+                  onClick={onOpenFeed}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-amber-200/70 bg-gradient-to-b from-[#ffe58f] to-[#d99d2b] px-4 py-1.5 text-xs font-black text-[#261102]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>الذهاب إلى اللحظات</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-2">
-              {savedPosts.map((post) => {
+              {myPosts.map((post) => {
                 const isVideo = post.mediaKind === 'video' || post.mediaKind === 'reel';
+                const likesCount = post.likesCount ?? post.likeUids?.length ?? 0;
                 return (
                   <div
                     key={post.id}
@@ -921,7 +976,7 @@ export function ProfileView({
                   >
                     <button
                       type="button"
-                      onClick={() => setPreviewSavedPost(post)}
+                      onClick={() => setPreviewMyPost(post)}
                       className="block h-full w-full"
                     >
                       {isVideo ? (
@@ -935,13 +990,13 @@ export function ProfileView({
                       ) : (
                         <img
                           src={post.mediaUrl}
-                          alt={post.caption || 'منشور محفوظ'}
+                          alt={post.caption || 'منشور'}
                           loading="lazy"
                           className="h-full w-full object-cover"
                         />
                       )}
                       {isVideo && (
-                        <span className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-amber-200">
+                        <span className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-amber-200">
                           {post.mediaKind === 'reel' ? (
                             <Clapperboard className="h-3 w-3" />
                           ) : (
@@ -949,14 +1004,10 @@ export function ProfileView({
                           )}
                         </span>
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleUnsavePost(post.id)}
-                      aria-label="إزالة من المحفوظات"
-                      className="absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-amber-300 hover:text-rose-300"
-                    >
-                      <Bookmark className="h-3 w-3 fill-current" />
+                      <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-gradient-to-t from-black/80 to-transparent px-1 pb-1.5 pt-4 text-[10px] font-black text-white">
+                        <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
+                        <span className="font-mono-num">{likesCount}</span>
+                      </span>
                     </button>
                   </div>
                 );
@@ -964,32 +1015,36 @@ export function ProfileView({
             </div>
           )}
 
-          {previewSavedPost && (
+          {previewMyPost && (
             <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/90 p-3 backdrop-blur-sm">
               <div className="relative flex max-h-[90dvh] w-full max-w-[400px] flex-col overflow-hidden rounded-3xl border border-amber-300/40 bg-[#14072b]">
                 <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <img
-                      src={previewSavedPost.authorAvatar}
-                      alt={previewSavedPost.authorName}
+                      src={previewMyPost.authorAvatar}
+                      alt={previewMyPost.authorName}
                       className="h-7 w-7 rounded-full object-cover"
                     />
                     <span className="truncate text-xs font-black text-amber-100">
-                      {previewSavedPost.authorName}
+                      {previewMyPost.authorName}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void handleUnsavePost(previewSavedPost.id)}
-                      className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 text-[10.5px] font-bold text-rose-200"
+                      disabled={deletingPostId === previewMyPost.id}
+                      onClick={() => setConfirmDeletePostId(previewMyPost.id)}
+                      className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 text-[10.5px] font-bold text-rose-200 disabled:opacity-50"
                     >
-                      <Bookmark className="h-3 w-3 fill-current" />
-                      <span>إزالة</span>
+                      <Trash2 className="h-3 w-3" />
+                      <span>حذف</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPreviewSavedPost(null)}
+                      onClick={() => {
+                        setConfirmDeletePostId(null);
+                        setPreviewMyPost(null);
+                      }}
                       aria-label="إغلاق المعاينة"
                       className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white"
                     >
@@ -997,29 +1052,71 @@ export function ProfileView({
                     </button>
                   </div>
                 </div>
-                <div className="flex max-h-[65dvh] items-center justify-center bg-black">
-                  {previewSavedPost.mediaKind === 'video' ||
-                  previewSavedPost.mediaKind === 'reel' ? (
+                {confirmDeletePostId === previewMyPost.id && (
+                  <div className="flex items-center justify-between gap-2 border-b border-rose-400/30 bg-rose-950/75 px-3.5 py-2 text-[11px]">
+                    <span className="font-bold text-rose-100">
+                      هل أنت متأكد من حذف هذا {previewMyPost.mediaKind === 'reel' ? 'الريلز' : previewMyPost.mediaKind === 'video' ? 'الفيديو' : 'المنشور'}؟
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={deletingPostId === previewMyPost.id}
+                        onClick={() => void handleDeleteMyPost(previewMyPost.id)}
+                        className="rounded-full bg-rose-500 px-2.5 py-1 text-[10px] font-black text-white disabled:opacity-50"
+                      >
+                        {deletingPostId === previewMyPost.id ? '...' : 'نعم، حذف'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePostId(null)}
+                        className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-purple-100"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="flex max-h-[60dvh] items-center justify-center bg-black">
+                  {previewMyPost.mediaKind === 'video' ||
+                  previewMyPost.mediaKind === 'reel' ? (
                     <video
-                      src={previewSavedPost.mediaUrl}
+                      src={previewMyPost.mediaUrl}
                       controls
                       autoPlay
                       playsInline
-                      className="max-h-[65dvh] w-full object-contain"
+                      className="max-h-[60dvh] w-full object-contain"
                     />
                   ) : (
                     <img
-                      src={previewSavedPost.mediaUrl}
-                      alt={previewSavedPost.caption || 'منشور محفوظ'}
-                      className="max-h-[65dvh] w-full object-contain"
+                      src={previewMyPost.mediaUrl}
+                      alt={previewMyPost.caption || 'منشور'}
+                      className="max-h-[60dvh] w-full object-contain"
                     />
                   )}
                 </div>
-                {previewSavedPost.caption && (
-                  <p className="p-3 text-xs leading-relaxed text-purple-100">
-                    {previewSavedPost.caption}
-                  </p>
-                )}
+                <div className="space-y-1.5 p-3">
+                  <div className="flex items-center gap-3 text-[11px] font-bold text-purple-200">
+                    <span className="inline-flex items-center gap-1">
+                      <Heart className="h-3.5 w-3.5 text-rose-400" />
+                      {previewMyPost.likesCount ?? previewMyPost.likeUids?.length ?? 0}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <MessageCircle className="h-3.5 w-3.5 text-amber-200" />
+                      {previewMyPost.comments?.length ?? 0}
+                    </span>
+                    {previewMyPost.giftsTotal > 0 && (
+                      <span className="inline-flex items-center gap-1 text-amber-300">
+                        <Gift className="h-3.5 w-3.5" />
+                        {previewMyPost.giftsTotal.toLocaleString('en-US')}
+                      </span>
+                    )}
+                  </div>
+                  {previewMyPost.caption && (
+                    <p className="text-xs leading-relaxed text-purple-100">
+                      {previewMyPost.caption}
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1184,8 +1281,8 @@ export function ProfileView({
                 </h2>
                 <p className="mt-1 text-xs text-purple-200/80">
                   {dailyClaimed
-                    ? 'تمت إضافة 300 عملة إلى رصيدك اليوم'
-                    : 'احصل على 300 عملة مجانية'}
+                    ? 'تمت إضافة 300 ذهب إلى رصيدك اليوم'
+                    : 'احصل على 300 ذهب مجانية'}
                 </p>
               </div>
               <button
@@ -1261,7 +1358,7 @@ export function ProfileView({
                 <strong className="font-mono-num text-amber-200" data-testid="profile-coins-balance">
                   {hasUserUnlimitedCoins(currentUser)
                     ? '∞ بلا حدود'
-                    : `${currentUser.coins.toLocaleString('en-US')} عملة`}
+                    : `${currentUser.coins.toLocaleString('en-US')} ذهب`}
                 </strong>{' '}
                 · <span className="font-mono-num">{fullTimeline.length}</span> حدث
               </p>
@@ -1418,6 +1515,85 @@ export function ProfileView({
                 {giftPreferences.reducedEffects ? 'مفعّل' : 'كامل'}
               </span>
             </button>
+
+            {onUpdateFriendPrivacy && (
+              <>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={currentUser.allowFriendRoomFollow !== false}
+                  data-testid="toggle-allow-room-follow"
+                  onClick={() =>
+                    onUpdateFriendPrivacy({
+                      allowFriendRoomFollow: currentUser.allowFriendRoomFollow === false,
+                    })
+                  }
+                  className="flex min-h-[52px] w-full items-center justify-between gap-3 py-2 text-right"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Radio
+                      className={`h-4 w-4 shrink-0 ${
+                        currentUser.allowFriendRoomFollow !== false
+                          ? 'text-amber-300'
+                          : 'text-rose-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="text-xs font-semibold text-white">تتبع الغرفة للأصدقاء</p>
+                      <p className="text-[11px] text-purple-200/75">
+                        السماح لأصدقائك برؤية اسم الغرفة التي تتواجد بها
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 text-xs font-bold ${
+                      currentUser.allowFriendRoomFollow !== false
+                        ? 'text-emerald-300'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {currentUser.allowFriendRoomFollow !== false ? 'مسموح' : 'مخفي'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={currentUser.allowFriendGameSpectate !== false}
+                  data-testid="toggle-allow-game-spectate"
+                  onClick={() =>
+                    onUpdateFriendPrivacy({
+                      allowFriendGameSpectate: currentUser.allowFriendGameSpectate === false,
+                    })
+                  }
+                  className="flex min-h-[52px] w-full items-center justify-between gap-3 py-2 text-right"
+                >
+                  <div className="flex items-center gap-2.5">
+                    {currentUser.allowFriendGameSpectate !== false ? (
+                      <Eye className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
+                    ) : (
+                      <EyeOff className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+                    )}
+                    <div>
+                      <p className="text-xs font-semibold text-white">مشاهدة المباريات للأصدقاء</p>
+                      <p className="text-[11px] text-purple-200/75">
+                        السماح أو منع المشاهدين من متابعة مبارياتك المباشرة
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 text-xs font-bold ${
+                      currentUser.allowFriendGameSpectate !== false
+                        ? 'text-emerald-300'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {currentUser.allowFriendGameSpectate !== false ? 'مسموح' : 'مغلق'}
+                  </span>
+                </button>
+              </>
+            )}
           </div>
 
           {/* Account Security: Switch Gmail / Email & Change Password */}

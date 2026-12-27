@@ -1152,7 +1152,7 @@ export function AdminCurrencyAuditPanel({
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-amber-300">
                   <Coins className="h-4 w-4" />
-                  مصادر النقود
+                  مصادر الذهب
                 </span>
                 <span className="font-mono-num text-sm font-black text-white tabular-nums">
                   {audit.coinsSummary.balance.toLocaleString('en-US')}
@@ -1164,7 +1164,7 @@ export function AdminCurrencyAuditPanel({
               </p>
               <div className="mt-2.5 divide-y divide-white/10">
                 {audit.coinsSummary.bySource.length === 0 ? (
-                  <p className="py-3 text-xs text-white/50">لا توجد حركات نقود مسجلة.</p>
+                  <p className="py-3 text-xs text-white/50">لا توجد حركات ذهب مسجلة.</p>
                 ) : (
                   audit.coinsSummary.bySource.map((s) => (
                     <div key={s.kind} className="flex items-center justify-between py-2 text-xs">
@@ -1235,7 +1235,7 @@ export function AdminCurrencyAuditPanel({
                 {(
                   [
                     { id: 'all', label: 'الكل' },
-                    { id: 'coins', label: 'النقود' },
+                    { id: 'coins', label: 'الذهب' },
                     { id: 'gems', label: 'الجواهر' },
                   ] as const
                 ).map((f) => (
@@ -1267,7 +1267,7 @@ export function AdminCurrencyAuditPanel({
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-bold text-white leading-snug">
                           <span className={isGems ? 'text-teal-300' : 'text-amber-300'}>
-                            [{isGems ? 'جواهر' : 'نقود'}]
+                            [{isGems ? 'جواهر' : 'ذهب'}]
                           </span>{' '}
                           {tx.title}
                         </p>
@@ -1321,7 +1321,7 @@ export function AdminCurrencyAuditPanel({
           <div className="flex items-center justify-between border-b border-white/10 bg-[#200a40] px-4 py-3">
             <h3 className="inline-flex items-center gap-2 text-sm font-extrabold">
               <Wallet className="h-4 w-4 text-teal-300" />
-              تدقيق مصادر النقود والجواهر
+              تدقيق مصادر الذهب والجواهر
             </h3>
             <button
               type="button"

@@ -8,9 +8,17 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { AudioConnectionStatus, PinnedThrowState, SoundboardCategory, ThrowablePlayEvent } from './src/types.ts';
+import type {
+  AudioConnectionStatus,
+  PinnedThrowState,
+  SoundboardCategory,
+  ThrowablePlayEvent,
+  VotingMatchOutcome,
+  VotingMatchStatus,
+} from './src/types.ts';
 import { BUILT_IN_THROWABLE_IDS } from './src/data/throwableActions.ts';
 import { sawtnaStore } from './server/store.ts';
+import { fetchUpcomingRealMatches } from './server/matchSync.ts';
 import {
   SNAKES_TURN_TIMEOUT_MS,
   sanitizeGameForViewer,
@@ -1188,7 +1196,8 @@ async function startServer(): Promise<void> {
     const uid = getUidFromReq(req);
     reconcileLiveRoomPresence(false);
     const data = sawtnaStore.getBootstrap(uid);
-    res.json({ ok: true, ...data });
+    // Room chat stays saved on server/DB, but entering users never receive old chat history
+    res.json({ ok: true, ...data, messagesByRoom: {} });
   });
 
   app.patch('/api/profile', (req: Request, res: Response) => {
@@ -1961,24 +1970,28 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/matchmake', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, mode, maxPlayers, matchMode, targetPoints } = (req.body || {}) as {
+    const { gameType, mode, maxPlayers, matchMode, targetPoints, stakeCurrency, entryFee } = (req.body || {}) as {
       gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
       mode?: 'matchmake' | 'create_public';
       maxPlayers?: 2 | 4;
       matchMode?: 'single_round' | 'points';
       targetPoints?: number;
+      stakeCurrency?: 'coins' | 'gems';
+      entryFee?: number;
     };
     const result = sawtnaStore.matchmakeOnlineGame(
       uid,
       gameType,
       mode === 'create_public' ? 'create_public' : 'matchmake',
       maxPlayers,
-      { matchMode, targetPoints }
+      { matchMode, targetPoints, stakeCurrency, entryFee }
     );
     if (!result.ok || !result.game) {
       res.status(400).json(result);
       return;
     }
+    const updatedUser = sawtnaStore.getUser(uid);
+    if (updatedUser) sendToUid(uid, { type: 'user:updated', user: updatedUser });
     broadcastGameUpdate(result.game.id);
     sawtnaStore.logActivity({
       category: 'game',
@@ -1990,6 +2003,7 @@ async function startServer(): Promise<void> {
       ok: true,
       matched: Boolean(result.matched),
       game: sanitizeGameForViewer(result.game, uid),
+      user: updatedUser,
     });
   });
 
@@ -2024,24 +2038,29 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/challenge', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, friendUid, maxPlayers, matchMode, targetPoints } = (req.body || {}) as {
-      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
-      friendUid: string;
-      maxPlayers?: 2 | 4;
-      matchMode?: 'single_round' | 'points';
-      targetPoints?: number;
-    };
+    const { gameType, friendUid, maxPlayers, matchMode, targetPoints, stakeCurrency, entryFee } =
+      (req.body || {}) as {
+        gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+        friendUid: string;
+        maxPlayers?: 2 | 4;
+        matchMode?: 'single_round' | 'points';
+        targetPoints?: number;
+        stakeCurrency?: 'coins' | 'gems';
+        entryFee?: number;
+      };
     const result = sawtnaStore.createOnlineFriendChallenge(
       uid,
       gameType,
       friendUid,
       maxPlayers,
-      { matchMode, targetPoints }
+      { matchMode, targetPoints, stakeCurrency, entryFee }
     );
     if (!result.ok || !result.game || !result.invite) {
       res.status(400).json(result);
       return;
     }
+    const updatedUser = sawtnaStore.getUser(uid);
+    if (updatedUser) sendToUid(uid, { type: 'user:updated', user: updatedUser });
     sendToUid(friendUid, { type: 'online-game:invite', invite: result.invite });
     broadcastGameUpdate(result.game.id);
     sawtnaStore.logActivity({
@@ -2055,7 +2074,196 @@ async function startServer(): Promise<void> {
       ok: true,
       invite: result.invite,
       game: sanitizeGameForViewer(result.game, uid),
+      user: updatedUser,
     });
+  });
+
+  /* ==================== REAL MATCH VOTING REST ROUTES (GEMS ONLY) ==================== */
+
+  const runMatchVotingSync = async () => {
+    const synced = await fetchUpcomingRealMatches(7, 1);
+    const applied = sawtnaStore.applySyncedFixtures(synced.fixtures, synced.fetchedAt);
+    for (const notif of applied.notifications) {
+      sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+    }
+    for (const affectedUid of applied.affectedUids) {
+      const u = sawtnaStore.getUser(affectedUid);
+      if (u) sendToUid(affectedUid, { type: 'user:updated', user: u });
+    }
+    if (applied.added > 0 || applied.updated > 0 || applied.settledMatchIds.length > 0) {
+      broadcastAll({ type: 'match_voting:updated', lastMatchSyncAt: synced.fetchedAt });
+    }
+    return { ...synced, ...applied };
+  };
+
+  app.get('/api/match-voting/matches', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const snap = sawtnaStore.getMatchVotingSnapshot(uid);
+    res.json({ ok: true, ...snap });
+  });
+
+  app.post('/api/match-voting/vote', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { matchId, choice, amount } = (req.body || {}) as {
+      matchId?: string;
+      choice?: VotingMatchOutcome;
+      amount?: number;
+    };
+    const result = sawtnaStore.placeMatchVote(
+      uid,
+      String(matchId || ''),
+      choice as VotingMatchOutcome,
+      Number(amount)
+    );
+    if (!result.ok || !result.match) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.user) sendToUid(uid, { type: 'user:updated', user: result.user });
+    broadcastAll({ type: 'match_voting:updated', matchId: result.match.id });
+    sawtnaStore.logActivity({
+      category: 'game',
+      actorUid: uid,
+      action: 'تصويت على مباراة',
+      details: `${result.match.homeTeam} × ${result.match.awayTeam} (${choice} · ${Number(amount)} جوهرة)`,
+    });
+    res.json(result);
+  });
+
+  app.post('/api/admin/match-voting/sync', async (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({ ok: false, needsAdminPin: true, error: 'يلزم تأكيد رمز أمان الإدارة.' });
+      return;
+    }
+    try {
+      const result = await runMatchVotingSync();
+      const snap = sawtnaStore.getMatchVotingSnapshot(uid);
+      res.json({
+        ok: true,
+        sourceOk: result.sourceOk,
+        added: result.added,
+        updated: result.updated,
+        settledCount: result.settledMatchIds.length,
+        ...snap,
+      });
+    } catch {
+      res.status(502).json({ ok: false, error: 'تعذر جلب المباريات من المصدر الخارجي حالياً.' });
+    }
+  });
+
+  app.post('/api/admin/match-voting/matches', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({ ok: false, needsAdminPin: true, error: 'يلزم تأكيد رمز أمان الإدارة.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      id?: string;
+      leagueName?: string;
+      homeTeam?: string;
+      awayTeam?: string;
+      homeLogo?: string;
+      awayLogo?: string;
+      kickoffAt?: number;
+      status?: VotingMatchStatus;
+      scoreHome?: number;
+      scoreAway?: number;
+    };
+    const result = sawtnaStore.upsertManualVotingMatch(uid, {
+      id: body.id ? String(body.id) : undefined,
+      leagueName: String(body.leagueName || ''),
+      homeTeam: String(body.homeTeam || ''),
+      awayTeam: String(body.awayTeam || ''),
+      homeLogo: body.homeLogo !== undefined ? String(body.homeLogo) : undefined,
+      awayLogo: body.awayLogo !== undefined ? String(body.awayLogo) : undefined,
+      kickoffAt: Number(body.kickoffAt),
+      status: body.status,
+      scoreHome: body.scoreHome !== undefined ? Number(body.scoreHome) : undefined,
+      scoreAway: body.scoreAway !== undefined ? Number(body.scoreAway) : undefined,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastAll({ type: 'match_voting:updated', matchId: result.match?.id });
+    res.json({ ok: true, match: result.match, ...sawtnaStore.getMatchVotingSnapshot(uid) });
+  });
+
+  app.post('/api/admin/match-voting/matches/:id/settle', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({ ok: false, needsAdminPin: true, error: 'يلزم تأكيد رمز أمان الإدارة.' });
+      return;
+    }
+    const { decision, scoreHome, scoreAway } = (req.body || {}) as {
+      decision?: VotingMatchOutcome | 'cancelled';
+      scoreHome?: number;
+      scoreAway?: number;
+    };
+    if (decision !== 'home' && decision !== 'draw' && decision !== 'away' && decision !== 'cancelled') {
+      res.status(400).json({ ok: false, error: 'يرجى تحديد نتيجة صحيحة للمباراة.' });
+      return;
+    }
+    const result = sawtnaStore.settleVotingMatch(
+      uid,
+      req.params.id,
+      decision,
+      scoreHome !== undefined ? Number(scoreHome) : undefined,
+      scoreAway !== undefined ? Number(scoreAway) : undefined
+    );
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    for (const notif of result.notifications ?? []) {
+      sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+    }
+    for (const affectedUid of result.affectedUids ?? []) {
+      const u = sawtnaStore.getUser(affectedUid);
+      if (u) sendToUid(affectedUid, { type: 'user:updated', user: u });
+    }
+    broadcastAll({ type: 'match_voting:updated', matchId: req.params.id });
+    res.json({ ok: true, match: result.match, ...sawtnaStore.getMatchVotingSnapshot(uid) });
+  });
+
+  app.delete('/api/admin/match-voting/matches/:id', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({ ok: false, needsAdminPin: true, error: 'يلزم تأكيد رمز أمان الإدارة.' });
+      return;
+    }
+    const result = sawtnaStore.deleteVotingMatch(uid, req.params.id);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    for (const affectedUid of result.affectedUids ?? []) {
+      const u = sawtnaStore.getUser(affectedUid);
+      if (u) sendToUid(affectedUid, { type: 'user:updated', user: u });
+    }
+    broadcastAll({ type: 'match_voting:updated', matchId: req.params.id });
+    res.json({ ok: true, ...sawtnaStore.getMatchVotingSnapshot(uid) });
   });
 
   app.post('/api/online-games/:gameId/invite', (req: Request, res: Response) => {
@@ -2886,6 +3094,29 @@ async function startServer(): Promise<void> {
     if (!adminUid) return;
     const targetUid = String(req.params.uid || '');
     const result = sawtnaStore.getAdminUserCurrencyAudit(targetUid);
+    if (!result.ok) {
+      res.status(404).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/admin/reports/:id/details', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({
+        ok: false,
+        needsAdminPin: true,
+        error: 'انتهت صلاحية جلسة الأمان الإدارية.',
+      });
+      return;
+    }
+    const result = sawtnaStore.getAdminReportDetails(uid, String(req.params.id || ''));
     if (!result.ok) {
       res.status(404).json(result);
       return;
@@ -4352,10 +4583,18 @@ async function startServer(): Promise<void> {
   const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Sawtna Voice Server listening on http://0.0.0.0:${PORT}`);
+    // Non-blocking startup sync for upcoming real football fixtures (next 7 days)
+    void runMatchVotingSync().catch(() => {});
   });
+
+  const matchSyncTimer = setInterval(() => {
+    void runMatchVotingSync().catch(() => {});
+  }, 30 * 60 * 1000);
+  matchSyncTimer.unref?.();
 
   const shutdown = async () => {
     clearInterval(wsHeartbeatTimer);
+    clearInterval(matchSyncTimer);
     for (const timer of botTimersByGameId.values()) {
       clearTimeout(timer);
     }

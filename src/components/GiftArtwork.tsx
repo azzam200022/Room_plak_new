@@ -1283,7 +1283,7 @@ export function GiftCelebrationOverlay({
                       <span className="font-mono-num">
                         +{activeVip.event.totalCoins.toLocaleString('en-US')}
                       </span>{' '}
-                      عملة
+                      ذهب
                     </span>
                   </motion.div>
 
@@ -1392,7 +1392,7 @@ export function GiftCelebrationOverlay({
                       <span className="font-mono-num">
                         +{activeVip.event.totalCoins.toLocaleString('en-US')}
                       </span>{' '}
-                      عملة
+                      ذهب
                     </span>
                   </motion.div>
                 )}

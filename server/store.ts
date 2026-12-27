@@ -33,6 +33,7 @@ import type {
   MemberActivityEntry,
   MicRequestItem,
   ModerationReport,
+  ModerationReportTargetType,
   ModeratorPermission,
   OnlineGameInvite,
   ProgressionSnapshot,
@@ -40,6 +41,8 @@ import type {
   PublicUserGiftSummary,
   PublicUserProfile,
   RecentOpponent,
+  ReportContextMessage,
+  ReportEvidence,
   RoomCategory,
   RoomCustomSound,
   RoomEventState,
@@ -61,8 +64,14 @@ import type {
   UserProfile,
   UserProgressState,
   VoiceRoom,
+  VotingMatch,
+  VotingMatchOutcome,
+  VotingMatchStatus,
+  VotingMatchWithMyVote,
+  MatchVote,
   WalletTransaction,
 } from '../src/types.ts';
+import type { SyncedFixture } from './matchSync.ts';
 import { GIFT_REGISTRY } from '../src/data/giftRegistry.ts';
 import {
   buildEmptySeats,
@@ -94,6 +103,7 @@ import {
   ACHIEVEMENTS_CATALOG,
   DAILY_TASKS_CATALOG,
   getUtcDayKey,
+  resolveAchievementStage,
   type ProgressMetricKey,
 } from '../src/utils/progressionRegistry.ts';
 import { sanitizeReplyTarget } from '../src/utils/chatMessageHelpers.ts';
@@ -222,6 +232,9 @@ export interface PersistedStore {
   agentsById?: Record<string, AgentProfile>;
   gemCodesById?: Record<string, GemRechargeCode>;
   agentLedgerByAgentId?: Record<string, AgentLedgerEntry[]>;
+  votingMatches?: Record<string, VotingMatch>;
+  matchVotes?: MatchVote[];
+  lastMatchSyncAt?: number;
 }
 
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -343,6 +356,9 @@ function createSeedStore(): PersistedStore {
     agentsById: {},
     gemCodesById: {},
     agentLedgerByAgentId: {},
+    votingMatches: {},
+    matchVotes: [],
+    lastMatchSyncAt: 0,
   };
 }
 
@@ -452,6 +468,9 @@ class SawtnaStore {
         u.hasUnlimitedCoins = false;
       }
     }
+    parsed.votingMatches = parsed.votingMatches ?? {};
+    parsed.matchVotes = Array.isArray(parsed.matchVotes) ? parsed.matchVotes : [];
+    parsed.lastMatchSyncAt = typeof parsed.lastMatchSyncAt === 'number' ? parsed.lastMatchSyncAt : 0;
     for (const id of Object.keys(parsed.rooms)) {
       parsed.rooms[id] = this.normalizeRoom(parsed.rooms[id]);
     }
@@ -837,6 +856,16 @@ class SawtnaStore {
     const primaryEmail = this.getPrimaryOwnerEmail();
     const email = (this.data.userEmails[uid] ?? u?.email ?? '').trim().toLowerCase();
     return Boolean(email) && email === primaryEmail;
+  }
+
+  private getPrimaryOwnerUid(): string | null {
+    const primaryEmail = this.getPrimaryOwnerEmail();
+    for (const [uid, u] of Object.entries(this.data.users)) {
+      const email = (this.data.userEmails[uid] ?? u?.email ?? '').trim().toLowerCase();
+      if (email && email === primaryEmail) return uid;
+      if (u?.isPrimaryOwner) return uid;
+    }
+    return null;
   }
 
   isTrialDemoUser(uid: string): boolean {
@@ -1300,6 +1329,7 @@ class SawtnaStore {
     if (!Array.isArray(progress.dailyClaimedIds)) progress.dailyClaimedIds = [];
     if (!progress.totals) progress.totals = {};
     if (!Array.isArray(progress.achievementsClaimedIds)) progress.achievementsClaimedIds = [];
+    if (!progress.achievementTiersClaimed) progress.achievementTiersClaimed = {};
     return progress;
   }
 
@@ -1376,21 +1406,27 @@ class SawtnaStore {
       } else {
         rawVal = Math.max(0, progress.totals[def.metric] ?? 0);
       }
-      const current = Math.min(def.target, rawVal);
-      const completed = rawVal >= def.target;
-      const claimed = progress.achievementsClaimedIds.includes(def.id);
+      const claimedStageCount = Math.max(
+        0,
+        Math.floor(progress.achievementTiersClaimed?.[def.id] ?? 0)
+      );
+      const currentStage = resolveAchievementStage(def, claimedStageCount + 1);
+      const current = Math.min(currentStage.target, rawVal);
+      const completed = rawVal >= currentStage.target;
       return {
         id: def.id,
         title: def.title,
-        description: def.description,
+        description: currentStage.description,
         icon: def.icon,
-        tier: def.tier,
+        tier: currentStage.tier,
         current,
-        target: def.target,
-        rewardCoins: def.rewardCoins,
-        rewardXp: def.rewardXp,
+        target: currentStage.target,
+        stage: currentStage.stage,
+        nextTarget: currentStage.nextTarget,
+        rewardCoins: currentStage.rewardCoins,
+        rewardXp: currentStage.rewardXp,
         completed,
-        claimed,
+        claimed: false,
       };
     });
 
@@ -1462,9 +1498,12 @@ class SawtnaStore {
     const def = ACHIEVEMENTS_CATALOG.find((a) => a.id === achievementId);
     if (!def) return { ok: false, error: 'الإنجاز غير موجود.' };
     const progress = this.ensureUserProgress(uid);
-    if (progress.achievementsClaimedIds.includes(def.id)) {
-      return { ok: false, error: 'تم استلام مكافأة هذا الإنجاز بالفعل.' };
-    }
+    const claimedStageCount = Math.max(
+      0,
+      Math.floor(progress.achievementTiersClaimed?.[def.id] ?? 0)
+    );
+    const currentStage = resolveAchievementStage(def, claimedStageCount + 1);
+
     let rawVal = 0;
     if (def.metric === 'gift_coins') {
       rawVal = Math.max(0, Math.floor(user.totalGiftsSent || 0));
@@ -1473,19 +1512,24 @@ class SawtnaStore {
     } else {
       rawVal = Math.max(0, progress.totals[def.metric] ?? 0);
     }
-    if (rawVal < def.target) {
-      return { ok: false, error: 'لم يتحقق هذا الإنجاز بعد.' };
+    if (rawVal < currentStage.target) {
+      return { ok: false, error: 'لم يتحقق هدف هذه المرحلة بعد.' };
     }
 
-    progress.achievementsClaimedIds.push(def.id);
-    if (!this.isPrimaryAdmin(uid) && !user.hasUnlimitedCoins) {
-      user.coins = Math.max(0, Math.floor((Number(user.coins) || 0) + def.rewardCoins));
+    if (!progress.achievementTiersClaimed) progress.achievementTiersClaimed = {};
+    progress.achievementTiersClaimed[def.id] = claimedStageCount + 1;
+    const legacyKey = `${def.id}_s${currentStage.stage}`;
+    if (!progress.achievementsClaimedIds.includes(legacyKey)) {
+      progress.achievementsClaimedIds.push(legacyKey);
     }
-    this.awardUserXp(uid, def.rewardXp);
+    if (!this.isPrimaryAdmin(uid) && !user.hasUnlimitedCoins) {
+      user.coins = Math.max(0, Math.floor((Number(user.coins) || 0) + currentStage.rewardCoins));
+    }
+    this.awardUserXp(uid, currentStage.rewardXp);
     this.appendWalletTx(uid, {
       kind: 'daily_reward',
-      title: `مكافأة إنجاز: ${def.title}`,
-      amount: def.rewardCoins,
+      title: `مكافأة لقب: ${def.title} (المرحلة ${currentStage.stage})`,
+      amount: currentStage.rewardCoins,
       balanceAfter: user.coins,
     });
     this.persistNow();
@@ -1493,8 +1537,8 @@ class SawtnaStore {
       ok: true,
       user: this.decorateUser(user),
       snapshot: this.getProgressionSnapshot(uid) || undefined,
-      rewardCoins: def.rewardCoins,
-      rewardXp: def.rewardXp,
+      rewardCoins: currentStage.rewardCoins,
+      rewardXp: currentStage.rewardXp,
     };
   }
 
@@ -1847,8 +1891,21 @@ class SawtnaStore {
     return { ok: true, user: this.decorateUser(user) };
   }
 
+  private enforceBanExpiry(user: UserProfile | undefined): void {
+    if (!user || !user.isBanned) return;
+    if (typeof user.banExpiresAt === 'number' && user.banExpiresAt > 0 && Date.now() >= user.banExpiresAt) {
+      user.isBanned = false;
+      user.banReason = undefined;
+      user.banExpiresAt = null;
+      user.bannedAt = undefined;
+      user.bannedByName = undefined;
+      this.scheduleSave();
+    }
+  }
+
   getBootstrap(uid: string) {
     const rawUser = this.data.users[uid] ?? this.identifyOrSyncUser({ uid });
+    this.enforceBanExpiry(rawUser);
     const user = this.decorateUser(rawUser);
     const rooms = Object.values(this.data.rooms)
       .sort((a, b) => b.createdAt - a.createdAt)
@@ -3351,7 +3408,7 @@ class SawtnaStore {
     if (!isUnlimitedSender && (!Number.isFinite(sender.coins) || sender.coins < totalCost)) {
       return {
         ok: false,
-        error: `رصيد العملات غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, sender.coins).toLocaleString('en-US')} عملة.`,
+        error: `رصيد الذهب غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} ذهب والمتاح ${Math.max(0, sender.coins).toLocaleString('en-US')} ذهب.`,
       };
     }
 
@@ -3650,23 +3707,35 @@ class SawtnaStore {
       ];
     }
 
+    const giftCurrency: CurrencyType = gift.currency === 'gems' ? 'gems' : 'coins';
     const perRecipientCost = gift.price * qty;
     const totalCost = perRecipientCost * targets.length;
     if (!Number.isSafeInteger(perRecipientCost) || !Number.isSafeInteger(totalCost) || totalCost < 0) {
       return { ok: false, error: 'قيمة العملية المالية غير صالحة.' };
     }
     const isUnlimitedSender = this.isPrimaryAdmin(sender.uid);
-    if (!isUnlimitedSender && (!Number.isFinite(sender.coins) || sender.coins < totalCost)) {
-      return {
-        ok: false,
-        error: `رصيد العملات غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, sender.coins).toLocaleString('en-US')} عملة.`,
-      };
-    }
-
+    const senderGems = Math.max(0, Math.floor(Number(sender.gems) || 0));
     if (!isUnlimitedSender) {
-      sender.coins = Math.max(0, Math.floor(sender.coins - totalCost));
+      if (giftCurrency === 'gems') {
+        if (senderGems < totalCost) {
+          return {
+            ok: false,
+            error: `رصيد الجواهر غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} جوهرة والمتاح ${senderGems.toLocaleString('en-US')} جوهرة.`,
+          };
+        }
+        sender.gems = Math.max(0, senderGems - totalCost);
+      } else {
+        if (!Number.isFinite(sender.coins) || sender.coins < totalCost) {
+          return {
+            ok: false,
+            error: `رصيد الذهب غير كافٍ. المطلوب ${totalCost.toLocaleString('en-US')} ذهب والمتاح ${Math.max(0, sender.coins).toLocaleString('en-US')} ذهب.`,
+          };
+        }
+        sender.coins = Math.max(0, Math.floor(sender.coins - totalCost));
+      }
     }
     const deductedAmount = isUnlimitedSender ? 0 : totalCost;
+    const currencyUnit = giftCurrency === 'gems' ? 'جوهرة' : 'ذهب';
     sender.totalGiftsSent += totalCost;
     this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
     this.recordUserActivity(sender.uid, 'gift_sent', 1);
@@ -3716,6 +3785,7 @@ class SawtnaStore {
         gift,
         quantity: qty,
         totalCoins: perRecipientCost,
+        currency: giftCurrency,
         createdAt: Date.now(),
       };
       createdEvents.push(ev);
@@ -3724,16 +3794,21 @@ class SawtnaStore {
       for (const credit of Object.values(split.creditsByUid)) {
         const creditUser = this.data.users[credit.uid];
         if (creditUser) {
-          creditUser.coins = Math.max(0, Math.floor(creditUser.coins + credit.totalCoins));
+          if (giftCurrency === 'gems') {
+            creditUser.gems = Math.max(0, Math.floor((Number(creditUser.gems) || 0) + credit.totalCoins));
+          } else {
+            creditUser.coins = Math.max(0, Math.floor(creditUser.coins + credit.totalCoins));
+          }
           creditUser.totalGiftsReceived += credit.totalCoins;
           creditedUidSet.add(credit.uid);
         }
         const roleLabel = credit.roles.map((r) => ROLE_LABEL_MAP[r]).join(' + ');
         const tx = this.appendWalletTx(credit.uid, {
+          currency: giftCurrency,
           kind: 'gift_received',
           title: `حصة من تقسيم هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${roleLabel})`,
           amount: credit.totalCoins,
-          balanceAfter: creditUser?.coins,
+          balanceAfter: giftCurrency === 'gems' ? creditUser?.gems : creditUser?.coins,
           counterpartyName: sender.displayName,
         });
         if (credit.uid === sender.uid) {
@@ -3750,14 +3825,14 @@ class SawtnaStore {
         });
 
         const splitSummary = isRoomOwnerPresent
-          ? `تقسيم متساوٍ ÷3: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
-          : `تقسيم ÷3: المستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')}) (صاحب الغرفة غير متواجد)`;
+          ? `تقسيم متساوٍ ÷3 (${currencyUnit}): المستلم (+${split.recipientShare.toLocaleString('en-US')}) · صاحب الغرفة (+${split.roomOwnerShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')})`
+          : `تقسيم ÷3 (${currencyUnit}): المستلم (+${split.recipientShare.toLocaleString('en-US')}) · الإدارة (+${split.appAdminShare.toLocaleString('en-US')}) (صاحب الغرفة غير متواجد)`;
 
         const gmsg = this.appendRoomMessage(room.id, {
           senderId: sender.uid,
           senderName: sender.displayName,
           senderAvatar: sender.avatarUrl,
-          text: `أرسل ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} · ${splitSummary}`,
+          text: `أرسل ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} ${currencyUnit}) إلى ${target.name} · ${splitSummary}`,
           type: 'gift',
           giftId: gift.id,
           giftName: gift.name,
@@ -3796,7 +3871,7 @@ class SawtnaStore {
           senderUid: sender.uid,
           senderName: sender.displayName,
           senderAvatar: sender.avatarUrl,
-          text: `أرسل هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} عملة) إلى ${target.name} · ${gameSplitText} 🎁`,
+          text: `أرسل هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} ذهب) إلى ${target.name} · ${gameSplitText} 🎁`,
           type: 'gift',
           createdAt: Date.now(),
         };
@@ -3825,8 +3900,8 @@ class SawtnaStore {
             type: 'gift',
             title: `هدية جديدة من ${sender.displayName}`,
             body: room
-              ? `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (ثلث القيمة)`
-              : `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} داخل المباراة وحصلت على ${split.recipientShare.toLocaleString('en-US')} عملة (ثلث القيمة)`,
+              ? `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} ذهب (ثلث القيمة)`
+              : `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} داخل المباراة وحصلت على ${split.recipientShare.toLocaleString('en-US')} ذهب (ثلث القيمة)`,
             roomId: room?.id,
             fromUid: sender.uid,
             fromName: sender.displayName,
@@ -3839,7 +3914,7 @@ class SawtnaStore {
           this.pushNotification(room.hostId, {
             type: 'gift',
             title: `عائد ثلث الهدية في غرفتك "${room.title}"`,
-            body: `حصلت على ${split.roomOwnerShare.toLocaleString('en-US')} عملة من هدية ${gift.name} المرسلة إلى ${target.name}`,
+            body: `حصلت على ${split.roomOwnerShare.toLocaleString('en-US')} ذهب من هدية ${gift.name} المرسلة إلى ${target.name}`,
             roomId: room.id,
             fromUid: sender.uid,
             fromName: sender.displayName,
@@ -3943,11 +4018,12 @@ class SawtnaStore {
 
     const owned = user.ownedThemes ?? [];
     const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    const effectivePayWith: CurrencyType = theme.currency === 'gems' ? 'gems' : payWith === 'gems' ? 'gems' : 'coins';
     const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let tx: WalletTransaction | undefined;
     let deductedAmount = 0;
     if (!owned.includes(themeId) && theme.price > 0 && user.vipTier !== 'royal' && !isUnlimitedOwner) {
-      if (payWith === 'gems') {
+      if (effectivePayWith === 'gems') {
         if (currentGems < theme.price) {
           return {
             ok: false,
@@ -3968,7 +4044,7 @@ class SawtnaStore {
         if (!Number.isFinite(user.coins) || user.coins < theme.price) {
           return {
             ok: false,
-            error: `رصيد العملات غير كافٍ لشراء هذا الثيم. المطلوب ${theme.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+            error: `رصيد الذهب غير كافٍ لشراء هذا الثيم. المطلوب ${theme.price.toLocaleString('en-US')} ذهب والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} ذهب.`,
           };
         }
         user.coins = Math.max(0, Math.floor(user.coins - theme.price));
@@ -4047,7 +4123,7 @@ class SawtnaStore {
         if (!Number.isFinite(user.coins) || user.coins < pkg.priceCoins) {
           return {
             ok: false,
-            error: `رصيد العملات غير كافٍ لتفعيل هذه العضوية. المطلوب ${pkg.priceCoins.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+            error: `رصيد الذهب غير كافٍ لتفعيل هذه العضوية. المطلوب ${pkg.priceCoins.toLocaleString('en-US')} ذهب والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} ذهب.`,
           };
         }
         user.coins = Math.max(0, Math.floor(user.coins - pkg.priceCoins));
@@ -4116,11 +4192,12 @@ class SawtnaStore {
       return { ok: false, error: 'هذا العنصر مملوك لديك بالفعل.' };
     }
 
+    const effectivePayWith: CurrencyType = item.currency === 'gems' ? 'gems' : payWith === 'gems' ? 'gems' : 'coins';
     const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let deductedAmount = 0;
     let tx: WalletTransaction | undefined;
     if (!isUnlimitedOwner && !owned.includes(itemId) && item.price > 0) {
-      if (payWith === 'gems') {
+      if (effectivePayWith === 'gems') {
         if (currentGems < item.price) {
           return {
             ok: false,
@@ -4140,7 +4217,7 @@ class SawtnaStore {
         if (!Number.isFinite(user.coins) || user.coins < item.price) {
           return {
             ok: false,
-            error: `رصيد العملات غير كافٍ. المطلوب ${item.price.toLocaleString('en-US')} عملة والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} عملة.`,
+            error: `رصيد الذهب غير كافٍ. المطلوب ${item.price.toLocaleString('en-US')} ذهب والمتاح ${Math.max(0, user.coins).toLocaleString('en-US')} ذهب.`,
           };
         }
         user.coins = Math.max(0, Math.floor(user.coins - item.price));
@@ -4463,26 +4540,243 @@ class SawtnaStore {
     return { ok: true, message: msg, notification: notif };
   }
 
-  submitReport(reporterUid: string, payload: { targetType: 'user' | 'room' | 'message'; targetId: string; targetLabel?: string; roomId?: string; reason: string }): { ok: boolean; report?: ModerationReport; error?: string } {
+  submitReport(
+    reporterUid: string,
+    payload: {
+      targetType: ModerationReportTargetType;
+      targetId: string;
+      targetUid?: string;
+      targetName?: string;
+      targetLabel?: string;
+      roomId?: string;
+      reason: string;
+      evidence?: Partial<ReportEvidence>;
+    }
+  ): { ok: boolean; report?: ModerationReport; error?: string } {
     const user = this.data.users[reporterUid];
     if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
-    const reason = payload.reason.trim().slice(0, 240);
+    const reason = payload.reason.trim().slice(0, 300);
     if (reason.length < 2) return { ok: false, error: 'يرجى كتابة سبب البلاغ.' };
+
+    const validTypes = new Set<ModerationReportTargetType>([
+      'user',
+      'room',
+      'message',
+      'dm_message',
+      'room_image',
+      'room_cover',
+      'post',
+      'reel',
+      'comment',
+    ]);
+    const targetType: ModerationReportTargetType = validTypes.has(payload.targetType)
+      ? payload.targetType
+      : 'user';
+
+    let targetUid = payload.targetUid?.slice(0, 128);
+    let targetName = payload.targetName?.slice(0, 80);
+    const evidence: ReportEvidence = {
+      ...(payload.evidence ?? {}),
+      capturedAt: Date.now(),
+    };
+
+    // Enrich evidence snapshot from authoritative server state
+    if ((targetType === 'post' || targetType === 'reel') && Array.isArray(this.data.feedPosts)) {
+      const post = this.data.feedPosts.find((p) => p.id === payload.targetId);
+      if (post) {
+        targetUid = targetUid || post.authorUid;
+        targetName = targetName || post.authorName;
+        evidence.mediaUrl = post.mediaUrl;
+        evidence.mediaKind = post.mediaKind === 'reel' ? 'reel' : post.mediaKind === 'video' ? 'video' : 'image';
+        evidence.caption = post.caption;
+        evidence.parentPostId = post.id;
+      }
+    } else if (targetType === 'comment' && Array.isArray(this.data.feedPosts)) {
+      const parentPostId = payload.evidence?.parentPostId;
+      for (const post of this.data.feedPosts) {
+        if (parentPostId && post.id !== parentPostId) continue;
+        const c = post.comments.find((cm) => cm.id === payload.targetId);
+        if (c) {
+          targetUid = targetUid || c.authorUid;
+          targetName = targetName || c.authorName;
+          evidence.reportedText = c.text;
+          evidence.commentId = c.id;
+          evidence.parentPostId = post.id;
+          evidence.mediaUrl = post.mediaUrl;
+          evidence.mediaKind = post.mediaKind === 'reel' ? 'reel' : post.mediaKind === 'video' ? 'video' : 'image';
+          evidence.caption = post.caption;
+          break;
+        }
+      }
+    } else if ((targetType === 'message' || targetType === 'room_image') && payload.roomId) {
+      const room = this.data.rooms[payload.roomId];
+      if (room) {
+        evidence.roomTitle = room.title;
+        evidence.roomCoverUrl = room.coverImage;
+      }
+      const msgs = this.data.messagesByRoom[payload.roomId] ?? [];
+      const idx = msgs.findIndex((m) => m.id === payload.targetId);
+      if (idx >= 0) {
+        const msg = msgs[idx];
+        targetUid = targetUid || msg.senderId;
+        targetName = targetName || msg.senderName;
+        evidence.messageId = msg.id;
+        evidence.reportedText = msg.text;
+        if (msg.imageUrl) {
+          evidence.mediaUrl = msg.imageUrl;
+          evidence.mediaKind = 'image';
+        } else if (msg.stickerUrl) {
+          evidence.mediaUrl = msg.stickerUrl;
+          evidence.mediaKind = 'sticker';
+        }
+        const start = Math.max(0, idx - 6);
+        const end = Math.min(msgs.length, idx + 7);
+        evidence.contextMessages = msgs.slice(start, end).map((m): ReportContextMessage => ({
+          id: m.id,
+          senderUid: m.senderId,
+          senderName: m.senderName,
+          text: m.text,
+          imageUrl: m.imageUrl,
+          stickerUrl: m.stickerUrl,
+          createdAt: m.createdAt,
+          isReported: m.id === msg.id,
+        }));
+      }
+    } else if (targetType === 'dm_message') {
+      const dms = this.data.directMessages ?? [];
+      const idx = dms.findIndex((m) => m.id === payload.targetId);
+      if (idx >= 0) {
+        const dm = dms[idx];
+        targetUid = targetUid || dm.senderUid;
+        targetName = targetName || dm.senderName;
+        evidence.messageId = dm.id;
+        evidence.reportedText = dm.text;
+        if (dm.imageUrl) {
+          evidence.mediaUrl = dm.imageUrl;
+          evidence.mediaKind = 'image';
+        } else if (dm.stickerUrl) {
+          evidence.mediaUrl = dm.stickerUrl;
+          evidence.mediaKind = 'sticker';
+        }
+        const thread = dms.filter(
+          (m) =>
+            (m.senderUid === dm.senderUid && m.friendUid === dm.friendUid) ||
+            (m.senderUid === dm.friendUid && m.friendUid === dm.senderUid)
+        );
+        const tIdx = thread.findIndex((m) => m.id === dm.id);
+        const start = Math.max(0, tIdx - 6);
+        const end = Math.min(thread.length, tIdx + 7);
+        evidence.contextMessages = thread.slice(start, end).map((m): ReportContextMessage => ({
+          id: m.id,
+          senderUid: m.senderUid,
+          senderName: m.senderName,
+          text: m.text,
+          imageUrl: m.imageUrl,
+          stickerUrl: m.stickerUrl,
+          createdAt: m.createdAt,
+          isReported: m.id === dm.id,
+        }));
+      }
+    } else if (targetType === 'room' || targetType === 'room_cover') {
+      const room = this.data.rooms[payload.roomId || payload.targetId];
+      if (room) {
+        targetUid = targetUid || room.hostId;
+        targetName = targetName || room.hostName;
+        evidence.roomTitle = room.title;
+        evidence.roomCoverUrl = room.coverImage;
+        evidence.roomDescription = room.description;
+        if (targetType === 'room_cover' && room.coverImage) {
+          evidence.mediaUrl = room.coverImage;
+          evidence.mediaKind = 'image';
+        }
+        const msgs = this.data.messagesByRoom[room.id] ?? [];
+        evidence.contextMessages = msgs.slice(-12).map((m): ReportContextMessage => ({
+          id: m.id,
+          senderUid: m.senderId,
+          senderName: m.senderName,
+          text: m.text,
+          imageUrl: m.imageUrl,
+          stickerUrl: m.stickerUrl,
+          createdAt: m.createdAt,
+        }));
+      }
+    } else if (targetType === 'user') {
+      const targetUser = this.data.users[payload.targetId];
+      if (targetUser) {
+        targetUid = targetUser.uid;
+        targetName = targetUser.displayName;
+      }
+    }
+
     const rep: ModerationReport = {
       id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       reporterId: reporterUid,
       reporterName: user.displayName,
-      targetType: payload.targetType,
+      targetType,
       targetId: payload.targetId.slice(0, 128),
-      targetLabel: payload.targetLabel?.slice(0, 80),
+      targetUid,
+      targetName,
+      targetLabel: payload.targetLabel?.slice(0, 100) || targetName,
       roomId: payload.roomId?.slice(0, 128),
       reason,
+      evidence,
       status: 'open',
       createdAt: Date.now(),
     };
     this.data.reports.unshift(rep);
+    if (this.data.reports.length > 300) {
+      this.data.reports = this.data.reports.slice(0, 300);
+    }
     this.scheduleSave();
     return { ok: true, report: rep };
+  }
+
+  getAdminReportDetails(actorUid: string, reportId: string) {
+    if (!this.isAppAdmin(actorUid)) {
+      return { ok: false, error: 'صلاحيات الإدارة مطلوبة.' };
+    }
+    const report = this.data.reports.find((r) => r.id === reportId);
+    if (!report) {
+      return { ok: false, error: 'البلاغ غير موجود.' };
+    }
+    const targetUid = report.targetUid || (report.targetType === 'user' ? report.targetId : undefined);
+    const targetUser = targetUid ? this.data.users[targetUid] : undefined;
+    if (targetUser) this.enforceBanExpiry(targetUser);
+
+    const targetUserPosts = targetUid
+      ? (this.data.feedPosts ?? []).filter((p) => p.authorUid === targetUid).slice(0, 40)
+      : [];
+    const targetUserRooms = targetUid
+      ? Object.values(this.data.rooms)
+          .filter((r) => r.hostId === targetUid)
+          .map((r) => ({
+            id: r.id,
+            title: r.title,
+            coverImage: r.coverImage,
+            description: r.description,
+            status: r.status,
+            listenerCount: r.listenerCount,
+          }))
+      : [];
+    const recentRoomMessages =
+      report.roomId && this.data.messagesByRoom[report.roomId]
+        ? this.data.messagesByRoom[report.roomId].slice(-30)
+        : [];
+    const recentDirectMessages = targetUid
+      ? (this.data.directMessages ?? [])
+          .filter((m) => m.senderUid === targetUid || m.friendUid === targetUid)
+          .slice(-25)
+      : [];
+
+    return {
+      ok: true,
+      report,
+      targetUser: targetUser ? this.decorateUser(targetUser) : null,
+      targetUserPosts,
+      targetUserRooms,
+      recentRoomMessages,
+      recentDirectMessages,
+    };
   }
 
   /* ==================== GAMES (ROOM & ONLINE ISOLATED) ==================== */
@@ -4551,7 +4845,12 @@ class SawtnaStore {
     gameType: RoomGameType,
     mode: 'matchmake' | 'create_public' = 'matchmake',
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      stakeCurrency?: CurrencyType;
+      entryFee?: number;
+    }
   ): { ok: boolean; game?: RoomGameState; matched?: boolean; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -4559,11 +4858,35 @@ class SawtnaStore {
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
     const targetMax = normalizeMaxPlayers(gameType, maxPlayers);
+    const stakeCurrency: CurrencyType = matchConfig?.stakeCurrency === 'gems' ? 'gems' : 'coins';
+    const rawFee = Math.floor(Number(matchConfig?.entryFee));
+    if (!Number.isFinite(rawFee) || rawFee < 50) {
+      return {
+        ok: false,
+        error: 'لا يوجد دخول مجاني في الألعاب التنافسية. الحد الأدنى لدخول المباراة 50 ذهب أو جوهرة.',
+      };
+    }
+    const entryFee = Math.min(100_000, rawFee);
+    const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    if (!isUnlimitedOwner) {
+      const avail =
+        stakeCurrency === 'gems'
+          ? Math.max(0, Math.floor(Number(user.gems) || 0))
+          : Math.max(0, Math.floor(Number(user.coins) || 0));
+      if (avail < entryFee) {
+        return {
+          ok: false,
+          error: `رصيد ${stakeCurrency === 'gems' ? 'الجواهر' : 'الذهب'} غير كافٍ للدخول (${entryFee.toLocaleString('en-US')}).`,
+        };
+      }
+    }
     const dominoCfg =
       gameType === 'domino'
         ? normalizeDominoMatchConfig(matchConfig?.matchMode, matchConfig?.targetPoints)
         : null;
     const matchesDominoConfig = (g: RoomGameState) => {
+      if ((g.stakeCurrency ?? 'coins') !== stakeCurrency) return false;
+      if ((g.entryFee ?? 0) !== entryFee) return false;
       if (!dominoCfg) return true;
       const gMode = g.matchMode ?? 'points';
       if (gMode !== dominoCfg.matchMode) return false;
@@ -4611,17 +4934,46 @@ class SawtnaStore {
           seat: openMatch.players.length,
         });
         if (joined.ok && joined.game) {
-          let nextGame = joined.game;
+          if (entryFee > 0 && !isUnlimitedOwner) {
+            if (stakeCurrency === 'gems') {
+              user.gems = Math.max(0, Math.floor((Number(user.gems) || 0) - entryFee));
+            } else {
+              user.coins = Math.max(0, Math.floor(user.coins - entryFee));
+            }
+            this.appendWalletTx(uid, {
+              currency: stakeCurrency,
+              kind: 'game_reward',
+              title: `رسوم دخول مباراة ${getGameArabicTitle(gameType)} (${stakeCurrency === 'gems' ? 'جواهر' : 'ذهب'})`,
+              amount: -entryFee,
+              balanceAfter: stakeCurrency === 'gems' ? user.gems : user.coins,
+            });
+          }
+          let nextGame = { ...joined.game, stakeCurrency, entryFee };
           // Auto-start when table reaches its target capacity (2 for 2-player, 4 for 4-player)
           if (nextGame.players.length >= getEffectiveMaxPlayers(nextGame)) {
             const started = startRoomGame(nextGame, nextGame.hostUid);
-            if (started.ok && started.game) nextGame = started.game;
+            if (started.ok && started.game) nextGame = { ...started.game, stakeCurrency, entryFee };
           }
           this.data.gamesById[openMatch.id] = nextGame;
           this.scheduleSave();
           return { ok: true, game: nextGame, matched: true };
         }
       }
+    }
+
+    if (entryFee > 0 && !isUnlimitedOwner) {
+      if (stakeCurrency === 'gems') {
+        user.gems = Math.max(0, Math.floor((Number(user.gems) || 0) - entryFee));
+      } else {
+        user.coins = Math.max(0, Math.floor(user.coins - entryFee));
+      }
+      this.appendWalletTx(uid, {
+        currency: stakeCurrency,
+        kind: 'game_reward',
+        title: `رسوم دخول مباراة ${getGameArabicTitle(gameType)} (${stakeCurrency === 'gems' ? 'جواهر' : 'ذهب'})`,
+        amount: -entryFee,
+        balanceAfter: stakeCurrency === 'gems' ? user.gems : user.coins,
+      });
     }
 
     const id = `online_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -4631,12 +4983,16 @@ class SawtnaStore {
       avatarUrl: user.avatarUrl,
       seat: 0,
     };
-    const created = createGameSession(id, gameType, hostPlayer, {
-      scope: 'online',
-      visibility: 'public',
-      maxPlayers: targetMax,
-      ...(dominoCfg ?? {}),
-    });
+    const created: RoomGameState = {
+      ...createGameSession(id, gameType, hostPlayer, {
+        scope: 'online',
+        visibility: 'public',
+        maxPlayers: targetMax,
+        ...(dominoCfg ?? {}),
+      }),
+      stakeCurrency,
+      entryFee,
+    };
     this.data.gamesById[id] = created;
     this.scheduleSave();
     return { ok: true, game: created, matched: false };
@@ -4763,7 +5119,12 @@ class SawtnaStore {
     gameType: RoomGameType,
     targetFriendUid: string,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      stakeCurrency?: CurrencyType;
+      entryFee?: number;
+    }
   ): { ok: boolean; game?: RoomGameState; invite?: OnlineGameInvite; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -4773,6 +5134,41 @@ class SawtnaStore {
     if (!host || !target) return { ok: false, error: 'الصديق غير موجود.' };
     if (hostUid === targetFriendUid) {
       return { ok: false, error: 'لا يمكنك تحدي نفسك.' };
+    }
+
+    const stakeCurrency: CurrencyType = matchConfig?.stakeCurrency === 'gems' ? 'gems' : 'coins';
+    const rawFee = Math.floor(Number(matchConfig?.entryFee ?? 50));
+    if (!Number.isFinite(rawFee) || rawFee < 50) {
+      return {
+        ok: false,
+        error: 'لا يوجد دخول مجاني في الألعاب التنافسية. الحد الأدنى 50 ذهب أو جوهرة.',
+      };
+    }
+    const entryFee = Math.min(100_000, rawFee);
+    const isHostOwner = this.isPrimaryAdmin(hostUid);
+    if (!isHostOwner) {
+      const avail =
+        stakeCurrency === 'gems'
+          ? Math.max(0, Math.floor(Number(host.gems) || 0))
+          : Math.max(0, Math.floor(Number(host.coins) || 0));
+      if (avail < entryFee) {
+        return {
+          ok: false,
+          error: `رصيد ${stakeCurrency === 'gems' ? 'الجواهر' : 'الذهب'} غير كافٍ للدخول (${entryFee.toLocaleString('en-US')}).`,
+        };
+      }
+      if (stakeCurrency === 'gems') {
+        host.gems = Math.max(0, Math.floor((Number(host.gems) || 0) - entryFee));
+      } else {
+        host.coins = Math.max(0, Math.floor(host.coins - entryFee));
+      }
+      this.appendWalletTx(hostUid, {
+        currency: stakeCurrency,
+        kind: 'game_reward',
+        title: `رسوم دخول تحدي صديق - ${getGameArabicTitle(gameType)} (${stakeCurrency === 'gems' ? 'جواهر' : 'ذهب'})`,
+        amount: -entryFee,
+        balanceAfter: stakeCurrency === 'gems' ? host.gems : host.coins,
+      });
     }
 
     const id = `online_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -4787,13 +5183,17 @@ class SawtnaStore {
       gameType === 'domino'
         ? normalizeDominoMatchConfig(matchConfig?.matchMode, matchConfig?.targetPoints)
         : undefined;
-    const game = createGameSession(id, gameType, hostPlayer, {
-      scope: 'online',
-      visibility: 'friends',
-      invitedUids: [targetFriendUid],
-      maxPlayers: normalizedMax,
-      ...(dominoCfg ?? {}),
-    });
+    const game: RoomGameState = {
+      ...createGameSession(id, gameType, hostPlayer, {
+        scope: 'online',
+        visibility: 'friends',
+        invitedUids: [targetFriendUid],
+        maxPlayers: normalizedMax,
+        ...(dominoCfg ?? {}),
+      }),
+      stakeCurrency,
+      entryFee,
+    };
     this.data.gamesById[id] = game;
 
     const invite: OnlineGameInvite = {
@@ -4827,22 +5227,83 @@ class SawtnaStore {
       return { ok: false, error: 'تم الرد على هذه الدعوة مسبقاً.' };
     }
 
+    const game = this.data.gamesById[invite.gameId];
     invite.status = decision;
     if (decision === 'declined') {
+      // Refund host entry fee if challenge was never started and only host joined
+      if (
+        game &&
+        game.status === 'waiting' &&
+        (game.entryFee ?? 0) > 0 &&
+        game.players.length === 1 &&
+        game.visibility === 'friends' &&
+        !this.isPrimaryAdmin(game.hostUid)
+      ) {
+        const host = this.data.users[game.hostUid];
+        const fee = Math.max(0, Math.floor(Number(game.entryFee) || 0));
+        const curr: CurrencyType = game.stakeCurrency === 'gems' ? 'gems' : 'coins';
+        if (host && fee > 0) {
+          if (curr === 'gems') {
+            host.gems = Math.max(0, Math.floor((Number(host.gems) || 0) + fee));
+          } else {
+            host.coins = Math.max(0, Math.floor(host.coins + fee));
+          }
+          this.appendWalletTx(host.uid, {
+            currency: curr,
+            kind: 'game_reward',
+            title: `استرجاع رسوم تحدي ملغى - ${getGameArabicTitle(game.gameType)} (${curr === 'gems' ? 'جواهر' : 'ذهب'})`,
+            amount: fee,
+            balanceAfter: curr === 'gems' ? host.gems : host.coins,
+          });
+        }
+        game.status = 'finished';
+      }
       this.scheduleSave();
       return { ok: true, invite };
     }
 
-    const game = this.data.gamesById[invite.gameId];
     if (!game || game.status === 'finished') {
       invite.status = 'expired';
       this.scheduleSave();
       return { ok: false, error: 'انتهت الطاولة قبل قبول الدعوة.' };
     }
 
+    const entryFee = Math.max(0, Math.floor(Number(game.entryFee) || 0));
+    const stakeCurrency: CurrencyType = game.stakeCurrency === 'gems' ? 'gems' : 'coins';
+    const joiner = this.data.users[uid];
+    const isJoinerOwner = this.isPrimaryAdmin(uid);
+    if (entryFee > 0 && joiner && !isJoinerOwner) {
+      const avail =
+        stakeCurrency === 'gems'
+          ? Math.max(0, Math.floor(Number(joiner.gems) || 0))
+          : Math.max(0, Math.floor(Number(joiner.coins) || 0));
+      if (avail < entryFee) {
+        invite.status = 'pending';
+        return {
+          ok: false,
+          error: `رصيد ${stakeCurrency === 'gems' ? 'الجواهر' : 'الذهب'} غير كافٍ لقبول التحدي (${entryFee.toLocaleString('en-US')}).`,
+        };
+      }
+    }
+
     const joinRes = this.joinGame(game.id, uid);
     if (!joinRes.ok || !joinRes.game) {
       return { ok: false, error: joinRes.error };
+    }
+
+    if (entryFee > 0 && joiner && !isJoinerOwner) {
+      if (stakeCurrency === 'gems') {
+        joiner.gems = Math.max(0, Math.floor((Number(joiner.gems) || 0) - entryFee));
+      } else {
+        joiner.coins = Math.max(0, Math.floor(joiner.coins - entryFee));
+      }
+      this.appendWalletTx(uid, {
+        currency: stakeCurrency,
+        kind: 'game_reward',
+        title: `رسوم دخول تحدي صديق - ${getGameArabicTitle(game.gameType)} (${stakeCurrency === 'gems' ? 'جواهر' : 'ذهب'})`,
+        amount: -entryFee,
+        balanceAfter: stakeCurrency === 'gems' ? joiner.gems : joiner.coins,
+      });
     }
 
     let finalGame = joinRes.game;
@@ -5051,37 +5512,133 @@ class SawtnaStore {
     reasonText?: string
   ): { matchResult: MatchSummaryResult; affectedUids: string[] } {
     const now = Date.now();
-    const matchResult = buildMatchSummaryResult(game, reasonText, now);
+    const stakeCurrency: CurrencyType = game.stakeCurrency === 'gems' ? 'gems' : 'coins';
+    const baseResult = buildMatchSummaryResult(game, reasonText, now);
+    const realPlayers = game.players.filter((p) => !isPracticeBotUid(p.uid));
+    const isPractice = realPlayers.length < game.players.length;
+    const entryFee = isPractice ? 0 : Math.max(0, Math.floor(Number(game.entryFee) || 0));
+    const potPool = entryFee > 0 ? entryFee * realPlayers.length : isPractice ? 0 : baseResult.prizePoolCoins;
+    const winners = baseResult.outcomes.filter(
+      (o) => !isPracticeBotUid(o.uid) && o.result === 'winner'
+    );
+    const hasWinner = winners.length > 0;
+    // Paid match commission: 10% of total pot (equivalent to 10% of each contestant's stake) goes to primary owner
+    const commissionAmount = entryFee > 0 && hasWinner ? Math.floor(potPool * 0.1) : 0;
+    const netPrizePool = entryFee > 0 && hasWinner ? Math.max(0, potPool - commissionAmount) : potPool;
+    const perWinnerBase =
+      entryFee > 0 && hasWinner ? Math.floor(netPrizePool / winners.length) : 0;
+    const winnerRemainder =
+      entryFee > 0 && hasWinner ? netPrizePool - perWinnerBase * winners.length : 0;
+
+    let winnerAssigned = 0;
+    const matchResult: MatchSummaryResult = {
+      ...baseResult,
+      currency: stakeCurrency,
+      prizePoolCoins: potPool,
+      commissionAmount,
+      netPrizePool,
+      winnerCoins:
+        entryFee > 0 && hasWinner
+          ? perWinnerBase + winnerRemainder
+          : isPractice
+            ? 0
+            : baseResult.winnerCoins,
+      outcomes: baseResult.outcomes.map((o) => {
+        if (isPractice || isPracticeBotUid(o.uid)) {
+          return { ...o, currency: stakeCurrency, coinsDelta: 0 };
+        }
+        if (entryFee > 0) {
+          if (o.result === 'winner') {
+            const share = perWinnerBase + (winnerAssigned === 0 ? winnerRemainder : 0);
+            winnerAssigned += 1;
+            return { ...o, currency: stakeCurrency, coinsDelta: share };
+          }
+          if (o.result === 'draw') {
+            return { ...o, currency: stakeCurrency, coinsDelta: entryFee };
+          }
+          return { ...o, currency: stakeCurrency, coinsDelta: 0 };
+        }
+        return {
+          ...o,
+          currency: stakeCurrency,
+          coinsDelta:
+            stakeCurrency === 'gems' ? Math.max(0, Math.round(o.coinsDelta / 10)) : o.coinsDelta,
+        };
+      }),
+    };
+
     const affectedUids: string[] = [];
     const gameLabel = getGameArabicTitle(game.gameType);
+    const unitLabel = stakeCurrency === 'gems' ? 'جوهرة' : 'ذهب';
 
     for (const outcome of matchResult.outcomes) {
-      if (outcome.uid.startsWith('bot_practice_') || outcome.coinsDelta <= 0) continue;
+      if (isPracticeBotUid(outcome.uid) || outcome.coinsDelta <= 0) continue;
       const u = this.data.users[outcome.uid];
-      if (u) {
-        const rewardTxId = `wt_game_${game.id}_${outcome.uid}`;
-        const prevTx = this.data.walletTransactionsByUser[outcome.uid] ?? [];
-        if (prevTx.some((t) => t.id === rewardTxId)) continue;
+      if (!u) continue;
+      const rewardTxId = `wt_game_${game.id}_${outcome.uid}`;
+      const prevTx = this.data.walletTransactionsByUser[outcome.uid] ?? [];
+      if (prevTx.some((t) => t.id === rewardTxId)) continue;
+      if (stakeCurrency === 'gems') {
+        u.gems = Math.max(0, Math.floor((Number(u.gems) || 0) + outcome.coinsDelta));
+      } else {
         u.coins = Math.max(0, Math.floor(u.coins + outcome.coinsDelta));
-        const txTitle =
-          outcome.result === 'winner'
-            ? `جائزة الفوز في ${gameLabel}`
-            : outcome.result === 'draw'
-              ? `مكافأة التعادل في ${gameLabel}`
-              : `مكافأة المشاركة في ${gameLabel}`;
-        this.data.walletTransactionsByUser[outcome.uid] = [
-          {
-            id: rewardTxId,
-            uid: outcome.uid,
-            kind: 'game_reward' as const,
-            title: txTitle,
-            amount: outcome.coinsDelta,
-            balanceAfter: u.coins,
-            createdAt: now,
-          },
-          ...prevTx,
-        ].slice(0, 60);
-        affectedUids.push(outcome.uid);
+      }
+      const txTitle =
+        outcome.result === 'winner'
+          ? commissionAmount > 0
+            ? `جائزة الفوز في ${gameLabel} بعد خصم عمولة 10% (${unitLabel})`
+            : `جائزة الفوز في ${gameLabel} (${unitLabel})`
+          : outcome.result === 'draw'
+            ? entryFee > 0
+              ? `استرجاع رسوم الدخول للتعادل في ${gameLabel} (${unitLabel})`
+              : `مكافأة التعادل في ${gameLabel} (${unitLabel})`
+            : `مكافأة المشاركة في ${gameLabel} (${unitLabel})`;
+      this.data.walletTransactionsByUser[outcome.uid] = [
+        {
+          id: rewardTxId,
+          uid: outcome.uid,
+          currency: stakeCurrency,
+          kind: 'game_reward' as const,
+          title: txTitle,
+          amount: outcome.coinsDelta,
+          feeAmount: outcome.result === 'winner' ? commissionAmount : 0,
+          balanceAfter: stakeCurrency === 'gems' ? u.gems : u.coins,
+          createdAt: now,
+        },
+        ...prevTx,
+      ].slice(0, 400);
+      affectedUids.push(outcome.uid);
+    }
+
+    // Credit 10% admin commission to the primary owner in the exact same currency
+    if (commissionAmount > 0) {
+      const ownerUid = this.getPrimaryOwnerUid();
+      if (ownerUid) {
+        const owner = this.data.users[ownerUid];
+        const commTxId = `wt_game_comm_${game.id}`;
+        const prevOwnerTx = this.data.walletTransactionsByUser[ownerUid] ?? [];
+        if (owner && !prevOwnerTx.some((t) => t.id === commTxId)) {
+          if (stakeCurrency === 'gems') {
+            owner.gems = Math.max(0, Math.floor((Number(owner.gems) || 0) + commissionAmount));
+          } else {
+            owner.coins = Math.max(0, Math.floor((Number(owner.coins) || 0) + commissionAmount));
+          }
+          this.data.walletTransactionsByUser[ownerUid] = [
+            {
+              id: commTxId,
+              uid: ownerUid,
+              currency: stakeCurrency,
+              kind: 'game_commission' as const,
+              title: `رسوم الطاولة 10% من مباراة ${gameLabel} (${unitLabel})`,
+              amount: commissionAmount,
+              grossAmount: potPool,
+              balanceAfter: stakeCurrency === 'gems' ? owner.gems : owner.coins,
+              createdAt: now,
+            },
+            ...prevOwnerTx,
+          ].slice(0, 400);
+          if (!affectedUids.includes(ownerUid)) affectedUids.push(ownerUid);
+        }
       }
     }
 
@@ -5346,6 +5903,7 @@ class SawtnaStore {
       name: string;
       description?: string;
       price: number;
+      currency?: CurrencyType;
       accentHex?: string;
       ringCss?: string;
       glowCss?: string;
@@ -5358,6 +5916,7 @@ class SawtnaStore {
       badgeBg?: string;
       badgeImageUrl?: string;
       badgeKind?: 'check' | 'crown' | 'diamond' | 'shield' | 'flame' | 'star';
+      badgeAnimation?: 'pulse_ring' | 'shimmer' | 'rainbow' | 'sparkle';
       bubbleBg?: string;
       bubbleBorder?: string;
       bubbleShadow?: string;
@@ -5433,6 +5992,10 @@ class SawtnaStore {
       name,
       description: String(payload.description ?? existing?.description ?? '').trim().slice(0, 180),
       price,
+      currency:
+        payload.currency === 'gems' || payload.currency === 'coins'
+          ? payload.currency
+          : existing?.currency ?? 'coins',
       accentHex,
       ringCss:
         payload.ringCss !== undefined
@@ -5476,6 +6039,8 @@ class SawtnaStore {
       badgeImageUrl:
         payload.badgeImageUrl !== undefined ? safeBadgeImg.value || undefined : existing?.badgeImageUrl,
       badgeKind: payload.badgeKind ?? existing?.badgeKind ?? 'check',
+      badgeAnimation:
+        payload.badgeAnimation !== undefined ? payload.badgeAnimation : existing?.badgeAnimation,
       bubbleBg:
         payload.bubbleBg !== undefined
           ? String(payload.bubbleBg).trim().slice(0, 400) || undefined
@@ -5543,6 +6108,7 @@ class SawtnaStore {
       name: string;
       category?: 'gallery' | 'premium' | 'customize';
       price: number;
+      currency?: CurrencyType;
       gradientCss?: string;
       imageUrl?: string;
       accentHex?: string;
@@ -5578,6 +6144,10 @@ class SawtnaStore {
       name,
       category: payload.category ?? existing?.category ?? 'premium',
       price,
+      currency:
+        payload.currency === 'gems' || payload.currency === 'coins'
+          ? payload.currency
+          : existing?.currency ?? 'coins',
       gradientCss:
         payload.gradientCss?.trim() ||
         existing?.gradientCss ||
@@ -5646,7 +6216,9 @@ class SawtnaStore {
       isAdmin?: boolean;
       roomLevel?: number;
       reason?: string;
-      enforceAction?: 'none' | 'ban_user' | 'close_room';
+      banType?: 'temporary' | 'permanent';
+      banDurationHours?: number;
+      enforceAction?: 'none' | 'ban_user' | 'close_room' | 'delete_content';
       gift?: Partial<GiftItem>;
       categoryName?: string;
     }
@@ -5662,11 +6234,26 @@ class SawtnaStore {
       return { ok: false, error: 'صلاحيات المشرف العام مطلوبة.' };
     }
 
-    const cleanReason = (payload.reason || '').trim().slice(0, 140);
+    const actorUser = this.data.users[actorUid];
+    const cleanReason = (payload.reason || '').trim().slice(0, 200);
     let updatedUser: UserProfile | undefined;
     let kickedUser: { uid: string; roomId: string; reason: string } | undefined;
     let updatedRoom: VoiceRoom | undefined;
     let catalogUpdated = false;
+
+    const applyBan = (u: UserProfile, banReasonText: string) => {
+      const banType = payload.banType === 'temporary' ? 'temporary' : 'permanent';
+      const hours = Number(payload.banDurationHours) || 0;
+      u.isBanned = true;
+      u.banReason = banReasonText || 'مخالفة شروط الاستخدام وسياسات المنصة';
+      u.bannedAt = Date.now();
+      u.bannedByName = actorUser?.displayName || 'الإدارة العامة';
+      u.banExpiresAt =
+        banType === 'temporary' && hours > 0
+          ? Date.now() + Math.min(hours, 24 * 365) * 3600_000
+          : null;
+      return banType;
+    };
 
     switch (payload.action) {
       case 'ban_user': {
@@ -5678,21 +6265,21 @@ class SawtnaStore {
         if (this.isPrimaryAdmin(u.uid)) {
           return { ok: false, error: 'لا يمكن حظر الحساب الرئيسي لمالك المنصة.' };
         }
-        u.isBanned = true;
+        const appliedType = applyBan(u, cleanReason);
         const prevRoomId = u.currentRoomId;
         if (prevRoomId) {
           this.leaveRoomMember(prevRoomId, u.uid);
           kickedUser = {
             uid: u.uid,
             roomId: prevRoomId,
-            reason: cleanReason || 'تم حظر الحساب من قِبل الإدارة العامة.',
+            reason: u.banReason || 'تم حظر الحساب من قِبل الإدارة العامة.',
           };
         }
         updatedUser = u;
         this.pushAudit(
           actorUid,
-          'حظر حساب',
-          `${u.displayName}${cleanReason ? ` (${cleanReason})` : ''}`
+          appliedType === 'temporary' ? 'حظر حساب مؤقت' : 'حظر حساب نهائي',
+          `${u.displayName}${u.banReason ? ` (${u.banReason})` : ''}`
         );
         break;
       }
@@ -5700,6 +6287,10 @@ class SawtnaStore {
         const u = payload.targetId ? this.data.users[payload.targetId] : undefined;
         if (!u) return { ok: false, error: 'المستخدم غير موجود.' };
         u.isBanned = false;
+        u.banReason = undefined;
+        u.banExpiresAt = null;
+        u.bannedAt = undefined;
+        u.bannedByName = undefined;
         updatedUser = u;
         this.pushAudit(actorUid, 'فك حظر حساب', u.displayName);
         break;
@@ -5740,7 +6331,7 @@ class SawtnaStore {
         this.appendWalletTx(u.uid, {
           currency: 'coins',
           kind: 'admin_adjust',
-          title: cleanReason ? `تعديل إداري للنقود: ${cleanReason}` : 'تعديل إداري للنقود',
+          title: cleanReason ? `تعديل إداري للذهب: ${cleanReason}` : 'تعديل إداري للذهب',
           amount: rawDelta,
           balanceAfter: u.coins,
           note: cleanReason || undefined,
@@ -5749,7 +6340,7 @@ class SawtnaStore {
         });
         this.pushAudit(
           actorUid,
-          `تعديل رصيد نقود (${rawDelta > 0 ? `+${rawDelta}` : rawDelta})`,
+          `تعديل رصيد ذهب (${rawDelta > 0 ? `+${rawDelta}` : rawDelta})`,
           `${u.displayName}${cleanReason ? ` · ${cleanReason}` : ''}`
         );
         break;
@@ -5960,6 +6551,9 @@ class SawtnaStore {
           g.videoUrl = videoCheck.value || undefined;
         }
         g.price = nextPrice;
+        if (payload.gift?.currency === 'gems' || payload.gift?.currency === 'coins') {
+          g.currency = payload.gift.currency;
+        }
         const explicitTier = payload.gift?.tier;
         g.tier =
           explicitTier === 'classic' || explicitTier === 'featured' || explicitTier === 'royal'
@@ -5974,7 +6568,7 @@ class SawtnaStore {
             ? 'combo_banner'
             : 'cinematic_vip';
         catalogUpdated = true;
-        this.pushAudit(actorUid, 'تعديل هدية', `${prevSummary} -> ${g.name} (${g.price})`);
+        this.pushAudit(actorUid, 'تعديل هدية', `${prevSummary} -> ${g.name} (${g.price} ${g.currency === 'gems' ? 'جوهرة' : 'ذهب'})`);
         break;
       }
       case 'add_gift': {
@@ -5993,6 +6587,7 @@ class SawtnaStore {
         if (!Number.isFinite(price) || price < 1) {
           return { ok: false, error: 'سعر الهدية غير صالح.' };
         }
+        const giftCurrency: CurrencyType = payload.gift.currency === 'gems' ? 'gems' : 'coins';
         const explicitCreateTier = payload.gift.tier;
         const sectionTier: GiftItem['tier'] =
           explicitCreateTier === 'classic' ||
@@ -6011,6 +6606,7 @@ class SawtnaStore {
           name: payload.gift.name.trim().slice(0, 40),
           subtitle: (payload.gift.subtitle || 'هدية مضافة من الإدارة').trim().slice(0, 80),
           price,
+          currency: giftCurrency,
           tier: sectionTier,
           accentHex,
           displayMode: videoUrl
@@ -6024,7 +6620,7 @@ class SawtnaStore {
         };
         this.data.giftCatalog.push(created);
         catalogUpdated = true;
-        this.pushAudit(actorUid, 'إضافة هدية جديدة', `${created.name} (${created.price})`);
+        this.pushAudit(actorUid, 'إضافة هدية جديدة', `${created.name} (${created.price} ${giftCurrency === 'gems' ? 'جوهرة' : 'ذهب'})`);
         break;
       }
       case 'delete_gift': {
@@ -6056,31 +6652,54 @@ class SawtnaStore {
         const rep = this.data.reports.find((r) => r.id === payload.targetId);
         if (!rep) return { ok: false, error: 'البلاغ غير موجود.' };
         rep.status = payload.action === 'resolve_report' ? 'resolved' : 'dismissed';
+        rep.adminNote = cleanReason || undefined;
+        rep.resolvedAt = Date.now();
+        rep.resolvedByName = actorUser?.displayName || 'الإدارة العامة';
         if (payload.action === 'resolve_report' && payload.enforceAction === 'close_room' && rep.roomId) {
           const r = this.data.rooms[rep.roomId];
           if (r) {
             r.status = 'ended';
             updatedRoom = r;
           }
-        } else if (
-          payload.action === 'resolve_report' &&
-          payload.enforceAction === 'ban_user' &&
-          rep.targetType === 'user' &&
-          !this.isPrimaryAdmin(rep.targetId) &&
-          rep.targetId !== actorUid
-        ) {
-          const targetU = this.data.users[rep.targetId];
-          if (targetU) {
-            targetU.isBanned = true;
-            updatedUser = targetU;
-            if (targetU.currentRoomId) {
-              const prevRid = targetU.currentRoomId;
-              this.leaveRoomMember(prevRid, targetU.uid);
-              kickedUser = {
-                uid: targetU.uid,
-                roomId: prevRid,
-                reason: cleanReason || 'تم حظر الحساب بناءً على بلاغ مُثبت.',
-              };
+        } else if (payload.action === 'resolve_report' && payload.enforceAction === 'delete_content') {
+          if (rep.targetType === 'post' || rep.targetType === 'reel') {
+            this.data.feedPosts = (this.data.feedPosts ?? []).filter((p) => p.id !== rep.targetId);
+          } else if (rep.targetType === 'comment' && rep.evidence?.parentPostId) {
+            const p = (this.data.feedPosts ?? []).find((x) => x.id === rep.evidence?.parentPostId);
+            if (p) {
+              p.comments = p.comments.filter((c) => c.id !== rep.targetId);
+            }
+          } else if ((rep.targetType === 'message' || rep.targetType === 'room_image') && rep.roomId) {
+            const msgs = this.data.messagesByRoom[rep.roomId] ?? [];
+            const m = msgs.find((x) => x.id === rep.targetId);
+            if (m) {
+              m.isDeleted = true;
+              m.text = 'تم حذف هذه الرسالة من قِبل الإدارة';
+              m.imageUrl = undefined;
+              m.stickerUrl = undefined;
+            }
+          } else if (rep.targetType === 'dm_message') {
+            this.data.directMessages = (this.data.directMessages ?? []).filter((m) => m.id !== rep.targetId);
+          } else if (rep.targetType === 'room_cover' && rep.roomId && this.data.rooms[rep.roomId]) {
+            this.data.rooms[rep.roomId].coverImage = undefined;
+            updatedRoom = this.data.rooms[rep.roomId];
+          }
+        } else if (payload.action === 'resolve_report' && payload.enforceAction === 'ban_user') {
+          const banUid = rep.targetUid || (rep.targetType === 'user' ? rep.targetId : undefined);
+          if (banUid && !this.isPrimaryAdmin(banUid) && banUid !== actorUid) {
+            const targetU = this.data.users[banUid];
+            if (targetU) {
+              applyBan(targetU, cleanReason || `حظر بناءً على بلاغ: ${rep.reason}`);
+              updatedUser = targetU;
+              if (targetU.currentRoomId) {
+                const prevRid = targetU.currentRoomId;
+                this.leaveRoomMember(prevRid, targetU.uid);
+                kickedUser = {
+                  uid: targetU.uid,
+                  roomId: prevRid,
+                  reason: targetU.banReason || 'تم حظر الحساب بناءً على بلاغ مُثبت.',
+                };
+              }
             }
           }
         }
@@ -6447,7 +7066,7 @@ class SawtnaStore {
         payload.fundingMode === 'host_prize' ? 'host_prize' : 'entry_fee';
       const rawAmount = Math.floor(Number(payload.amount ?? 0));
       if (!Number.isFinite(rawAmount) || rawAmount < 10 || rawAmount > 100000) {
-        return { ok: false, error: 'قيمة الاشتراك يجب أن تكون بين 10 و 100,000 عملة.' };
+        return { ok: false, error: 'قيمة الاشتراك يجب أن تكون بين 10 و 100,000 ذهب.' };
       }
 
       if (fundingMode === 'host_prize' && !(actor.hasUnlimitedCoins || this.isPrimaryAdmin(actor.uid))) {
@@ -6498,8 +7117,8 @@ class SawtnaStore {
         senderName: 'روليت الإقصاء',
         text:
           fundingMode === 'entry_fee'
-            ? `بدأ ${actor.displayName} روليت الإقصاء (4 لاعبين) — اشتراك ${rawAmount.toLocaleString()} عملة! تدور العجلة 3 مرات حتى يبقى الفائز الأخير (5% لمدير الروم بعد عمولة التطبيق).`
-            : `بدأ ${actor.displayName} روليت الإقصاء (4 لاعبين) — الجائزة ${rawAmount.toLocaleString()} عملة!`,
+            ? `بدأ ${actor.displayName} روليت الإقصاء (4 لاعبين) — اشتراك ${rawAmount.toLocaleString()} ذهب! تدور العجلة 3 مرات حتى يبقى الفائز الأخير (5% لمدير الروم بعد عمولة التطبيق).`
+            : `بدأ ${actor.displayName} روليت الإقصاء (4 لاعبين) — الجائزة ${rawAmount.toLocaleString()} ذهب!`,
         type: 'system',
       });
       this.scheduleSave();
@@ -6837,8 +7456,8 @@ class SawtnaStore {
         senderName: 'روليت الإقصاء',
         text:
           ev.fundingMode === 'entry_fee'
-            ? `خسر ${eliminated.displayName}! مبروك للفائز ${winner.displayName} بجائزة ${winnerPrize.toLocaleString()} عملة (حصة مدير الروم 5%: ${hostFee.toLocaleString()} · عمولة التطبيق: ${appFee.toLocaleString()}).`
-            : `خسر ${eliminated.displayName}! مبروك للفائز ${winner.displayName} بجائزة ${winnerPrize.toLocaleString()} عملة!`,
+            ? `خسر ${eliminated.displayName}! مبروك للفائز ${winner.displayName} بجائزة ${winnerPrize.toLocaleString()} ذهب (حصة مدير الروم 5%: ${hostFee.toLocaleString()} · عمولة التطبيق: ${appFee.toLocaleString()}).`
+            : `خسر ${eliminated.displayName}! مبروك للفائز ${winner.displayName} بجائزة ${winnerPrize.toLocaleString()} ذهب!`,
         type: 'system',
       });
     } else {
@@ -7650,31 +8269,49 @@ class SawtnaStore {
     if (!gift) return { ok: false, error: 'الهدية غير متاحة حالياً.' };
     const qty = Math.max(1, Math.min(99, Math.floor(Number(payload.quantity) || 1)));
     const totalCost = Math.max(1, Math.floor(gift.price) * qty);
+    const giftCurrency: CurrencyType = gift.currency === 'gems' ? 'gems' : 'coins';
+    const recipientShare = Math.floor(totalCost / 3);
+    const unitLabel = giftCurrency === 'gems' ? 'جوهرة' : 'ذهب';
     const isUnlimited = this.isPrimaryAdmin(sender.uid) || Boolean(sender.hasUnlimitedCoins);
-    if (!isUnlimited && (Number(sender.coins) || 0) < totalCost) {
-      return { ok: false, error: 'رصيدك لا يكفي لإرسال هذه الهدية.' };
-    }
-
     if (!isUnlimited) {
-      sender.coins = Math.max(0, (Number(sender.coins) || 0) - totalCost);
+      if (giftCurrency === 'gems') {
+        const senderGems = Math.max(0, Math.floor(Number(sender.gems) || 0));
+        if (senderGems < totalCost) {
+          return { ok: false, error: 'رصيد الجواهر لا يكفي لإرسال هذه الهدية.' };
+        }
+        sender.gems = Math.max(0, senderGems - totalCost);
+      } else {
+        if ((Number(sender.coins) || 0) < totalCost) {
+          return { ok: false, error: 'رصيد الذهب لا يكفي لإرسال هذه الهدية.' };
+        }
+        sender.coins = Math.max(0, (Number(sender.coins) || 0) - totalCost);
+      }
     }
     sender.totalGiftsSent = (Number(sender.totalGiftsSent) || 0) + totalCost;
     this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
     this.recordUserActivity(sender.uid, 'gift_sent', 1);
-    recipient.coins = (Number(recipient.coins) || 0) + totalCost;
-    recipient.totalGiftsReceived = (Number(recipient.totalGiftsReceived) || 0) + totalCost;
+    if (giftCurrency === 'gems') {
+      recipient.gems = Math.max(0, Math.floor((Number(recipient.gems) || 0) + recipientShare));
+    } else {
+      recipient.coins = Math.max(0, (Number(recipient.coins) || 0) + recipientShare);
+    }
+    recipient.totalGiftsReceived = (Number(recipient.totalGiftsReceived) || 0) + recipientShare;
 
     const label = payload.storyId ? 'ستوري' : 'منشور';
     this.appendWalletTx(sender.uid, {
+      currency: giftCurrency,
       kind: 'gift_sent',
-      title: `هدية ${gift.name} ×${qty} على ${label} ${recipient.displayName}`,
+      title: `هدية ${gift.name} ×${qty} (${unitLabel}) على ${label} ${recipient.displayName}`,
       amount: -totalCost,
+      balanceAfter: giftCurrency === 'gems' ? sender.gems : sender.coins,
       counterpartyName: recipient.displayName,
     });
     this.appendWalletTx(recipient.uid, {
+      currency: giftCurrency,
       kind: 'gift_received',
-      title: `استلمت هدية ${gift.name} ×${qty} على ${label}ك من ${sender.displayName}`,
-      amount: totalCost,
+      title: `استلمت حصة هدية (÷3) ${gift.name} ×${qty} (${unitLabel}) على ${label}ك من ${sender.displayName}`,
+      amount: recipientShare,
+      balanceAfter: giftCurrency === 'gems' ? recipient.gems : recipient.coins,
       counterpartyName: sender.displayName,
     });
 
@@ -7692,7 +8329,7 @@ class SawtnaStore {
     const notification = this.pushNotification(recipient.uid, {
       type: 'gift',
       title: `أرسل لك ${sender.displayName} هدية ${gift.name} ×${qty}!`,
-      body: `على ${label}ك بقيمة ${totalCost.toLocaleString('en-US')} عملة`,
+      body: `على ${label}ك بقيمة ${totalCost.toLocaleString('en-US')} ذهب`,
       fromUid: sender.uid,
       fromName: sender.displayName,
     });
@@ -8600,6 +9237,14 @@ class SawtnaStore {
         return 'تحويل إلى وكيل (بدون عمولة)';
       case 'gem_purchase':
         return 'مشتريات المتجر بالجواهر';
+      case 'game_commission':
+        return 'رسوم الطاولات (10%)';
+      case 'match_vote_stake':
+        return 'تصويت على مباراة (جواهر)';
+      case 'match_vote_payout':
+        return 'أرباح تصويت مباراة (جواهر)';
+      case 'match_vote_refund':
+        return 'استرجاع تصويت مباراة ملغاة';
       default:
         return kind || 'حركة أخرى';
     }
@@ -8662,6 +9307,627 @@ class SawtnaStore {
         transactions: txs,
       },
     };
+  }
+
+  /* ==================== REAL MATCH VOTING (GEMS PARIMUTUEL POOL) ==================== */
+
+  private getVotingMatchesMap(): Record<string, VotingMatch> {
+    if (!this.data.votingMatches) this.data.votingMatches = {};
+    return this.data.votingMatches;
+  }
+
+  private getMatchVotesList(): MatchVote[] {
+    if (!Array.isArray(this.data.matchVotes)) this.data.matchVotes = [];
+    return this.data.matchVotes;
+  }
+
+  private recomputeMatchTotals(match: VotingMatch): void {
+    const votes = this.getMatchVotesList().filter((v) => v.matchId === match.id);
+    let home = 0;
+    let draw = 0;
+    let away = 0;
+    const voters = new Set<string>();
+    for (const v of votes) {
+      voters.add(v.uid);
+      if (v.choice === 'home') home += v.amountGems;
+      else if (v.choice === 'draw') draw += v.amountGems;
+      else if (v.choice === 'away') away += v.amountGems;
+    }
+    match.poolHomeGems = home;
+    match.poolDrawGems = draw;
+    match.poolAwayGems = away;
+    match.totalPoolGems = home + draw + away;
+    match.votersCount = voters.size;
+  }
+
+  private resolveEffectiveMatchStatus(match: VotingMatch, now = Date.now()): VotingMatchStatus {
+    if (match.status === 'finished' || match.status === 'cancelled' || match.settledAt) {
+      return match.status;
+    }
+    if (now >= match.kickoffAt) {
+      return 'live';
+    }
+    return match.status;
+  }
+
+  applySyncedFixtures(
+    fixtures: SyncedFixture[],
+    fetchedAt: number
+  ): {
+    added: number;
+    updated: number;
+    settledMatchIds: string[];
+    affectedUids: string[];
+    notifications: AppNotification[];
+  } {
+    const matches = this.getVotingMatchesMap();
+    let added = 0;
+    let updated = 0;
+    const settledMatchIds: string[] = [];
+    const affectedUidsSet = new Set<string>();
+    const notifications: AppNotification[] = [];
+    const now = Date.now();
+
+    for (const f of fixtures) {
+      const existing = Object.values(matches).find((m) => m.externalId === f.externalId);
+      if (!existing) {
+        const id = `vm_${f.externalId.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+        matches[id] = {
+          id,
+          externalId: f.externalId,
+          leagueSlug: f.leagueSlug,
+          leagueName: f.leagueName,
+          homeTeam: f.homeTeam,
+          homeLogo: f.homeLogo,
+          awayTeam: f.awayTeam,
+          awayLogo: f.awayLogo,
+          kickoffAt: f.kickoffAt,
+          status: f.status,
+          ...(typeof f.scoreHome === 'number' ? { scoreHome: f.scoreHome } : {}),
+          ...(typeof f.scoreAway === 'number' ? { scoreAway: f.scoreAway } : {}),
+          ...(f.result ? { result: f.result } : {}),
+          poolHomeGems: 0,
+          poolDrawGems: 0,
+          poolAwayGems: 0,
+          totalPoolGems: 0,
+          votersCount: 0,
+          source: 'auto',
+          manualOverride: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        added += 1;
+        continue;
+      }
+
+      if (existing.manualOverride || existing.settledAt) {
+        continue;
+      }
+
+      let changed = false;
+      if (existing.kickoffAt !== f.kickoffAt) {
+        existing.kickoffAt = f.kickoffAt;
+        changed = true;
+      }
+      if (existing.homeTeam !== f.homeTeam) {
+        existing.homeTeam = f.homeTeam;
+        changed = true;
+      }
+      if (existing.awayTeam !== f.awayTeam) {
+        existing.awayTeam = f.awayTeam;
+        changed = true;
+      }
+      if (f.homeLogo && existing.homeLogo !== f.homeLogo) {
+        existing.homeLogo = f.homeLogo;
+        changed = true;
+      }
+      if (f.awayLogo && existing.awayLogo !== f.awayLogo) {
+        existing.awayLogo = f.awayLogo;
+        changed = true;
+      }
+      if (typeof f.scoreHome === 'number' && existing.scoreHome !== f.scoreHome) {
+        existing.scoreHome = f.scoreHome;
+        changed = true;
+      }
+      if (typeof f.scoreAway === 'number' && existing.scoreAway !== f.scoreAway) {
+        existing.scoreAway = f.scoreAway;
+        changed = true;
+      }
+      if (existing.status !== f.status) {
+        existing.status = f.status;
+        changed = true;
+      }
+      if (changed) {
+        existing.updatedAt = now;
+        updated += 1;
+      }
+
+      if (f.status === 'cancelled' && !existing.settledAt) {
+        const settled = this.settleVotingMatch(null, existing.id, 'cancelled');
+        if (settled.ok) {
+          settledMatchIds.push(existing.id);
+          settled.affectedUids?.forEach((uid) => affectedUidsSet.add(uid));
+          if (settled.notifications) notifications.push(...settled.notifications);
+        }
+      } else if (f.status === 'finished' && f.result && !existing.settledAt) {
+        const settled = this.settleVotingMatch(
+          null,
+          existing.id,
+          f.result,
+          f.scoreHome,
+          f.scoreAway
+        );
+        if (settled.ok) {
+          settledMatchIds.push(existing.id);
+          settled.affectedUids?.forEach((uid) => affectedUidsSet.add(uid));
+          if (settled.notifications) notifications.push(...settled.notifications);
+        }
+      }
+    }
+
+    this.data.lastMatchSyncAt = fetchedAt;
+    if (added > 0 || updated > 0 || settledMatchIds.length > 0) {
+      this.scheduleSave();
+    }
+    return {
+      added,
+      updated,
+      settledMatchIds,
+      affectedUids: Array.from(affectedUidsSet),
+      notifications,
+    };
+  }
+
+  getMatchVotingSnapshot(viewerUid: string): {
+    matches: VotingMatchWithMyVote[];
+    myVotes: MatchVote[];
+    lastMatchSyncAt: number;
+  } {
+    const now = Date.now();
+    const matchesMap = this.getVotingMatchesMap();
+    const allVotes = this.getMatchVotesList();
+    const myVotesByMatch = new Map<string, MatchVote>();
+    const myVotes: MatchVote[] = [];
+
+    for (const v of allVotes) {
+      if (v.uid === viewerUid) {
+        myVotes.push(v);
+        myVotesByMatch.set(v.matchId, v);
+      }
+    }
+
+    const matches: VotingMatchWithMyVote[] = Object.values(matchesMap)
+      .map((m) => ({
+        ...m,
+        status: this.resolveEffectiveMatchStatus(m, now),
+        myVote: myVotesByMatch.get(m.id) ?? null,
+      }))
+      .sort((a, b) => {
+        const rank = (s: VotingMatchStatus) =>
+          s === 'upcoming' ? 0 : s === 'live' ? 1 : s === 'finished' ? 2 : 3;
+        const rDiff = rank(a.status) - rank(b.status);
+        if (rDiff !== 0) return rDiff;
+        return a.status === 'upcoming' ? a.kickoffAt - b.kickoffAt : b.kickoffAt - a.kickoffAt;
+      });
+
+    return {
+      matches,
+      myVotes: myVotes.sort((a, b) => b.createdAt - a.createdAt),
+      lastMatchSyncAt: this.data.lastMatchSyncAt ?? 0,
+    };
+  }
+
+  placeMatchVote(
+    uid: string,
+    matchId: string,
+    choice: VotingMatchOutcome,
+    amount: number
+  ): {
+    ok: boolean;
+    match?: VotingMatchWithMyVote;
+    vote?: MatchVote;
+    user?: UserProfile;
+    error?: string;
+  } {
+    const user = this.data.users[uid];
+    if (!user) return { ok: false, error: 'المستخدم غير موجود.' };
+    if (choice !== 'home' && choice !== 'draw' && choice !== 'away') {
+      return { ok: false, error: 'خيار التصويت غير صالح.' };
+    }
+    const stake = Math.floor(Number(amount));
+    if (!Number.isFinite(stake) || stake < 10 || stake > 1_000_000) {
+      return { ok: false, error: 'مبلغ التصويت يجب أن يكون 10 جواهر على الأقل.' };
+    }
+    const matches = this.getVotingMatchesMap();
+    const match = matches[matchId];
+    if (!match) return { ok: false, error: 'المباراة غير موجودة.' };
+
+    const now = Date.now();
+    if (match.settledAt || match.status === 'finished' || match.status === 'cancelled') {
+      return { ok: false, error: 'انتهت هذه المباراة ولا يمكن التصويت عليها.' };
+    }
+    if (now >= match.kickoffAt || match.status === 'live') {
+      return { ok: false, error: 'أُغلق التصويت لأن المباراة بدأت بالفعل.' };
+    }
+
+    const votes = this.getMatchVotesList();
+    const existingVote = votes.find((v) => v.matchId === matchId && v.uid === uid);
+    if (existingVote && existingVote.choice !== choice) {
+      return {
+        ok: false,
+        error: 'لا يمكن تغيير اختيارك في نفس المباراة، يمكنك زيادة الجواهر على نفس الاختيار فقط.',
+      };
+    }
+
+    const isUnlimitedOwner = this.isPrimaryAdmin(uid);
+    if (!isUnlimitedOwner) {
+      const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
+      if (currentGems < stake) {
+        return {
+          ok: false,
+          error: `رصيد الجواهر غير كافٍ (${currentGems.toLocaleString('en-US')} متاح).`,
+        };
+      }
+      user.gems = currentGems - stake;
+    }
+
+    const choiceLabel =
+      choice === 'home'
+        ? `فوز ${match.homeTeam}`
+        : choice === 'away'
+          ? `فوز ${match.awayTeam}`
+          : 'تعادل';
+
+    this.appendWalletTx(uid, {
+      currency: 'gems',
+      kind: 'match_vote_stake',
+      title: `تصويت على مباراة ${match.homeTeam} × ${match.awayTeam} (${choiceLabel})`,
+      amount: -stake,
+      balanceAfter: Math.max(0, Math.floor(Number(user.gems) || 0)),
+    });
+
+    let vote: MatchVote;
+    if (existingVote) {
+      existingVote.amountGems += stake;
+      existingVote.updatedAt = now;
+      vote = existingVote;
+    } else {
+      vote = {
+        id: `mv_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        matchId,
+        uid,
+        displayName: user.displayName,
+        choice,
+        amountGems: stake,
+        payoutGems: 0,
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+      votes.push(vote);
+    }
+
+    this.recomputeMatchTotals(match);
+    match.updatedAt = now;
+    this.scheduleSave();
+
+    return {
+      ok: true,
+      match: {
+        ...match,
+        status: this.resolveEffectiveMatchStatus(match, now),
+        myVote: { ...vote },
+      },
+      vote: { ...vote },
+      user: this.decorateUser(user),
+    };
+  }
+
+  upsertManualVotingMatch(
+    actorUid: string,
+    payload: {
+      id?: string;
+      leagueName: string;
+      homeTeam: string;
+      awayTeam: string;
+      homeLogo?: string;
+      awayLogo?: string;
+      kickoffAt: number;
+      status?: VotingMatchStatus;
+      scoreHome?: number;
+      scoreAway?: number;
+    }
+  ): { ok: boolean; match?: VotingMatch; error?: string } {
+    const leagueName = String(payload.leagueName || '').trim();
+    const homeTeam = String(payload.homeTeam || '').trim();
+    const awayTeam = String(payload.awayTeam || '').trim();
+    const kickoffAt = Number(payload.kickoffAt);
+    if (!leagueName || !homeTeam || !awayTeam || !Number.isFinite(kickoffAt)) {
+      return { ok: false, error: 'يرجى تعبئة اسم البطولة والفريقين وتاريخ بداية المباراة.' };
+    }
+
+    const matches = this.getVotingMatchesMap();
+    const now = Date.now();
+    const safeHomeLogo = validateMediaUrlInput(payload.homeLogo);
+    const safeAwayLogo = validateMediaUrlInput(payload.awayLogo);
+    if (!safeHomeLogo.valid || !safeAwayLogo.valid) {
+      return { ok: false, error: 'رابط شعار أحد الفريقين غير صالح.' };
+    }
+
+    if (payload.id && matches[payload.id]) {
+      const existing = matches[payload.id];
+      existing.leagueName = leagueName;
+      existing.homeTeam = homeTeam;
+      existing.awayTeam = awayTeam;
+      if (payload.homeLogo !== undefined) existing.homeLogo = safeHomeLogo.value || undefined;
+      if (payload.awayLogo !== undefined) existing.awayLogo = safeAwayLogo.value || undefined;
+      existing.kickoffAt = kickoffAt;
+      if (payload.status && ['upcoming', 'live', 'finished', 'cancelled'].includes(payload.status)) {
+        existing.status = payload.status;
+      }
+      if (typeof payload.scoreHome === 'number' && Number.isFinite(payload.scoreHome)) {
+        existing.scoreHome = Math.max(0, Math.floor(payload.scoreHome));
+      }
+      if (typeof payload.scoreAway === 'number' && Number.isFinite(payload.scoreAway)) {
+        existing.scoreAway = Math.max(0, Math.floor(payload.scoreAway));
+      }
+      existing.manualOverride = true;
+      existing.updatedAt = now;
+      this.pushAudit(actorUid, 'تعديل مباراة تصويت', `${homeTeam} × ${awayTeam}`);
+      this.scheduleSave();
+      return { ok: true, match: { ...existing } };
+    }
+
+    const id = `vm_manual_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    const created: VotingMatch = {
+      id,
+      leagueSlug: 'manual',
+      leagueName,
+      homeTeam,
+      awayTeam,
+      ...(safeHomeLogo.value ? { homeLogo: safeHomeLogo.value } : {}),
+      ...(safeAwayLogo.value ? { awayLogo: safeAwayLogo.value } : {}),
+      kickoffAt,
+      status: payload.status && ['upcoming', 'live'].includes(payload.status) ? payload.status : 'upcoming',
+      ...(typeof payload.scoreHome === 'number' && Number.isFinite(payload.scoreHome)
+        ? { scoreHome: Math.max(0, Math.floor(payload.scoreHome)) }
+        : {}),
+      ...(typeof payload.scoreAway === 'number' && Number.isFinite(payload.scoreAway)
+        ? { scoreAway: Math.max(0, Math.floor(payload.scoreAway)) }
+        : {}),
+      poolHomeGems: 0,
+      poolDrawGems: 0,
+      poolAwayGems: 0,
+      totalPoolGems: 0,
+      votersCount: 0,
+      source: 'manual',
+      manualOverride: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    matches[id] = created;
+    this.pushAudit(actorUid, 'إضافة مباراة تصويت', `${homeTeam} × ${awayTeam}`);
+    this.scheduleSave();
+    return { ok: true, match: { ...created } };
+  }
+
+  settleVotingMatch(
+    actorUid: string | null,
+    matchId: string,
+    decision: VotingMatchOutcome | 'cancelled',
+    scoreHome?: number,
+    scoreAway?: number
+  ): {
+    ok: boolean;
+    match?: VotingMatch;
+    affectedUids?: string[];
+    notifications?: AppNotification[];
+    error?: string;
+  } {
+    const matches = this.getVotingMatchesMap();
+    const match = matches[matchId];
+    if (!match) return { ok: false, error: 'المباراة غير موجودة.' };
+    if (match.settledAt) {
+      return { ok: false, error: 'تمت تسوية هذه المباراة وتوزيع جوائزها مسبقاً.' };
+    }
+
+    const now = Date.now();
+    const votes = this.getMatchVotesList().filter((v) => v.matchId === matchId && v.status === 'pending');
+    const affectedUids: string[] = [];
+    const notifications: AppNotification[] = [];
+
+    if (typeof scoreHome === 'number' && Number.isFinite(scoreHome)) {
+      match.scoreHome = Math.max(0, Math.floor(scoreHome));
+    }
+    if (typeof scoreAway === 'number' && Number.isFinite(scoreAway)) {
+      match.scoreAway = Math.max(0, Math.floor(scoreAway));
+    }
+
+    if (decision === 'cancelled') {
+      match.status = 'cancelled';
+      match.result = undefined;
+      match.settledAt = now;
+      match.updatedAt = now;
+      if (actorUid) match.manualOverride = true;
+
+      for (const v of votes) {
+        v.status = 'refunded';
+        v.payoutGems = v.amountGems;
+        v.updatedAt = now;
+        const u = this.data.users[v.uid];
+        if (!u) continue;
+        if (!this.isPrimaryAdmin(v.uid)) {
+          u.gems = Math.max(0, Math.floor((Number(u.gems) || 0) + v.amountGems));
+        }
+        this.appendWalletTx(v.uid, {
+          currency: 'gems',
+          kind: 'match_vote_refund',
+          title: `استرجاع جواهر تصويت مباراة ملغاة: ${match.homeTeam} × ${match.awayTeam}`,
+          amount: v.amountGems,
+          balanceAfter: Math.max(0, Math.floor(Number(u.gems) || 0)),
+        });
+        notifications.push(
+          this.pushNotification(v.uid, {
+            type: 'system',
+            title: 'استرجاع جواهر المباراة الملغاة',
+            body: `تم إلغاء مباراة ${match.homeTeam} × ${match.awayTeam} وإرجاع ${v.amountGems.toLocaleString('en-US')} جوهرة إلى رصيدك.`,
+          })
+        );
+        if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
+      }
+
+      if (actorUid) {
+        this.pushAudit(actorUid, 'إلغاء مباراة تصويت واسترجاع الجواهر', `${match.homeTeam} × ${match.awayTeam}`);
+      }
+      this.scheduleSave();
+      return { ok: true, match: { ...match }, affectedUids, notifications };
+    }
+
+    // Finished with home | draw | away outcome (10% fee credited to primary owner silently)
+    match.status = 'finished';
+    match.result = decision;
+    match.settledAt = now;
+    match.updatedAt = now;
+    if (actorUid) match.manualOverride = true;
+
+    const totalPool = votes.reduce((acc, v) => acc + v.amountGems, 0);
+    const winningVotes = votes.filter((v) => v.choice === decision);
+    const winPool = winningVotes.reduce((acc, v) => acc + v.amountGems, 0);
+    const resultLabel =
+      decision === 'home'
+        ? `فوز ${match.homeTeam}`
+        : decision === 'away'
+          ? `فوز ${match.awayTeam}`
+          : 'تعادل';
+
+    if (winPool > 0 && winningVotes.length > 0) {
+      const commissionAmount = Math.floor(totalPool * 0.1);
+      const distributablePool = Math.max(0, totalPool - commissionAmount);
+
+      let distributed = 0;
+      const payouts = winningVotes.map((v) => {
+        const share = Math.floor((v.amountGems / winPool) * distributablePool);
+        distributed += share;
+        return { vote: v, share };
+      });
+      const remainder = Math.max(0, distributablePool - distributed);
+      if (remainder > 0) {
+        payouts.sort((a, b) => b.vote.amountGems - a.vote.amountGems);
+        payouts[0].share += remainder;
+      }
+
+      for (const { vote: v, share } of payouts) {
+        v.status = 'won';
+        v.payoutGems = share;
+        v.updatedAt = now;
+        const u = this.data.users[v.uid];
+        if (!u) continue;
+        if (!this.isPrimaryAdmin(v.uid)) {
+          u.gems = Math.max(0, Math.floor((Number(u.gems) || 0) + share));
+        }
+        this.appendWalletTx(v.uid, {
+          currency: 'gems',
+          kind: 'match_vote_payout',
+          title: `أرباح توقع صحيح (${resultLabel}): ${match.homeTeam} × ${match.awayTeam}`,
+          amount: share,
+          grossAmount: totalPool,
+          feeAmount: commissionAmount,
+          balanceAfter: Math.max(0, Math.floor(Number(u.gems) || 0)),
+        });
+        notifications.push(
+          this.pushNotification(v.uid, {
+            type: 'system',
+            title: 'مبروك! توقعك للمباراة صحيح',
+            body: `ربحت ${share.toLocaleString('en-US')} جوهرة من مباراة ${match.homeTeam} × ${match.awayTeam} (${resultLabel}).`,
+          })
+        );
+        if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
+      }
+
+      // Credit 10% commission in gems to the primary owner account
+      if (commissionAmount > 0) {
+        const ownerUid = this.getPrimaryOwnerUid();
+        if (ownerUid) {
+          const owner = this.data.users[ownerUid];
+          const commTxId = `wt_vote_comm_${match.id}`;
+          const prevOwnerTx = this.data.walletTransactionsByUser[ownerUid] ?? [];
+          if (owner && !prevOwnerTx.some((t) => t.id === commTxId)) {
+            owner.gems = Math.max(0, Math.floor((Number(owner.gems) || 0) + commissionAmount));
+            this.data.walletTransactionsByUser[ownerUid] = [
+              {
+                id: commTxId,
+                uid: ownerUid,
+                currency: 'gems' as const,
+                kind: 'game_commission' as const,
+                title: `عائد تصويت مباراة ${match.homeTeam} × ${match.awayTeam} (10%)`,
+                amount: commissionAmount,
+                grossAmount: totalPool,
+                balanceAfter: owner.gems,
+                createdAt: now,
+              },
+              ...prevOwnerTx,
+            ].slice(0, 400);
+            if (!affectedUids.includes(ownerUid)) affectedUids.push(ownerUid);
+          }
+        }
+      }
+
+      for (const v of votes) {
+        if (v.choice === decision) continue;
+        v.status = 'lost';
+        v.payoutGems = 0;
+        v.updatedAt = now;
+        notifications.push(
+          this.pushNotification(v.uid, {
+            type: 'system',
+            title: 'انتهت نتيجة مباراة التصويت',
+            body: `انتهت مباراة ${match.homeTeam} × ${match.awayTeam} بنتيجة ${resultLabel}. حظاً أوفر في المباريات القادمة.`,
+          })
+        );
+        if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
+      }
+    } else {
+      // Per explicit requirement: if NO ONE voted for the winning outcome, voters lose their gems (no refund)
+      for (const v of votes) {
+        v.status = 'lost';
+        v.payoutGems = 0;
+        v.updatedAt = now;
+        notifications.push(
+          this.pushNotification(v.uid, {
+            type: 'system',
+            title: 'نتيجة مباراة التصويت',
+            body: `انتهت مباراة ${match.homeTeam} × ${match.awayTeam} بنتيجة ${resultLabel} ولم يصوّت أحد على النتيجة الصحيحة.`,
+          })
+        );
+        if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
+      }
+    }
+
+    if (actorUid) {
+      this.pushAudit(actorUid, 'تسوية مباراة تصويت', `${match.homeTeam} × ${match.awayTeam} -> ${resultLabel}`);
+    }
+    this.scheduleSave();
+    return { ok: true, match: { ...match }, affectedUids, notifications };
+  }
+
+  deleteVotingMatch(
+    actorUid: string,
+    matchId: string
+  ): { ok: boolean; affectedUids?: string[]; error?: string } {
+    const matches = this.getVotingMatchesMap();
+    const match = matches[matchId];
+    if (!match) return { ok: false, error: 'المباراة غير موجودة.' };
+
+    let affectedUids: string[] = [];
+    if (!match.settledAt) {
+      const refunded = this.settleVotingMatch(actorUid, matchId, 'cancelled');
+      affectedUids = refunded.affectedUids ?? [];
+    }
+    delete matches[matchId];
+    this.data.matchVotes = this.getMatchVotesList().filter((v) => v.matchId !== matchId);
+    this.pushAudit(actorUid, 'حذف مباراة تصويت', `${match.homeTeam} × ${match.awayTeam}`);
+    this.scheduleSave();
+    return { ok: true, affectedUids };
   }
 }
 

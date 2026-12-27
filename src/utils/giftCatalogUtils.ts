@@ -19,7 +19,7 @@ export const GIFTS_PER_HORIZONTAL_PAGE = 8; // 4 top + 4 bottom
 export const GIFT_SHARE_PERCENT = 33.3;
 
 /**
- * تصنيف كل هدية تلقائياً حسب قيمتها بالعملات إلى 3 تصنيفات:
+ * تصنيف كل هدية تلقائياً حسب قيمتها بالذهب إلى 3 تصنيفات:
  * عادية (<300) | مميزة (300-1499) | ملكية (1500+)
  */
 export function resolveGiftSectionByValue(price: number): GiftSectionKey {
@@ -97,7 +97,7 @@ export interface GiftSplitBreakdown {
 }
 
 /**
- * تقسيم قيمة الهدية المرسلة بالتساوي على 3 أطراف دون أي ضياع للعملات:
+ * تقسيم قيمة الهدية المرسلة بالتساوي على 3 أطراف دون أي ضياع للذهب:
  * 1) المستلم (الثلث الأول)
  * 2) صاحب الغرفة عند تواجده داخل الغرفة وقت الإرسال (الثلث الثاني)
  * 3) مدير التطبيق (الثلث الثالث + أي كسور متبقية لضمان التوازن المالي الكامل)
@@ -172,10 +172,10 @@ export function formatGiftActionSummary(params: {
   }
   const parts = [params.actionLabel];
   if (typeof params.deductedAmount === 'number' && params.deductedAmount > 0) {
-    parts.push(`تم خصم ${params.deductedAmount.toLocaleString('en-US')} عملة`);
+    parts.push(`تم خصم ${params.deductedAmount.toLocaleString('en-US')} ذهب`);
   }
   if (typeof params.remainingCoins === 'number') {
-    parts.push(`المتبقي: ${Math.max(0, params.remainingCoins).toLocaleString('en-US')} عملة`);
+    parts.push(`المتبقي: ${Math.max(0, params.remainingCoins).toLocaleString('en-US')} ذهب`);
   }
   return parts.join(' · ');
 }

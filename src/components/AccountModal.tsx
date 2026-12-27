@@ -98,7 +98,7 @@ export function AccountModal({
           ) : (
             <div className="space-y-2.5">
               <p className="text-xs text-slate-300 leading-relaxed">
-                سجّل الدخول بحساب Google لحفظ رصيد العملات، الأصدقاء، والغرف بشكل دائم عبر السحابة.
+                سجّل الدخول بحساب Google لحفظ رصيد الذهب، الأصدقاء، والغرف بشكل دائم عبر السحابة.
               </p>
               <button
                 type="button"

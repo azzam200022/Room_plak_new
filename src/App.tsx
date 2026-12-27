@@ -197,6 +197,7 @@ import { GemsHubModal } from './components/GemsHubModal';
 import { AgentPortalModal } from './components/AgentPortalModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
+import { BannedAccountScreen } from './components/BannedAccountScreen';
 import { OwnerEmblem } from './components/OwnerEmblem';
 import {
   clearAuthUid,
@@ -269,6 +270,7 @@ function AppShell() {
   const [showGemsHubModal, setShowGemsHubModal] = useState(false);
   const [showAgentPortalModal, setShowAgentPortalModal] = useState(false);
   const [agentsRefreshTick, setAgentsRefreshTick] = useState(0);
+  const [matchVotingRefreshTick, setMatchVotingRefreshTick] = useState(0);
   const [agentPortalRefreshTick, setAgentPortalRefreshTick] = useState(0);
   const [latestAdminActivity, setLatestAdminActivity] = useState<import('./types').MemberActivityEntry | null>(null);
   const [categories, setCategories] = useState<Exclude<RoomCategory, 'الكل'>[]>(DEFAULT_CATEGORIES);
@@ -630,7 +632,8 @@ function AppShell() {
         setAuthInitialized(true);
         setCommunityUsers(data.communityUsers);
         setRooms(data.rooms);
-        setMessagesByRoom(data.messagesByRoom);
+        // Never hydrate old room chat history for users entering/re-entering rooms
+        setMessagesByRoom({});
         if (data.giftCatalog.length > 0) setGiftCatalog(data.giftCatalog);
         if (Array.isArray(data.storeCosmetics)) {
           setLiveCosmeticsCatalog(data.storeCosmetics);
@@ -843,6 +846,7 @@ function AppShell() {
             const deletedId = String(data.roomId);
             setRooms((prev) => prev.filter((r) => r.id !== deletedId));
             if (activeRoomIdRef.current === deletedId) {
+              setMessagesByRoom((prev) => ({ ...prev, [deletedId]: [] }));
               setActiveRoomId(null);
               setShowStageScreen(false);
               showToastRef.current('تم إغلاق وحذف هذه الغرفة من قِبل المضيف.');
@@ -850,6 +854,7 @@ function AppShell() {
           } else if (type === 'room:kicked' && data.roomId) {
             const kickedRoomId = String(data.roomId);
             if (activeRoomIdRef.current === kickedRoomId) {
+              setMessagesByRoom((prev) => ({ ...prev, [kickedRoomId]: [] }));
               setActiveRoomId(null);
               setShowStageScreen(false);
               showToastRef.current(String(data.reason || 'تم إخراجك من الغرفة.'));
@@ -858,6 +863,7 @@ function AppShell() {
             showToastRef.current(String(data.error));
           } else if (type === 'chat:message' && data.message) {
             const msg = data.message as RoomMessage;
+            if (activeRoomIdRef.current !== msg.roomId) return;
             setMessagesByRoom((prev) => {
               const list = prev[msg.roomId] ?? [];
               if (list.some((m) => m.id === msg.id)) return prev;
@@ -1151,6 +1157,8 @@ function AppShell() {
             setAgentsRefreshTick((t) => t + 1);
           } else if (type === 'agent:portal-updated') {
             setAgentPortalRefreshTick((t) => t + 1);
+          } else if (type === 'match_voting:updated') {
+            setMatchVotingRefreshTick((t) => t + 1);
           } else if (type === 'admin:activity' && data.entry) {
             setLatestAdminActivity(data.entry as import('./types').MemberActivityEntry);
           } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
@@ -1449,6 +1457,8 @@ function AppShell() {
 
   const finalizeEnterRoom = useCallback(
     (roomId: string) => {
+      // Clear any previous local chat for this room so joining/re-joining always starts fresh
+      setMessagesByRoom((prev) => ({ ...prev, [roomId]: [] }));
       setActiveRoomId(roomId);
       setShowStageScreen(true);
       setActiveChatFriendUid(null);
@@ -1545,6 +1555,7 @@ function AppShell() {
       title: 'مغادرة غرفة صوتية',
       detail: leavingRoom ? leavingRoom.title : `غرفة #${leavingId}`,
     });
+    setMessagesByRoom((prev) => ({ ...prev, [leavingId]: [] }));
     setActiveRoomId(null);
     setShowStageScreen(false);
   };
@@ -1879,11 +1890,14 @@ function AppShell() {
   };
 
   const handleSubmitReport = async (payload: {
-    targetType: 'user' | 'room' | 'message';
+    targetType: import('./types').ModerationReportTargetType;
     targetId: string;
+    targetUid?: string;
+    targetName?: string;
     targetLabel?: string;
     roomId?: string;
     reason: string;
+    evidence?: Partial<import('./types').ReportEvidence>;
   }) => {
     try {
       await submitReportApi(currentUser.uid, payload);
@@ -2209,7 +2223,7 @@ function AppShell() {
       category: 'wallet',
       action: 'gift_preview',
       title: `معاينة هدية: ${gift.name}`,
-      detail: `القيمة: ${gift.price.toLocaleString('en-US')} عملة`,
+      detail: `القيمة: ${gift.price.toLocaleString('en-US')} ذهب`,
     });
   };
 
@@ -2417,13 +2431,13 @@ function AppShell() {
         category: 'wallet',
         action: 'daily_reward',
         title: 'استلام المكافأة اليومية',
-        detail: `إضافة 300 عملة مجانية · الرصيد: ${remainingCoins.toLocaleString('en-US')} عملة`,
+        detail: `إضافة 300 ذهب مجانية · الرصيد: ${remainingCoins.toLocaleString('en-US')} ذهب`,
         amount: 300,
       });
       showToast(
         hasUserUnlimitedCoins(res.user)
           ? 'تم استلام المكافأة اليومية · الرصيد: ∞ بلا حدود'
-          : `تم استلام 300 عملة مكافأة يومية · رصيدك الحالي: ${remainingCoins.toLocaleString('en-US')} عملة`
+          : `تم استلام 300 ذهب مكافأة يومية · رصيدك الحالي: ${remainingCoins.toLocaleString('en-US')} ذهب`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تم استلام المكافأة مسبقاً');
@@ -2596,7 +2610,12 @@ function AppShell() {
   const handleMatchmakeOnlineGame = async (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      stakeCurrency?: 'coins' | 'gems';
+      entryFee?: number;
+    }
   ) => {
     if (matchmakingInFlightRef.current) return;
     matchmakingInFlightRef.current = true;
@@ -2666,7 +2685,12 @@ function AppShell() {
     gameType: RoomGameType,
     friendUid: string,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      stakeCurrency?: 'coins' | 'gems';
+      entryFee?: number;
+    }
   ) => {
     try {
       const res = await challengeFriendGameApi(
@@ -2676,6 +2700,7 @@ function AppShell() {
         maxPlayers,
         matchConfig
       );
+      if (res.user) setCurrentUser((prev) => ({ ...prev, ...res.user }));
       setOnlineGames((prev) => [res.game, ...prev.filter((g) => g.id !== res.game.id)]);
       setActiveOnlineGameId(null);
       setSearchingOnlineGameId(res.game.id);
@@ -3270,18 +3295,18 @@ function AppShell() {
           />
         ) : (
           <>
-            {/* Mobile Top App Bar (58px) styled to match the royal purple & gold mockup */}
-            <header className="sticky top-0 z-30 shrink-0 border-b border-amber-300/45 bg-gradient-to-b from-[#361669] via-[#270f4f] to-[#1a0836] shadow-[0_6px_22px_rgba(251,191,36,0.14)] backdrop-blur-md">
-              <div className="flex h-[58px] items-center justify-between gap-1.5 px-2.5">
+            {/* Mobile Top App Bar (54px) logo on right, icons on left, strictly fitted to phone edges */}
+            <header className="sticky top-0 z-30 w-full shrink-0 overflow-hidden border-b border-amber-300/45 bg-gradient-to-b from-[#361669] via-[#270f4f] to-[#1a0836] shadow-[0_6px_22px_rgba(251,191,36,0.14)] backdrop-blur-md">
+              <div className="flex h-[54px] w-full items-center justify-between gap-1.5 overflow-hidden px-2">
                 <button
                   type="button"
                   onClick={() => handleSelectBottomTab('rooms')}
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg font-display text-[17px] font-black tracking-tight whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
+                  className="flex shrink-0 items-center gap-1 rounded-lg font-display text-[13.5px] font-black tracking-tight whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
                 >
                   <img
                     src="/assets/games-hub/ui/logo_sawtna.webp"
                     alt="صوتنا"
-                    className="h-9 w-9 shrink-0 object-contain drop-shadow-[0_2px_8px_rgba(251,191,36,0.45)]"
+                    className="h-7 w-7 shrink-0 object-contain drop-shadow-[0_2px_8px_rgba(251,191,36,0.45)]"
                     draggable={false}
                   />
                   <span className="bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500 bg-clip-text text-transparent drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]">
@@ -3289,42 +3314,48 @@ function AppShell() {
                   </span>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex min-w-0 items-center justify-end gap-1 overflow-hidden">
                   <button
                     type="button"
                     data-testid="topbar-gems-btn"
                     onClick={() => setShowGemsHubModal(true)}
                     aria-label="رصيد الجواهر وشحن الوكلاء"
-                    className="inline-flex h-[32px] items-center gap-1 rounded-full border border-teal-300/55 bg-[#0c222e]/95 pl-0.5 pr-1.5 text-[11px] font-extrabold text-teal-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.4)] transition-colors hover:border-teal-300 whitespace-nowrap"
+                    className="inline-flex h-[28px] max-w-[92px] min-w-0 shrink items-center gap-1 rounded-full border border-teal-300/55 bg-[#0c222e]/95 pl-0.5 pr-1 text-[10px] font-extrabold text-teal-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.4)] transition-colors hover:border-teal-300 whitespace-nowrap"
                   >
-                    <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-200 via-cyan-400 to-sky-600 text-[#04262e]">
-                      <Gem className="h-3 w-3" aria-hidden="true" />
+                    <span className="flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-200 via-cyan-400 to-sky-600 text-[#04262e]">
+                      <Gem className="h-2.5 w-2.5" aria-hidden="true" />
                     </span>
-                    <span className="font-mono-num tabular-nums text-[11px] font-black tracking-tight" data-testid="topbar-gems-balance">
+                    <span
+                      className="min-w-0 truncate font-mono-num tabular-nums text-[10px] font-black tracking-tight"
+                      data-testid="topbar-gems-balance"
+                    >
                       {Math.max(0, Math.floor(Number(currentUser.gems) || 0)).toLocaleString('en-US')}
                     </span>
                     <span
                       aria-hidden="true"
-                      className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-teal-200 to-cyan-500 text-[#04262e]"
+                      className="flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-teal-200 to-cyan-500 text-[#04262e]"
                     >
-                      <Plus className="h-3 w-3 stroke-[3]" />
+                      <Plus className="h-2.5 w-2.5 stroke-[3]" />
                     </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleSelectBottomTab('store')}
-                    aria-label="رصيد العملات والمتجر"
-                    className="inline-flex h-[32px] items-center gap-1 rounded-full border border-amber-300/50 bg-[#180734]/95 pl-1 pr-1.5 text-[11px] font-extrabold text-amber-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.45)] transition-colors hover:border-amber-300/80 whitespace-nowrap"
+                    aria-label="رصيد الذهب والمتجر"
+                    className="inline-flex h-[28px] max-w-[82px] min-w-0 shrink items-center gap-1 rounded-full border border-amber-300/50 bg-[#180734]/95 pl-1.5 pr-1 text-[10px] font-extrabold text-amber-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.45)] transition-colors hover:border-amber-300/80 whitespace-nowrap"
                   >
                     {isUserPrimaryOwner(currentUser) ? (
                       <OwnerEmblem variant="icon" />
                     ) : (
-                      <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-[#451d02]">
-                        <Coins className="h-3 w-3" aria-hidden="true" />
+                      <span className="flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-[#451d02]">
+                        <Coins className="h-2.5 w-2.5" aria-hidden="true" />
                       </span>
                     )}
-                    <span className="font-mono-num tabular-nums text-[11px] font-black tracking-tight" data-testid="topbar-coins-balance">
+                    <span
+                      className="min-w-0 truncate font-mono-num tabular-nums text-[10px] font-black tracking-tight"
+                      data-testid="topbar-coins-balance"
+                    >
                       {formatUserCoins(currentUser)}
                     </span>
                   </button>
@@ -3335,11 +3366,11 @@ function AppShell() {
                     onClick={() => setShowQuestsModal(true)}
                     aria-label="المهام والإنجازات"
                     title="المهام والإنجازات"
-                    className="relative flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-amber-300/35 bg-[#180734]/85 text-amber-300 transition-all hover:scale-105 hover:border-amber-300/70 active:scale-95"
+                    className="relative flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full border border-amber-300/35 bg-[#180734]/85 text-amber-300 transition-all hover:scale-105 hover:border-amber-300/70 active:scale-95"
                   >
-                    <Trophy className="h-[16px] w-[16px]" aria-hidden="true" />
+                    <Trophy className="h-[14px] w-[14px]" aria-hidden="true" />
                     {(progressionSnapshot?.unclaimedTotalCount ?? 0) > 0 && (
-                      <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-1 text-[9px] font-black text-white shadow">
+                      <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-0.5 text-[8px] font-black text-white shadow">
                         {progressionSnapshot?.unclaimedTotalCount}
                       </span>
                     )}
@@ -3351,13 +3382,13 @@ function AppShell() {
                     onClick={() => handleSelectBottomTab('store')}
                     aria-label="المتجر"
                     title="المتجر"
-                    className={`relative flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border transition-all hover:scale-105 active:scale-95 ${
+                    className={`relative flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full border transition-all hover:scale-105 active:scale-95 ${
                       activeTab === 'store'
                         ? 'border-amber-300 bg-amber-400/25 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
                         : 'border-amber-300/35 bg-[#180734]/85 text-amber-300 hover:border-amber-300/70'
                     }`}
                   >
-                    <ShoppingBag className="h-[16px] w-[16px]" aria-hidden="true" />
+                    <ShoppingBag className="h-[14px] w-[14px]" aria-hidden="true" />
                   </button>
 
                   <button
@@ -3365,11 +3396,11 @@ function AppShell() {
                     data-testid="open-notifications-btn"
                     onClick={() => setShowNotificationsModal(true)}
                     aria-label="الإشعارات"
-                    className="relative flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full text-amber-300 transition-transform hover:scale-105 active:scale-95"
+                    className="relative flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full text-amber-300 transition-transform hover:scale-105 active:scale-95"
                   >
-                    <Bell className="h-[19px] w-[19px] fill-amber-300/85 text-amber-200 drop-shadow-[0_2px_6px_rgba(251,191,36,0.45)]" aria-hidden="true" />
+                    <Bell className="h-[16px] w-[16px] fill-amber-300/85 text-amber-200 drop-shadow-[0_2px_6px_rgba(251,191,36,0.45)]" aria-hidden="true" />
                     {unreadNotificationsCount > 0 && (
-                      <span className="font-mono-num absolute right-0 top-0 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-1 text-[9px] font-black text-white shadow">
+                      <span className="font-mono-num absolute right-0 top-0 flex h-3.5 min-w-[14px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-0.5 text-[8px] font-black text-white shadow">
                         {unreadNotificationsCount}
                       </span>
                     )}
@@ -3382,9 +3413,8 @@ function AppShell() {
                       onClick={() => setShowCreateRoomModal(true)}
                       aria-label="إنشاء غرفة"
                       title="إنشاء غرفة"
-                      className="inline-flex h-[32px] shrink-0 items-center gap-1 rounded-xl border border-amber-100/75 bg-gradient-to-b from-[#fde07d] via-[#eab33e] to-[#c48118] px-2 text-[11px] font-black text-[#311502] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-transform active:scale-95 whitespace-nowrap"
+                      className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-xl border border-amber-100/75 bg-gradient-to-b from-[#fde07d] via-[#eab33e] to-[#c48118] text-[#311502] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
                     >
-                      <span className="hidden sm:inline">إنشاء</span>
                       <Plus className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
                     </button>
                   )}
@@ -3443,7 +3473,6 @@ function AppShell() {
                   onJoinRoom={handleRequestEnterRoom}
                   onSpectateGame={(gameId) => void handleSpectateGame(gameId)}
                   onVisitProfile={(uid) => setViewingProfileUid(uid)}
-                  onUpdateFriendPrivacy={(patch) => void handleUpdateFriendPrivacy(patch)}
                   onBlockUser={(uid, name) => void handleBlockUser(uid, name)}
                   onUnblockUser={(uid, name) => void handleUnblockUser(uid, name)}
                 />
@@ -3472,6 +3501,8 @@ function AppShell() {
                   }}
                   onSpectateGame={(gameId) => handleSpectateGame(gameId)}
                   onRespondInvite={handleRespondOnlineInvite}
+                  onUserUpdated={(u) => setCurrentUser((prev) => ({ ...prev, ...u }))}
+                  matchVotingRefreshTick={matchVotingRefreshTick}
                 />
               ) : activeTab === 'feed' ? (
                 <SocialFeedView
@@ -3577,6 +3608,10 @@ function AppShell() {
                   onUserUpdated={(updated) => setCurrentUser((prev) => ({ ...prev, ...updated }))}
                   storeCosmetics={storeCosmetics}
                   onEquipCosmetic={handleEquipCosmetic}
+                  onUpdateFriendPrivacy={(patch) => void handleUpdateFriendPrivacy(patch)}
+                  feedPosts={feedPosts}
+                  onFeedPostsChange={setFeedPosts}
+                  onOpenFeed={() => handleSelectBottomTab('feed')}
                   onNotify={showToast}
                 />
               )}
@@ -3775,6 +3810,7 @@ function AppShell() {
             onClose={() => setGiftDrawerState({ open: false })}
             currentUserUid={currentUser.uid}
             currentUserCoins={currentUser.coins}
+            currentUserGems={Math.max(0, Math.floor(Number(currentUser.gems) || 0))}
             currentUserHasUnlimitedCoins={hasUserUnlimitedCoins(currentUser)}
             speakers={activeRoom.seats}
             listeners={activeRoom.listeners}
@@ -4396,6 +4432,14 @@ function AppShell() {
         >
           {toastNotice}
         </div>
+      )}
+
+      {isAuthenticated && currentUser.isBanned && (
+        <BannedAccountScreen
+          user={currentUser}
+          onRefresh={() => void loadBootstrap(activeUid)}
+          onSignOut={() => void handleSignOut()}
+        />
       )}
     </div>
   );

@@ -54,7 +54,7 @@ export function processGiftPurchase(
       ok: false,
       newBalance: senderCoins,
       totalCost,
-      error: 'رصيد العملات غير كافٍ لإرسال هذه الهدية.',
+      error: 'رصيد الذهب غير كافٍ لإرسال هذه الهدية.',
     };
   }
   return {
