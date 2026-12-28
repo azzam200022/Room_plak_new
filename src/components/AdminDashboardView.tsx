@@ -42,6 +42,7 @@ import { AdminAgentsTab, AdminCurrencyAuditPanel } from './AdminAgentsAndAuditPa
 import { AdminActivityLogTab } from './AdminActivityLogTab';
 import { AdminReportDetailsModal } from './AdminReportDetailsModal';
 import { AdminMatchVotingTab } from './AdminMatchVotingTab';
+import { AdminRoomLeagueTab } from './AdminRoomLeagueTab';
 import { OwnerEmblem } from './OwnerEmblem';
 import { formatUserCoins, PRIMARY_OWNER_EMAIL } from '../utils/ownerPrivileges';
 import { auth } from '../firebase';
@@ -71,13 +72,15 @@ interface AdminDashboardViewProps {
   onCatalogSynced?: (catalog: GiftItem[]) => void;
   onStoreSynced?: (
     cosmetics: import('../types').CosmeticItem[],
-    themes: import('../types').RoomThemeItem[]
+    themes: import('../types').RoomThemeItem[],
+    vipPackages?: import('../types').VipPackage[]
   ) => void;
+  onRoomLeagueSynced?: (league: import('../types').RoomLeagueSnapshot) => void;
   onPreviewGift?: (gift: GiftItem) => void;
   latestActivity?: import('../types').MemberActivityEntry | null;
 }
 
-type AdminTab = 'stats' | 'users' | 'agents' | 'audit' | 'activity' | 'rooms' | 'gifts' | 'store' | 'reports' | 'games' | 'match_voting';
+type AdminTab = 'stats' | 'users' | 'agents' | 'audit' | 'activity' | 'rooms' | 'room_league' | 'gifts' | 'store' | 'reports' | 'games' | 'match_voting';
 type UserFilter = 'all' | 'vip' | 'banned' | 'admins';
 type RoomFilter = 'all' | 'live' | 'ended' | 'featured';
 type GiftFilter = 'all' | 'classic' | 'featured' | 'royal';
@@ -101,6 +104,7 @@ export function AdminDashboardView({
   onRefreshBootstrap,
   onCatalogSynced,
   onStoreSynced,
+  onRoomLeagueSynced,
   onPreviewGift,
   latestActivity,
 }: AdminDashboardViewProps) {
@@ -625,6 +629,7 @@ export function AdminDashboardView({
             { id: 'agents', label: 'الوكلاء' },
             { id: 'audit', label: 'مصادر الأموال' },
             { id: 'rooms', label: 'الغرف' },
+            { id: 'room_league', label: 'دوري الغرف' },
             { id: 'gifts', label: 'الهدايا' },
             { id: 'store', label: 'المتجر' },
             { id: 'reports', label: 'البلاغات' },
@@ -1736,12 +1741,31 @@ export function AdminDashboardView({
           adminToken={adminToken}
           storeCosmetics={dash?.storeCosmetics ?? []}
           storeThemes={dash?.storeThemes ?? []}
+          storeVipPackages={dash?.storeVipPackages ?? []}
           onUpdated={(cosmetics, themes, message) => {
             setDash((prev) =>
               prev ? { ...prev, storeCosmetics: cosmetics, storeThemes: themes } : prev
             );
             setNotice(message);
-            onStoreSynced?.(cosmetics, themes);
+            onStoreSynced?.(cosmetics, themes, dash?.storeVipPackages);
+          }}
+          onVipUpdated={(vipPackages, message) => {
+            setDash((prev) =>
+              prev ? { ...prev, storeVipPackages: vipPackages } : prev
+            );
+            setNotice(message);
+            onStoreSynced?.(dash?.storeCosmetics ?? [], dash?.storeThemes ?? [], vipPackages);
+          }}
+        />
+      ) : tab === 'room_league' ? (
+        <AdminRoomLeagueTab
+          actorUid={currentUser.uid}
+          adminToken={adminToken}
+          initialLeague={dash?.roomLeague ?? null}
+          onLeagueUpdated={(league, message) => {
+            setDash((prev) => (prev ? { ...prev, roomLeague: league } : prev));
+            setNotice(message);
+            onRoomLeagueSynced?.(league);
           }}
         />
       ) : tab === 'reports' ? (

@@ -1325,6 +1325,36 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  app.post('/api/rooms/:id/role-permissions', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const body = (req.body || {}) as {
+      role?: 'co_owner' | 'moderator';
+      permissions?: string[];
+    };
+    const role = body.role === 'co_owner' ? 'co_owner' : 'moderator';
+    const permissions = Array.isArray(body.permissions) ? body.permissions : [];
+    const result = sawtnaStore.setRoomRolePermissions(
+      req.params.id,
+      uid,
+      role,
+      permissions as import('./src/types.ts').ModeratorPermission[]
+    );
+    if (!result.ok || !result.room) {
+      res.status(403).json(result);
+      return;
+    }
+    emitRoomState(req.params.id);
+    sawtnaStore.logActivity({
+      category: 'room',
+      actorUid: uid,
+      action: 'تعديل صلاحيات رتب الغرفة',
+      details: `${result.room.title} · رتبة ${role === 'co_owner' ? 'نائب مدير' : 'مشرف'}`,
+      roomId: result.room.id,
+      roomTitle: result.room.title,
+    });
+    res.json(result);
+  });
+
   app.delete('/api/rooms/:id', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const roomId = req.params.id;
@@ -1495,6 +1525,10 @@ async function startServer(): Promise<void> {
         });
       }
       emitRoomState(effectiveRoomId);
+      broadcastAll({
+        type: 'room_league:updated',
+        roomLeague: sawtnaStore.getRoomLeagueSnapshot(),
+      });
     } else if (result.targetGameId) {
       for (const ev of result.events ?? []) {
         broadcastToGameViewers(result.targetGameId, {
@@ -1642,13 +1676,11 @@ async function startServer(): Promise<void> {
 
   app.post('/api/themes/purchase', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { themeId, roomId, payWith } = req.body as {
+    const { themeId, roomId } = req.body as {
       themeId: string;
       roomId?: string;
-      payWith?: 'coins' | 'gems';
     };
-    const currency = payWith === 'gems' ? 'gems' : 'coins';
-    const result = sawtnaStore.purchaseTheme(uid, themeId, roomId, currency);
+    const result = sawtnaStore.purchaseTheme(uid, themeId, roomId);
     if (!result.ok) {
       res.status(400).json(result);
       return;
@@ -1657,11 +1689,12 @@ async function startServer(): Promise<void> {
     if (roomId && result.room) {
       emitRoomState(roomId);
     }
+    const chargedCurrency = result.tx?.currency === 'gems' ? 'الجواهر' : 'الذهب';
     sawtnaStore.logActivity({
       category: 'economy',
       actorUid: uid,
       action: 'شراء ثيم غرفة',
-      details: `الثيم: ${themeId} · الدفع بـ ${currency === 'gems' ? 'الجواهر' : 'العملات'}`,
+      details: `الثيم: ${themeId} · الدفع بـ ${chargedCurrency}`,
       roomId,
     });
     res.json(result);
@@ -1669,44 +1702,42 @@ async function startServer(): Promise<void> {
 
   app.post('/api/vip/purchase', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { packageId, payWith } = req.body as {
+    const { packageId } = req.body as {
       packageId: string;
-      payWith?: 'coins' | 'gems';
     };
-    const currency = payWith === 'gems' ? 'gems' : 'coins';
-    const result = sawtnaStore.purchaseVip(uid, packageId, currency);
+    const result = sawtnaStore.purchaseVip(uid, packageId);
     if (!result.ok) {
       res.status(400).json(result);
       return;
     }
     if (result.user) sendToUid(uid, { type: 'user:updated', user: result.user });
+    const chargedCurrency = result.tx?.currency === 'gems' ? 'الجواهر' : 'الذهب';
     sawtnaStore.logActivity({
       category: 'economy',
       actorUid: uid,
       action: 'شراء باقة VIP',
-      details: `الباقة: ${packageId} · الدفع بـ ${currency === 'gems' ? 'الجواهر' : 'العملات'}`,
+      details: `الباقة: ${packageId} · الدفع بـ ${chargedCurrency}`,
     });
     res.json(result);
   });
 
   app.post('/api/cosmetics/purchase', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { itemId, payWith } = (req.body || {}) as {
+    const { itemId } = (req.body || {}) as {
       itemId: string;
-      payWith?: 'coins' | 'gems';
     };
-    const currency = payWith === 'gems' ? 'gems' : 'coins';
-    const result = sawtnaStore.purchaseCosmetic(uid, String(itemId || ''), currency);
+    const result = sawtnaStore.purchaseCosmetic(uid, String(itemId || ''));
     if (!result.ok) {
       res.status(400).json(result);
       return;
     }
     if (result.user) sendToUid(uid, { type: 'user:updated', user: result.user });
+    const chargedCurrency = result.tx?.currency === 'gems' ? 'الجواهر' : 'الذهب';
     sawtnaStore.logActivity({
       category: 'economy',
       actorUid: uid,
       action: 'شراء عنصر من المتجر',
-      details: `العنصر: ${String(itemId || '')} · الدفع بـ ${currency === 'gems' ? 'الجواهر' : 'العملات'}`,
+      details: `العنصر: ${String(itemId || '')} · الدفع بـ ${chargedCurrency}`,
     });
     res.json(result);
   });
@@ -1755,6 +1786,14 @@ async function startServer(): Promise<void> {
       ok: true,
       storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(false),
       storeThemes: sawtnaStore.getStoreThemesCatalog(false),
+      storeVipPackages: sawtnaStore.getStoreVipPackagesCatalog(),
+    });
+  });
+
+  app.get('/api/room-league', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      roomLeague: sawtnaStore.getRoomLeagueSnapshot(),
     });
   });
 
@@ -2081,7 +2120,7 @@ async function startServer(): Promise<void> {
   /* ==================== REAL MATCH VOTING REST ROUTES (GEMS ONLY) ==================== */
 
   const runMatchVotingSync = async () => {
-    const synced = await fetchUpcomingRealMatches(7, 1);
+    const synced = await fetchUpcomingRealMatches(7, 3);
     const applied = sawtnaStore.applySyncedFixtures(synced.fixtures, synced.fetchedAt);
     for (const notif of applied.notifications) {
       sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
@@ -3299,6 +3338,91 @@ async function startServer(): Promise<void> {
   );
 
   app.post(
+    '/api/admin/store/vip-packages',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const { id, priceCoins, currency } = (req.body || {}) as {
+        id: string;
+        priceCoins: number;
+        currency: 'coins' | 'gems';
+      };
+      const result = sawtnaStore.updateStoreVipPackage(uid, {
+        id: String(id || ''),
+        priceCoins: Number(priceCoins),
+        currency: currency === 'gems' ? 'gems' : 'coins',
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastAll({
+        type: 'store:updated',
+        storeCosmetics: sawtnaStore.getStoreCosmeticsCatalog(false),
+        storeThemes: sawtnaStore.getStoreThemesCatalog(false),
+        storeVipPackages: sawtnaStore.getStoreVipPackagesCatalog(),
+      });
+      res.json({
+        ok: true,
+        storeVipPackages: result.vipPackages,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/room-league/config',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const { title, prizesGems } = (req.body || {}) as {
+        title?: string;
+        prizesGems?: number[];
+      };
+      const result = sawtnaStore.updateRoomLeagueConfig(uid, { title, prizesGems });
+      if (!result.ok || !result.league) {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastAll({
+        type: 'room_league:updated',
+        roomLeague: result.league,
+      });
+      res.json({ ok: true, roomLeague: result.league });
+    }
+  );
+
+  app.post(
+    '/api/admin/room-league/distribute',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const result = sawtnaStore.distributeRoomLeaguePrizes(uid);
+      if (!result.ok || !result.league) {
+        res.status(400).json(result);
+        return;
+      }
+      for (const notif of result.notifications ?? []) {
+        sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+      }
+      for (const targetUid of result.affectedUids ?? []) {
+        const updatedUser = sawtnaStore.getUser(targetUid);
+        if (updatedUser) {
+          sendToUid(targetUid, { type: 'user:updated', user: updatedUser });
+        }
+      }
+      broadcastAll({
+        type: 'room_league:updated',
+        roomLeague: result.league,
+      });
+      res.json({
+        ok: true,
+        roomLeague: result.league,
+        historyEntry: result.historyEntry,
+      });
+    }
+  );
+
+  app.post(
     '/api/admin/upload-media',
     requireVerifiedAdmin,
     async (req: Request, res: Response) => {
@@ -3785,6 +3909,44 @@ async function startServer(): Promise<void> {
       details: `معرّف الستوري: ${storyId}`,
     });
     res.json({ ok: true });
+  });
+
+  app.post('/api/feed/stories/:id/like', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const storyId = String(req.params.id || '').trim();
+    const result = sawtnaStore.toggleFeedStoryLike(uid, storyId);
+    if (!result.ok || !result.story) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر التفاعل مع القصة.' });
+      return;
+    }
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
+    }
+    broadcastAll({ type: 'feed:story-updated', story: result.story });
+    res.json({ ok: true, story: result.story });
+  });
+
+  app.post('/api/feed/stories/:id/reply', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const storyId = String(req.params.id || '').trim();
+    const body = (req.body || {}) as { text?: string };
+    const result = sawtnaStore.replyToFeedStory(uid, storyId, String(body.text || ''));
+    if (!result.ok || !result.message) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر إرسال التعليق.' });
+      return;
+    }
+    sendToUid(result.message.friendUid, { type: 'dm:new', message: result.message });
+    sendToUid(result.message.senderUid, { type: 'dm:new', message: result.message });
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
+    }
+    res.json({ ok: true, message: result.message });
   });
 
   app.post('/api/feed/gift', (req: Request, res: Response) => {
@@ -4351,12 +4513,40 @@ async function startServer(): Promise<void> {
             targetUid: event.targetUid,
             createdAt: event.createdAt,
           });
-          broadcastToRoom(roomId, {
+          const throwPayload = JSON.stringify({
             type: 'room:thrown',
             roomId,
             event,
             pinnedByUid,
           });
+          if (!peer.roomId) {
+            peer.roomId = roomId;
+          }
+          const delivered = new Set<WebSocket>();
+          for (const [sock, p] of peersBySocket.entries()) {
+            if (p.roomId === roomId) {
+              safeSendWs(sock, throwPayload);
+              delivered.add(sock);
+            }
+          }
+          // Fallback fanout to any listener/seat member whose peer.roomId drifted
+          const roomUids = new Set<string>();
+          for (const l of room.listeners ?? []) {
+            if (l?.uid) roomUids.add(l.uid);
+          }
+          for (const s of room.seats ?? []) {
+            if (s?.occupiedByUid) roomUids.add(s.occupiedByUid);
+          }
+          for (const memberUid of roomUids) {
+            const socks = socketsByUid.get(memberUid);
+            if (!socks) continue;
+            for (const sock of socks) {
+              if (!delivered.has(sock)) {
+                safeSendWs(sock, throwPayload);
+                delivered.add(sock);
+              }
+            }
+          }
           sawtnaStore.logActivity({
             category: 'room',
             actorUid: peer.user.uid,
@@ -4401,12 +4591,34 @@ async function startServer(): Promise<void> {
             targetUid: event.targetUid,
             createdAt: event.createdAt,
           });
-          broadcastToGameViewers(gameId, {
+          const gameThrowPayload = {
             type: 'game:thrown',
             gameId,
             event,
             pinnedByUid,
-          });
+          };
+          broadcastToGameViewers(gameId, gameThrowPayload);
+          // Fallback direct delivery to sender socket if peer state wasn't matched yet
+          const rawGame = sawtnaStore.getRawGame(gameId);
+          if (rawGame) {
+            const serialized = JSON.stringify(gameThrowPayload);
+            for (const pl of rawGame.players ?? []) {
+              if (!pl?.uid || isPracticeBotUid(pl.uid)) continue;
+              const socks = socketsByUid.get(pl.uid);
+              if (!socks) continue;
+              for (const sock of socks) {
+                const p = peersBySocket.get(sock);
+                const alreadySent =
+                  p &&
+                  (p.spectatingGameId === gameId ||
+                    (rawGame.scope === 'room' && rawGame.roomId && p.roomId === rawGame.roomId) ||
+                    p.user.uid === pl.uid);
+                if (!alreadySent) {
+                  safeSendWs(sock, serialized);
+                }
+              }
+            }
+          }
           return;
         }
 
@@ -4589,7 +4801,7 @@ async function startServer(): Promise<void> {
 
   const matchSyncTimer = setInterval(() => {
     void runMatchVotingSync().catch(() => {});
-  }, 30 * 60 * 1000);
+  }, 15 * 60 * 1000);
   matchSyncTimer.unref?.();
 
   const shutdown = async () => {

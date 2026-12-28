@@ -59,6 +59,7 @@ import type {
   RoomMemberInfo,
   RoomMessage,
   RoomMessageReply,
+  RoomMicLayout,
   RoomPrivacy,
   RoomSeat,
   PinnedThrowState,
@@ -72,13 +73,14 @@ import { resolveRoomTheme } from '../data/themesRegistry';
 import { canPerformRoomAction, getMemberRoleInRoom } from '../utils/roomLogic';
 import { ASSIGNABLE_ROOM_RANKS, getRoomRankMeta } from '../utils/roomRanks';
 import {
+  MIN_LEVEL_FOR_MICS,
   ROOM_LEVEL_DEFINITIONS,
   ROOM_SEAT_TIERS,
   calculateRoomLevelFromXp,
   getMinimumLevelForSeats,
 } from '../utils/roomLevels';
 import { buildReplyTarget, resolveGiftChatMessageDisplay } from '../utils/chatMessageHelpers';
-import { uploadUserImageApi } from '../services/apiClient';
+import { updateRoomRolePermissionsApi, uploadUserImageApi } from '../services/apiClient';
 import { saveMediaBlobBackup } from '../services/localPersistenceBackup';
 import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
 import { getUserOwnedStickerPacks, resolveEffectiveAvatarFrame } from '../data/cosmeticsRegistry';
@@ -443,7 +445,13 @@ export function VoiceRoomStage({
   const [showMentionPicker, setShowMentionPicker] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   const [showMembersModal, setShowMembersModal] = useState(false);
-  const [membersTab, setMembersTab] = useState<'members' | 'requests' | 'bans'>('members');
+  const [membersTab, setMembersTab] = useState<'members' | 'requests' | 'bans' | 'ranks'>('members');
+  const [selectedRankForPerms, setSelectedRankForPerms] = useState<'co_owner' | 'moderator'>('co_owner');
+  const [rankPermsDraft, setRankPermsDraft] = useState<ModeratorPermission[]>(
+    room.rolePermissions?.co_owner ?? MOD_PERMISSION_LABELS.map((p) => p.id)
+  );
+  const [savingRankPerms, setSavingRankPerms] = useState(false);
+  const [rankPermsMsg, setRankPermsMsg] = useState('');
   const [editingModMember, setEditingModMember] = useState<RoomMemberInfo | null>(null);
   const [selectedModPerms, setSelectedModPerms] = useState<ModeratorPermission[]>([]);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -478,6 +486,7 @@ export function VoiceRoomStage({
   const [editPassword, setEditPassword] = useState('');
   const [editLanguage, setEditLanguage] = useState<RoomLanguage>(room.language ?? 'ar');
   const [editMaxSeats, setEditMaxSeats] = useState<number>(room.maxSeats);
+  const [editMicLayout, setEditMicLayout] = useState<RoomMicLayout>(room.micLayout ?? 'default');
   const [editMicAccessMode, setEditMicAccessMode] = useState<'open' | 'request_only'>(
     room.micAccessMode ?? 'open'
   );
@@ -1044,10 +1053,28 @@ export function VoiceRoomStage({
     setEditPrivacy(room.privacy ?? 'public');
     setEditLanguage(room.language ?? 'ar');
     setEditMaxSeats(room.maxSeats);
+    setEditMicLayout(room.micLayout ?? 'default');
     setEditMicAccessMode(room.micAccessMode ?? 'open');
     setEditCoverImage(room.coverImage || '');
     setAnnouncementDraft(room.announcement || '');
   }, [room]);
+
+  useEffect(() => {
+    const defaultCoOwner = MOD_PERMISSION_LABELS.map((p) => p.id);
+    const defaultMod: ModeratorPermission[] = [
+      'mute_speakers',
+      'kick_users',
+      'lock_seats',
+      'manage_mic_requests',
+      'manage_messages',
+    ];
+    setRankPermsDraft(
+      selectedRankForPerms === 'co_owner'
+        ? room.rolePermissions?.co_owner ?? defaultCoOwner
+        : room.rolePermissions?.moderator ?? defaultMod
+    );
+    setRankPermsMsg('');
+  }, [selectedRankForPerms, room.rolePermissions]);
 
   const handleStartReply = (msg: RoomMessage) => {
     setReplyingTo(msg);
@@ -1410,6 +1437,7 @@ export function VoiceRoomStage({
       password: editPassword || undefined,
       language: editLanguage,
       maxSeats: editMaxSeats,
+      micLayout: editMicLayout,
       micAccessMode: editMicAccessMode,
       coverImage: editCoverImage,
     });
@@ -1622,12 +1650,8 @@ export function VoiceRoomStage({
           data-testid="isolated-mics-stage"
           className="relative z-[20] shrink-0 border-b border-[#e5ba56]/18 bg-transparent px-3 pt-1.5 pb-2"
         >
-          <div
-            className={`grid grid-cols-4 gap-x-2 ${
-              compactSeats ? 'max-h-[208px] gap-y-2 overflow-y-auto pt-0.5 pr-0.5' : 'gap-y-2 pt-0.5'
-            }`}
-          >
-            {room.seats.map((seat) => {
+          {(() => {
+            const renderSeatTile = (seat: RoomSeat) => {
               const isOccupied = Boolean(seat.occupiedByUid);
               const isMine = seat.occupiedByUid === currentUser.uid;
               const speakingActive = isMine
@@ -1914,8 +1938,218 @@ export function VoiceRoomStage({
                   </button>
                 </div>
               );
-            })}
-          </div>
+            };
+
+            if (room.seats.length === 0) {
+              return (
+                <div
+                  data-testid="room-mics-locked-banner"
+                  className="mx-auto flex max-w-[360px] flex-col items-center gap-1.5 rounded-2xl border border-amber-300/30 bg-[#1a0b33]/75 px-4 py-3 text-center backdrop-blur-sm"
+                >
+                  <div className="flex items-center gap-1.5 text-amber-200">
+                    <Lock className="h-4 w-4" aria-hidden="true" />
+                    <span className="text-xs font-black">
+                      المايكات تفتح عند مستوى الغرفة {MIN_LEVEL_FOR_MICS}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-purple-200/85">
+                    المستوى الحالي <strong className="font-mono-num text-amber-200">{levelProgress.level}</strong> — تبدأ بـ 4 مايكات وتصل إلى 12 مايك
+                  </p>
+                </div>
+              );
+            }
+
+            const activePkEvent =
+              activeEvent && activeEvent.type === 'pk' && activeEvent.status === 'playing'
+                ? activeEvent
+                : null;
+
+            if (activePkEvent) {
+              const compA = activePkEvent.competitorA;
+              const compB = activePkEvent.competitorB;
+              const otherSeats = room.seats.filter(
+                (s) =>
+                  !s.occupiedByUid ||
+                  (s.occupiedByUid !== compA.uid && s.occupiedByUid !== compB.uid)
+              );
+              return (
+                <div className="space-y-2.5" data-testid="room-mics-pk-layout">
+                  <div className="mx-auto flex max-w-[320px] items-center justify-between gap-2 rounded-2xl border border-amber-300/30 bg-[#170930]/65 px-3 py-2">
+                    {[compA, compB].map((comp, idx) => (
+                      <div key={comp.uid} className="contents">
+                        <button
+                          type="button"
+                          onClick={() => onOpenGiftDrawer(comp.uid)}
+                          className="flex flex-1 flex-col items-center gap-1 text-center"
+                        >
+                          <div
+                            data-throw-target-uid={comp.uid}
+                            className={`relative flex h-[54px] w-[54px] items-center justify-center rounded-full ring-2 ${
+                              idx === 0 ? 'ring-amber-300/85 shadow-[0_0_16px_rgba(251,191,36,0.45)]' : 'ring-rose-400/85 shadow-[0_0_16px_rgba(244,63,94,0.45)]'
+                            }`}
+                          >
+                            <Avatar
+                              src={comp.avatarUrl}
+                              name={comp.displayName}
+                              size="md"
+                              avatarFrameId={comp.avatarFrame}
+                              fill
+                            />
+                            <PinnedThrowBadge
+                              pinned={pinnedThrowsByUid[comp.uid] ?? null}
+                              size="sm"
+                              className="-left-2.5 top-1/2 -translate-y-1/2"
+                            />
+                          </div>
+                          <span className="max-w-[84px] truncate text-[10.5px] font-black text-white">
+                            {comp.displayName}
+                          </span>
+                          <span className="font-mono-num text-[10px] font-extrabold text-amber-200">
+                            {comp.score.toLocaleString('en-US')}
+                          </span>
+                        </button>
+                        {idx === 0 && (
+                          <div className="flex shrink-0 flex-col items-center gap-0.5 px-1">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-amber-200/70 bg-gradient-to-b from-rose-500 to-amber-600 text-[11px] font-black text-white shadow-[0_0_16px_rgba(244,63,94,0.55)]">
+                              VS
+                            </span>
+                            <span className="text-[9px] font-bold text-amber-200/90">تحدي</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="w-full space-y-2 max-h-[160px] overflow-y-auto pt-0.5 pr-0.5">
+                    {(() => {
+                      const total = otherSeats.length;
+                      if (total === 0) return null;
+                      const rowCount = total <= 4 ? 1 : total <= 8 ? 2 : Math.ceil(total / 4);
+                      const base = Math.floor(total / rowCount);
+                      const extra = total % rowCount;
+                      const rows: RoomSeat[][] = [];
+                      let cursor = 0;
+                      for (let r = 0; r < rowCount; r += 1) {
+                        const count = base + (r < extra ? 1 : 0);
+                        rows.push(otherSeats.slice(cursor, cursor + count));
+                        cursor += count;
+                      }
+                      const colsClass = (n: number) =>
+                        n <= 1
+                          ? 'grid-cols-1'
+                          : n === 2
+                            ? 'grid-cols-2'
+                            : n === 3
+                              ? 'grid-cols-3'
+                              : n === 4
+                                ? 'grid-cols-4'
+                                : 'grid-cols-5';
+                      return rows.map((row, rowIdx) => (
+                        <div
+                          key={`pk-other-row-${rowIdx}`}
+                          className={`grid w-full items-start gap-x-2 ${colsClass(row.length)}`}
+                        >
+                          {row.map(renderSeatTile)}
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                </div>
+              );
+            }
+
+            if (room.micLayout === 'two_top_eight_bottom' && room.seats.length > 2) {
+              const topSeats = room.seats.slice(0, 2);
+              const bottomSeats = room.seats.slice(2);
+              const totalBottom = bottomSeats.length;
+              const rowCount =
+                totalBottom <= 3 ? 1 : totalBottom <= 8 ? 2 : Math.ceil(totalBottom / 4);
+              const basePerRow = Math.floor(totalBottom / rowCount);
+              const extraSeats = totalBottom % rowCount;
+              const bottomRows: RoomSeat[][] = [];
+              let cursor = 0;
+              for (let r = 0; r < rowCount; r += 1) {
+                const count = basePerRow + (r < extraSeats ? 1 : 0);
+                bottomRows.push(bottomSeats.slice(cursor, cursor + count));
+                cursor += count;
+              }
+              const colsClass = (n: number) =>
+                n <= 1
+                  ? 'grid-cols-1'
+                  : n === 2
+                    ? 'grid-cols-2'
+                    : n === 3
+                      ? 'grid-cols-3'
+                      : n === 4
+                        ? 'grid-cols-4'
+                        : 'grid-cols-5';
+              return (
+                <div className="w-full space-y-2" data-testid="room-mics-two-top-layout">
+                  <div className="mx-auto flex w-fit items-start justify-center gap-6 pt-0.5">
+                    {topSeats.map((seat) => (
+                      <div key={seat.seatIndex} className="min-w-[78px]">
+                        {renderSeatTile(seat)}
+                      </div>
+                    ))}
+                  </div>
+                  <div
+                    className={`w-full space-y-2 ${
+                      compactSeats ? 'max-h-[164px] overflow-y-auto pr-0.5' : ''
+                    }`}
+                  >
+                    {bottomRows.map((row, rowIdx) => (
+                      <div
+                        key={`bottom-row-${rowIdx}`}
+                        data-testid={`room-mics-bottom-row-${rowIdx}`}
+                        className={`grid w-full items-start gap-x-2 ${colsClass(row.length)}`}
+                      >
+                        {row.map(renderSeatTile)}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            }
+
+            // Default & grid_4: distribute evenly across full width so no large gap remains on either side
+            const allCount = room.seats.length;
+            const defaultRowCount =
+              allCount <= 4 ? 1 : allCount <= 8 ? 2 : Math.ceil(allCount / 4);
+            const defaultBase = Math.floor(allCount / defaultRowCount);
+            const defaultExtra = allCount % defaultRowCount;
+            const defaultRows: RoomSeat[][] = [];
+            let defaultCursor = 0;
+            for (let r = 0; r < defaultRowCount; r += 1) {
+              const count = defaultBase + (r < defaultExtra ? 1 : 0);
+              defaultRows.push(room.seats.slice(defaultCursor, defaultCursor + count));
+              defaultCursor += count;
+            }
+            const defaultColsClass = (n: number) =>
+              n <= 1
+                ? 'grid-cols-1'
+                : n === 2
+                  ? 'grid-cols-2'
+                  : n === 3
+                    ? 'grid-cols-3'
+                    : n === 4
+                      ? 'grid-cols-4'
+                      : 'grid-cols-5';
+            return (
+              <div
+                className={`w-full space-y-2 pt-0.5 ${
+                  compactSeats ? 'max-h-[208px] overflow-y-auto pr-0.5' : ''
+                }`}
+              >
+                {defaultRows.map((row, rowIdx) => (
+                  <div
+                    key={`default-row-${rowIdx}`}
+                    className={`grid w-full items-start gap-x-2 ${defaultColsClass(row.length)}`}
+                  >
+                    {row.map(renderSeatTile)}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </section>
 
         {/* Pinned Room Announcement Banner (translucent strip blending with room wallpaper) */}
@@ -3980,11 +4214,11 @@ export function VoiceRoomStage({
               </button>
             </div>
 
-            <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl bg-[#110D22] p-1">
+            <div className={`mt-3 grid gap-1.5 rounded-xl bg-[#110D22] p-1 ${isHost || currentUser.isAdmin ? 'grid-cols-4' : 'grid-cols-3'}`}>
               <button
                 type="button"
                 onClick={() => setMembersTab('members')}
-                className={`min-h-[34px] rounded-lg text-[11px] font-bold ${
+                className={`min-h-[34px] rounded-lg text-[10.5px] font-bold ${
                   membersTab === 'members' ? 'luxe-violet-btn text-white' : 'text-slate-400'
                 }`}
               >
@@ -3993,7 +4227,7 @@ export function VoiceRoomStage({
               <button
                 type="button"
                 onClick={() => setMembersTab('requests')}
-                className={`min-h-[34px] rounded-lg text-[11px] font-bold ${
+                className={`min-h-[34px] rounded-lg text-[10.5px] font-bold ${
                   membersTab === 'requests' ? 'luxe-violet-btn text-white' : 'text-slate-400'
                 }`}
               >
@@ -4002,12 +4236,24 @@ export function VoiceRoomStage({
               <button
                 type="button"
                 onClick={() => setMembersTab('bans')}
-                className={`min-h-[34px] rounded-lg text-[11px] font-bold ${
+                className={`min-h-[34px] rounded-lg text-[10.5px] font-bold ${
                   membersTab === 'bans' ? 'luxe-violet-btn text-white' : 'text-slate-400'
                 }`}
               >
-                المحظورون ({(room.bans ?? []).length})
+                الحظر ({(room.bans ?? []).length})
               </button>
+              {(isHost || currentUser.isAdmin) && (
+                <button
+                  type="button"
+                  onClick={() => setMembersTab('ranks')}
+                  data-testid="room-rank-permissions-tab"
+                  className={`min-h-[34px] rounded-lg text-[10.5px] font-bold ${
+                    membersTab === 'ranks' ? 'luxe-violet-btn text-white' : 'text-amber-300/80'
+                  }`}
+                >
+                  صلاحيات الرتب
+                </button>
+              )}
             </div>
 
             {editingModMember ? (
@@ -4290,7 +4536,7 @@ export function VoiceRoomStage({
                   ))
                 )}
               </div>
-            ) : (
+            ) : membersTab === 'bans' ? (
               <div className="mt-3 space-y-2">
                 {(room.bans ?? []).length === 0 ? (
                   <p className="py-8 text-center text-xs text-slate-400">لا يوجد أعضاء محظورون.</p>
@@ -4317,7 +4563,89 @@ export function VoiceRoomStage({
                   ))
                 )}
               </div>
-            )}
+            ) : membersTab === 'ranks' ? (
+              <div className="mt-3 space-y-3 rounded-2xl border border-amber-300/25 bg-[#161230] p-3.5" data-testid="room-rank-permissions-panel">
+                <p className="text-[11px] leading-relaxed text-purple-200/85">
+                  اضبط الصلاحيات الخاصة بكل رتبة داخل الغرفة. تُطبَّق مباشرةً على جميع الأعضاء الحاملين لهذه الرتبة.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRankForPerms('co_owner')}
+                    className={`min-h-[38px] rounded-xl border text-xs font-black transition-colors ${
+                      selectedRankForPerms === 'co_owner'
+                        ? 'border-fuchsia-300/80 bg-fuchsia-500/25 text-fuchsia-100'
+                        : 'border-white/10 bg-[#0D0A1B] text-slate-300'
+                    }`}
+                  >
+                    نائب مدير
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRankForPerms('moderator')}
+                    className={`min-h-[38px] rounded-xl border text-xs font-black transition-colors ${
+                      selectedRankForPerms === 'moderator'
+                        ? 'border-violet-300/80 bg-violet-500/25 text-violet-100'
+                        : 'border-white/10 bg-[#0D0A1B] text-slate-300'
+                    }`}
+                  >
+                    مشرف
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {MOD_PERMISSION_LABELS.map((perm) => {
+                    const checked = rankPermsDraft.includes(perm.id);
+                    return (
+                      <label
+                        key={perm.id}
+                        className="flex cursor-pointer items-center justify-between rounded-xl border border-white/5 bg-[#0D0A1B] px-3 py-2.5 text-xs text-slate-100"
+                      >
+                        <span>{perm.label}</span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setRankPermsDraft((prev) =>
+                              checked ? prev.filter((p) => p !== perm.id) : [...prev, perm.id]
+                            )
+                          }
+                          className="h-4 w-4 accent-amber-400"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+                {rankPermsMsg && (
+                  <p className="text-center text-[11px] font-bold text-emerald-300">{rankPermsMsg}</p>
+                )}
+                <button
+                  type="button"
+                  disabled={savingRankPerms}
+                  onClick={async () => {
+                    setSavingRankPerms(true);
+                    setRankPermsMsg('');
+                    try {
+                      await updateRoomRolePermissionsApi(
+                        currentUser.uid,
+                        room.id,
+                        selectedRankForPerms,
+                        rankPermsDraft
+                      );
+                      setRankPermsMsg(
+                        `تم حفظ صلاحيات رتبة ${selectedRankForPerms === 'co_owner' ? 'نائب مدير' : 'مشرف'} بنجاح.`
+                      );
+                    } catch (err) {
+                      setRankPermsMsg(err instanceof Error ? err.message : 'تعذر حفظ الصلاحيات.');
+                    } finally {
+                      setSavingRankPerms(false);
+                    }
+                  }}
+                  className="luxe-gold-btn min-h-[42px] w-full rounded-xl text-xs font-black disabled:opacity-50"
+                >
+                  {savingRankPerms ? 'جاري الحفظ...' : 'حفظ صلاحيات الرتبة'}
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -4685,12 +5013,41 @@ export function VoiceRoomStage({
                       const unlocked = levelProgress.level >= reqLevel || Boolean(currentUser.isAdmin);
                       return (
                         <option key={tier} value={tier} disabled={!unlocked}>
-                          {tier} مايك {unlocked ? '(متاح)' : `(يتطلب مستوى ${reqLevel})`}
+                          {tier === 0 ? 'مغلقة (حتى مستوى 10)' : `${tier} مايك`} {unlocked ? '(متاح)' : `(يتطلب مستوى ${reqLevel})`}
                         </option>
                       );
                     })}
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">تخطيط المايكات</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'default', label: 'الافتراضي' },
+                      { id: 'two_top_eight_bottom', label: '٢ أعلى · الباقي موزّع أسفل' },
+                      { id: 'grid_4', label: 'شبكة ٤×' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setEditMicLayout(opt.id)}
+                      className={`min-h-[38px] rounded-xl border px-1.5 text-[10.5px] font-bold ${
+                        editMicLayout === opt.id
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-white/10 bg-[#0A0817] text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1 text-[10px] text-purple-300/75">
+                  يتحول التخطيط تلقائياً إلى وضع الجولات (٢ بالأعلى + علامة تحدي) عند بدء جولة بين عضوين.
+                </p>
               </div>
 
               <div>

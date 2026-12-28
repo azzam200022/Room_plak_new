@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import {
+  ChevronLeft,
   Crown,
   Flame,
   Gamepad2,
+  Gem,
+  Gift,
   Globe,
   Headphones,
   Lock,
@@ -13,9 +16,11 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Trophy,
   Users,
+  X,
 } from 'lucide-react';
-import type { RoomCategory, RoomLanguage, RoomPrivacy, VoiceRoom } from '../types';
+import type { RoomCategory, RoomLanguage, RoomLeagueSnapshot, RoomPrivacy, VoiceRoom } from '../types';
 import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
 
 interface RoomsViewProps {
@@ -38,6 +43,7 @@ interface RoomsViewProps {
   onOpenCreateRoom: () => void;
   canCreateRoom: boolean;
   activeRoomId: string | null;
+  roomLeague?: RoomLeagueSnapshot | null;
 }
 
 type ShowcaseSection = 'all' | 'featured' | 'live' | 'active' | 'new' | 'games' | 'music';
@@ -70,9 +76,11 @@ export function RoomsView({
   onOpenCreateRoom,
   canCreateRoom,
   activeRoomId,
+  roomLeague,
 }: RoomsViewProps) {
   const [section, setSection] = useState<ShowcaseSection>('all');
   const [showFilters, setShowFilters] = useState(false);
+  const [showLeagueModal, setShowLeagueModal] = useState(false);
 
   const myOwnedRooms = allRooms.filter((r) => r.hostId === currentUserUid);
   const myOwnedIds = new Set(myOwnedRooms.map((r) => r.id));
@@ -255,6 +263,128 @@ export function RoomsView({
         )}
       </section>
 
+      {/* Room League: Top 3 Gifted Rooms Podium (tap card to view Top 20) */}
+      {roomLeague && roomLeague.standings.length > 0 && (
+        <section
+          aria-label="دوري الغرف"
+          data-testid="room-league-card"
+          onClick={() => setShowLeagueModal(true)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowLeagueModal(true);
+            }
+          }}
+          className="studio-panel relative cursor-pointer overflow-hidden rounded-3xl border border-amber-300/35 p-3.5 text-right transition-colors hover:border-amber-300/60"
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_10%,rgba(251,191,36,0.18),transparent_55%),radial-gradient(circle_at_10%_90%,rgba(45,212,191,0.16),transparent_55%)]"
+          />
+          <div className="relative flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-300/45 bg-amber-500/20 text-amber-300">
+                <Trophy className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="truncate font-display text-sm font-extrabold text-white">
+                  {roomLeague.config.title}
+                </h2>
+                <p className="text-[10px] text-amber-200/85">
+                  أفضل 3 غرف تستقبل هدايا · الجولة{' '}
+                  <span className="font-mono-num font-bold">{roomLeague.config.roundNumber}</span>
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-300/40 bg-teal-500/15 px-2 py-0.5 text-[10px] font-bold text-teal-200">
+              <Gem className="h-3 w-3 text-teal-300" aria-hidden="true" />
+              <span>أفضل 20</span>
+              <ChevronLeft className="h-3 w-3" aria-hidden="true" />
+            </span>
+          </div>
+
+          <div className="relative grid grid-cols-3 gap-2">
+            {[
+              roomLeague.standings.find((s) => s.rank === 2),
+              roomLeague.standings.find((s) => s.rank === 1),
+              roomLeague.standings.find((s) => s.rank === 3),
+            ]
+              .filter((e): e is NonNullable<typeof e> => Boolean(e))
+              .map((entry) => {
+                const isFirst = entry.rank === 1;
+                const isSecond = entry.rank === 2;
+                const borderClass = isFirst
+                  ? 'border-amber-300/75 bg-gradient-to-b from-amber-500/20 via-[#1b1033] to-[#120922] shadow-[0_0_20px_rgba(251,191,36,0.2)]'
+                  : isSecond
+                    ? 'border-slate-300/45 bg-gradient-to-b from-slate-300/15 via-[#18102d] to-[#110820]'
+                    : 'border-orange-400/45 bg-gradient-to-b from-orange-500/15 via-[#18102d] to-[#110820]';
+                const badgeClass = isFirst
+                  ? 'bg-amber-400 text-[#0b0614]'
+                  : isSecond
+                    ? 'bg-slate-200 text-[#0b0614]'
+                    : 'bg-orange-400 text-[#0b0614]';
+                const cover = sanitizeDisplayMediaUrl(entry.coverImage);
+                return (
+                  <button
+                    key={entry.roomId}
+                    type="button"
+                    data-testid={`room-league-entry-${entry.rank}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEnterRoom(entry.roomId);
+                    }}
+                    className={`flex flex-col items-center rounded-2xl border p-2 text-center transition-transform active:scale-[0.98] ${borderClass} ${
+                      isFirst ? '-mt-1 pb-2.5' : 'mt-1.5'
+                    }`}
+                  >
+                    <div className="relative mb-1.5">
+                      <div
+                        className={`overflow-hidden rounded-full border-2 ${
+                          isFirst
+                            ? 'h-12 w-12 border-amber-300'
+                            : 'h-10 w-10 border-white/30'
+                        } bg-[#0e071c]`}
+                      >
+                        {cover ? (
+                          <img
+                            src={cover}
+                            alt={entry.roomTitle}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <Radio className="h-4 w-4 text-amber-300/80" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`absolute -bottom-1 left-1/2 -translate-x-1/2 inline-flex min-w-[20px] items-center justify-center rounded-full px-1 text-[9.5px] font-black font-mono-num ${badgeClass}`}
+                      >
+                        #{entry.rank}
+                      </span>
+                    </div>
+
+                    <p className="w-full truncate text-[10.5px] font-extrabold text-white leading-tight">
+                      {entry.roomTitle}
+                    </p>
+                    <p className="mt-0.5 inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-bold text-amber-200/90">
+                      <Gift className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      {entry.points.toLocaleString('en-US')}
+                    </p>
+                    <span className="mt-1 inline-flex items-center gap-0.5 rounded-lg bg-teal-500/20 border border-teal-300/35 px-1.5 py-0.5 font-mono-num text-[9.5px] font-extrabold text-teal-200">
+                      <Gem className="h-2.5 w-2.5 shrink-0 text-teal-300" aria-hidden="true" />
+                      {entry.prizeGems.toLocaleString('en-US')}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+        </section>
+      )}
+
       {/* Top Standalone Full-Width Rectangle for User's Own Permanent Room */}
       {myOwnedRooms.length > 0 && (
         <section
@@ -433,6 +563,129 @@ export function RoomsView({
           </div>
         )}
       </section>
+
+      {/* Top 20 Room League Modal */}
+      {showLeagueModal && roomLeague && (
+        <div
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-label="تصنيف دوري الغرف — أفضل 20 غرفة"
+          data-testid="room-league-top20-modal"
+          className="fixed inset-0 z-[100] flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center"
+          onClick={() => setShowLeagueModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[84vh] w-full max-w-[440px] flex-col overflow-hidden rounded-3xl border border-amber-300/35 bg-[#150b29] shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#1e0f3a] px-4 py-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300/45 bg-amber-500/20 text-amber-300">
+                  <Trophy className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="truncate font-display text-sm font-extrabold text-white">
+                    {roomLeague.config.title} — أفضل 20 غرفة
+                  </h2>
+                  <p className="text-[10.5px] text-amber-200/80">
+                    الجولة{' '}
+                    <span className="font-mono-num font-bold">{roomLeague.config.roundNumber}</span>{' '}
+                    · جوائز الجواهر للمراكز الثلاثة الأولى
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setShowLeagueModal(false)}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-200 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {roomLeague.standings.slice(0, 20).map((entry) => {
+                const isTop1 = entry.rank === 1;
+                const isTop2 = entry.rank === 2;
+                const isTop3 = entry.rank === 3;
+                const cover = sanitizeDisplayMediaUrl(entry.coverImage);
+                const rankBg = isTop1
+                  ? 'bg-amber-400 text-[#0b0614]'
+                  : isTop2
+                    ? 'bg-slate-200 text-[#0b0614]'
+                    : isTop3
+                      ? 'bg-orange-400 text-[#0b0614]'
+                      : 'border border-white/15 bg-[#0e071c] text-slate-200';
+                const rowBorder = isTop1
+                  ? 'border-amber-300/60 bg-amber-500/12'
+                  : isTop2
+                    ? 'border-slate-300/35 bg-slate-300/8'
+                    : isTop3
+                      ? 'border-orange-400/40 bg-orange-500/10'
+                      : 'border-white/10 bg-[#120922]';
+                return (
+                  <button
+                    key={entry.roomId}
+                    type="button"
+                    data-testid={`room-league-modal-row-${entry.rank}`}
+                    onClick={() => {
+                      setShowLeagueModal(false);
+                      onEnterRoom(entry.roomId);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2.5 rounded-2xl border p-2.5 text-right transition-colors hover:border-amber-300/55 ${rowBorder}`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={`flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-lg px-1 font-mono-num text-[11px] font-black ${rankBg}`}
+                      >
+                        #{entry.rank}
+                      </span>
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-white/15 bg-[#0e071c]">
+                        {cover ? (
+                          <img
+                            src={cover}
+                            alt={entry.roomTitle}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <Radio className="h-4 w-4 text-amber-300/75" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-extrabold text-white">
+                          {entry.roomTitle}
+                        </p>
+                        <p className="truncate text-[10px] text-slate-300">
+                          {entry.hostName}
+                          {entry.roomCode ? ` · ${entry.roomCode}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-left">
+                      <p className="flex items-center justify-end gap-1 font-mono-num text-[11px] font-bold text-amber-200">
+                        <Gift className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{entry.points.toLocaleString('en-US')}</span>
+                      </p>
+                      {entry.prizeGems > 0 && (
+                        <p className="mt-0.5 inline-flex items-center gap-0.5 rounded-md border border-teal-300/35 bg-teal-500/20 px-1.5 py-0.5 font-mono-num text-[9.5px] font-extrabold text-teal-200">
+                          <Gem className="h-2.5 w-2.5 text-teal-300" aria-hidden="true" />
+                          <span>{entry.prizeGems.toLocaleString('en-US')}</span>
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

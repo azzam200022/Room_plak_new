@@ -628,7 +628,7 @@ export function PublicProfileModal({
               <div className="mb-2.5 flex items-center justify-between">
                 <h4 className="flex items-center gap-1.5 text-xs font-extrabold text-amber-100">
                   <Gift className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                  <span>أبرز الهدايا المستلمة</span>
+                  <span>الهدايا المستلمة ({shownProfile.recentGiftsReceived.length})</span>
                 </h4>
                 {loading && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300/70" aria-hidden="true" />
@@ -636,11 +636,11 @@ export function PublicProfileModal({
               </div>
               {shownProfile.recentGiftsReceived.length === 0 ? (
                 <p className="py-4 text-center text-[11px] text-slate-400">
-                  لا توجد هدايا معروضة بعد.
+                  لا توجد هدايا مستلمة بعد.
                 </p>
               ) : (
-                <div className="grid grid-cols-4 gap-2">
-                  {shownProfile.recentGiftsReceived.slice(0, 4).map((g) => (
+                <div className="grid max-h-[240px] grid-cols-4 gap-2 overflow-y-auto pr-0.5">
+                  {shownProfile.recentGiftsReceived.map((g) => (
                     <div
                       key={g.giftId}
                       className="flex flex-col items-center rounded-xl border border-amber-300/20 bg-[#15062d]/85 px-1.5 py-2 text-center"
@@ -654,8 +654,8 @@ export function PublicProfileModal({
                       <span className="mt-1 w-full truncate text-[10px] font-bold text-amber-100">
                         {g.giftName}
                       </span>
-                      <span className="font-mono-num text-[9.5px] font-semibold text-amber-300/90">
-                        ×{g.count}
+                      <span className="font-mono-num mt-0.5 text-[10.5px] font-black text-amber-300">
+                        ×{g.count.toLocaleString('en-US')}
                       </span>
                     </div>
                   ))}

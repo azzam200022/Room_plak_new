@@ -12,8 +12,8 @@ import {
   Sparkles,
   Sticker,
 } from 'lucide-react';
-import type { CosmeticCategory, CosmeticItem, CurrencyType, RoomThemeItem, UserProfile } from '../types';
-import { getLiveRoomThemesCatalog, VIP_PACKAGES } from '../data/themesRegistry';
+import type { CosmeticCategory, CosmeticItem, CurrencyType, RoomThemeItem, UserProfile, VipPackage } from '../types';
+import { getLiveRoomThemesCatalog, getLiveVipPackagesCatalog } from '../data/themesRegistry';
 import { getCosmeticsByCategory } from '../data/cosmeticsRegistry';
 import { formatUserCoins, isUserPrimaryOwner } from '../utils/ownerPrivileges';
 import { Avatar } from './Avatar';
@@ -26,18 +26,16 @@ interface StoreViewProps {
   currentUser: UserProfile;
   storeCosmetics?: CosmeticItem[];
   storeThemes?: RoomThemeItem[];
+  storeVipPackages?: VipPackage[];
   onPurchaseVip: (
-    packageId: string,
-    payWith?: CurrencyType
-  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }>;
+    packageId: string
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }>;
   onPurchaseTheme: (
-    themeId: string,
-    payWith?: CurrencyType
-  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }>;
+    themeId: string
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }>;
   onPurchaseCosmetic: (
-    itemId: string,
-    payWith?: CurrencyType
-  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }>;
+    itemId: string
+  ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }>;
   onEquipCosmetic: (
     category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
     itemId: string
@@ -69,16 +67,20 @@ export function StoreView({
   currentUser,
   storeCosmetics,
   storeThemes,
+  storeVipPackages,
   onPurchaseVip,
   onPurchaseTheme,
   onPurchaseCosmetic,
   onEquipCosmetic,
 }: StoreViewProps) {
   const [subTab, setSubTab] = useState<StoreTab>('vip');
-  const [payWith, setPayWith] = useState<CurrencyType>('coins');
   const [statusMsg, setStatusMsg] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const myGems = Math.max(0, Math.floor(Number(currentUser.gems) || 0));
+  const liveVipPackages =
+    storeVipPackages && storeVipPackages.length > 0
+      ? storeVipPackages
+      : getLiveVipPackagesCatalog();
 
   const ownedThemeSet = new Set(currentUser.ownedThemes ?? []);
   const ownedCosmeticSet = new Set(currentUser.ownedCosmetics ?? []);
@@ -133,7 +135,7 @@ export function StoreView({
       }
 
       const itemCurrency: CurrencyType = item.currency === 'gems' ? 'gems' : 'coins';
-      const res = await onPurchaseCosmetic(item.id, itemCurrency);
+      const res = await onPurchaseCosmetic(item.id);
       if (!res.ok) {
         setStatusMsg(res.error || 'تعذر إتمام الشراء.');
         return;
@@ -229,31 +231,20 @@ export function StoreView({
               VIP، إطارات، توثيق، خلفيات دردشة وغرف، وملصقات حصرية
             </p>
           </div>
-          <div className="flex flex-col items-end gap-1.5 shrink-0">
-            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#12062a] p-1">
-              <button
-                type="button"
-                onClick={() => setPayWith('coins')}
-                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[10px] font-bold transition-colors ${
-                  payWith === 'coins' ? 'bg-amber-400/25 text-amber-200' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Coins className="h-3 w-3" />
+          <div className="flex flex-col items-end gap-1.5 shrink-0" data-testid="store-coins-balance">
+            <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#12062a] px-2.5 py-1.5">
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-amber-200">
+                <Coins className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
                 <span className="font-mono-num">{formatUserCoins(currentUser)}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPayWith('gems')}
-                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[10px] font-bold transition-colors ${
-                  payWith === 'gems' ? 'bg-teal-400/25 text-teal-200' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Gem className="h-3 w-3" />
+              </span>
+              <span className="h-3 w-px bg-white/15" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-teal-200">
+                <Gem className="h-3.5 w-3.5 text-teal-300" aria-hidden="true" />
                 <span className="font-mono-num">{myGems.toLocaleString('en-US')}</span>
-              </button>
+              </span>
             </div>
-            <span className="text-[10px] text-slate-300/80" data-testid="store-coins-balance">
-              الدفع بـ {payWith === 'gems' ? 'الجواهر' : 'الذهب'}
+            <span className="text-[10px] text-slate-300/80">
+              العملة محددة لكل منتج
             </span>
           </div>
         </div>
@@ -295,13 +286,15 @@ export function StoreView({
       {/* 1. VIP Subscriptions with animated room entry banners */}
       {subTab === 'vip' && (
         <div className="space-y-3">
-          {VIP_PACKAGES.map((pkg, idx) => {
+          {liveVipPackages.map((pkg, idx) => {
             const isOwned = currentUser.vipTier === pkg.tier;
             const tierRank: Record<string, number> = { none: 0, silver: 1, gold: 2, royal: 3 };
             const currentRank = isUnlimited ? 3 : tierRank[currentUser.vipTier || 'none'] ?? 0;
             const pkgRank = tierRank[pkg.tier] ?? 1;
             const isHigherOwned = !isOwned && currentRank > pkgRank;
-            const activeBalance = payWith === 'gems' ? myGems : currentUser.coins;
+            const pkgCurrency: CurrencyType = pkg.currency === 'gems' ? 'gems' : 'coins';
+            const pkgUnitLabel = pkgCurrency === 'gems' ? 'جوهرة' : 'ذهب';
+            const activeBalance = pkgCurrency === 'gems' ? myGems : currentUser.coins;
             const canAfford = isUnlimited || activeBalance >= pkg.priceCoins;
             const remainingAfter = Math.max(0, activeBalance - pkg.priceCoins);
             return (
@@ -331,13 +324,14 @@ export function StoreView({
                           المستوى {idx + 1}
                         </span>
                       </div>
-                      <p className="text-xs font-bold text-amber-300">
-                        <span className="font-mono-num">{pkg.priceCoins.toLocaleString('en-US')}</span> ذهب
+                      <p className={`inline-flex items-center gap-1 text-xs font-bold ${pkgCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'}`}>
+                        {pkgCurrency === 'gems' ? <Gem className="h-3.5 w-3.5" aria-hidden="true" /> : <Coins className="h-3.5 w-3.5" aria-hidden="true" />}
+                        <span className="font-mono-num">{pkg.priceCoins.toLocaleString('en-US')}</span> {pkgUnitLabel}
                       </p>
                       {!isOwned && !isUnlimited && (
                         <p className={`text-[10px] font-mono-num ${canAfford ? 'text-slate-300' : 'text-rose-300'}`}>
                           {canAfford
-                            ? `المتبقي بعد التفعيل: ${remainingAfter.toLocaleString('en-US')} ذهب`
+                            ? `المتبقي بعد التفعيل: ${remainingAfter.toLocaleString('en-US')} ${pkgUnitLabel}`
                             : 'الرصيد غير كافٍ للتفعيل'}
                         </p>
                       )}
@@ -348,13 +342,13 @@ export function StoreView({
                     type="button"
                     disabled={isOwned || (!canAfford && !isUnlimited)}
                     onClick={async () => {
-                      const res = await onPurchaseVip(pkg.id, payWith);
+                      const res = await onPurchaseVip(pkg.id);
                       if (!res.ok) {
                         setStatusMsg(res.error || 'تعذر تفعيل الباقة.');
                         return;
                       }
                       const remValue =
-                        payWith === 'gems'
+                        pkgCurrency === 'gems'
                           ? typeof res.remainingGems === 'number'
                             ? res.remainingGems
                             : Math.max(0, myGems - pkg.priceCoins)
@@ -364,7 +358,7 @@ export function StoreView({
                       setStatusMsg(
                         isUnlimited
                           ? `تم تفعيل ${pkg.name} لحسابك! الرصيد: ∞ بلا حدود`
-                          : `تم تفعيل ${pkg.name} · المتبقي: ${remValue.toLocaleString('en-US')} ${payWith === 'gems' ? 'جوهرة' : 'ذهب'}`
+                          : `تم تفعيل ${pkg.name} · المتبقي: ${remValue.toLocaleString('en-US')} ${pkgUnitLabel}`
                       );
                     }}
                     className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-extrabold disabled:opacity-55 ${
@@ -651,7 +645,7 @@ export function StoreView({
                   type="button"
                   disabled={isOwned || (!canAfford && !isUnlimited)}
                   onClick={async () => {
-                    const res = await onPurchaseTheme(theme.id, themeCurrency);
+                    const res = await onPurchaseTheme(theme.id);
                     if (!res.ok) {
                       setStatusMsg(res.error || 'تعذر شراء الخلفية.');
                       return;

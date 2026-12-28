@@ -621,7 +621,10 @@ export function FriendChatView({
           </div>
         )}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex items-center gap-2">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex w-full max-w-full items-center gap-1.5 sm:gap-2"
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -636,7 +639,7 @@ export function FriendChatView({
             onClick={() => setShowStickerPicker((v) => !v)}
             disabled={sending}
             aria-label="إرسال ملصق"
-            className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
+            className={`inline-flex h-[44px] w-[40px] sm:w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
               showStickerPicker
                 ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
                 : 'border-white/10 bg-[#141028] text-slate-300 hover:border-amber-300/35 hover:text-amber-200'
@@ -650,7 +653,7 @@ export function FriendChatView({
             onClick={() => fileInputRef.current?.click()}
             disabled={uploadingImage || sending}
             aria-label="إرفاق صورة"
-            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#141028] text-slate-300 transition-colors hover:border-amber-300/35 hover:text-amber-200 disabled:opacity-50"
+            className="inline-flex h-[44px] w-[40px] sm:w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#141028] text-slate-300 transition-colors hover:border-amber-300/35 hover:text-amber-200 disabled:opacity-50"
           >
             {uploadingImage ? (
               <Loader2 className="h-4 w-4 animate-spin text-amber-300" aria-hidden="true" />
@@ -665,23 +668,28 @@ export function FriendChatView({
             onChange={(e) => setText(e.target.value)}
             placeholder={`رسالة إلى ${friend.displayName}...`}
             maxLength={400}
-            className="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-[#120F24] px-3.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/50 focus:outline-none"
+            data-testid="dm-message-input"
+            className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/15 bg-[#120F24] px-3 text-xs text-white placeholder:text-slate-400 focus:border-amber-400/60 focus:outline-none"
           />
 
           <button
             type="submit"
             disabled={!canSend}
-            aria-label="إرسال"
-            className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl transition-all ${
+            aria-label="إرسال رسالة"
+            data-testid="dm-send-btn"
+            className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl px-3 text-[11px] font-extrabold transition-all ${
               canSend
-                ? 'luxe-gold-btn'
-                : 'border border-white/10 bg-[#141028] text-slate-500 cursor-not-allowed'
+                ? 'luxe-gold-btn shadow-[0_0_16px_rgba(245,196,76,0.35)]'
+                : 'border border-amber-300/35 bg-amber-400/15 text-amber-200/80'
             }`}
           >
             {sending ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Send className="h-4 w-4" aria-hidden="true" />
+              <>
+                <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>إرسال</span>
+              </>
             )}
           </button>
         </form>

@@ -168,8 +168,14 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
       deletedThemeIds: (catalogSlice.deletedThemeIds as PersistedStore['deletedThemeIds']) ?? [],
       storeCosmetics: (catalogSlice.storeCosmetics as PersistedStore['storeCosmetics']) ?? undefined,
       storeThemes: (catalogSlice.storeThemes as PersistedStore['storeThemes']) ?? undefined,
+      storeVipPackages: (catalogSlice.storeVipPackages as PersistedStore['storeVipPackages']) ?? undefined,
       users: usersSlice.users as PersistedStore['users'],
       rooms: roomsSlice.rooms as PersistedStore['rooms'],
+      roomLeagueConfig: (roomsSlice.roomLeagueConfig as PersistedStore['roomLeagueConfig']) ?? undefined,
+      roomLeaguePointsByRoom:
+        (roomsSlice.roomLeaguePointsByRoom as PersistedStore['roomLeaguePointsByRoom']) ?? {},
+      roomLeagueHistory:
+        (roomsSlice.roomLeagueHistory as PersistedStore['roomLeagueHistory']) ?? [],
       activeGameIdByRoom:
         (roomsSlice.activeGameIdByRoom as PersistedStore['activeGameIdByRoom']) ?? {},
       activeEventByRoom:
@@ -190,6 +196,10 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
       auditLogs: (moderationSlice.auditLogs as PersistedStore['auditLogs']) ?? [],
       activityLogs: (moderationSlice.activityLogs as PersistedStore['activityLogs']) ?? [],
       gamesById: (gamesSlice.gamesById as PersistedStore['gamesById']) ?? {},
+      votingMatches: (gamesSlice.votingMatches as PersistedStore['votingMatches']) ?? {},
+      matchVotes: (gamesSlice.matchVotes as PersistedStore['matchVotes']) ?? [],
+      lastMatchSyncAt:
+        typeof gamesSlice.lastMatchSyncAt === 'number' ? gamesSlice.lastMatchSyncAt : 0,
       feedPosts: (feedSlice.feedPosts as PersistedStore['feedPosts']) ?? [],
       feedStories: (feedSlice.feedStories as PersistedStore['feedStories']) ?? [],
       savedPostIdsByUser:
@@ -250,6 +260,9 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       updatedAt: now,
       payload: {
         rooms: target.rooms,
+        roomLeagueConfig: target.roomLeagueConfig ?? null,
+        roomLeaguePointsByRoom: target.roomLeaguePointsByRoom ?? {},
+        roomLeagueHistory: (target.roomLeagueHistory ?? []).slice(0, 50),
         activeGameIdByRoom: target.activeGameIdByRoom,
         activeEventByRoom: target.activeEventByRoom ?? {},
       },
@@ -262,6 +275,7 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
         giftEvents: target.giftEvents.slice(-250),
         storeCosmetics: target.storeCosmetics ?? [],
         storeThemes: target.storeThemes ?? [],
+        storeVipPackages: target.storeVipPackages ?? [],
         deletedCosmeticIds: target.deletedCosmeticIds ?? [],
         deletedThemeIds: target.deletedThemeIds ?? [],
       },
@@ -298,6 +312,9 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       updatedAt: now,
       payload: {
         gamesById: target.gamesById,
+        votingMatches: target.votingMatches ?? {},
+        matchVotes: target.matchVotes ?? [],
+        lastMatchSyncAt: target.lastMatchSyncAt ?? 0,
       },
     },
     {

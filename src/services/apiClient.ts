@@ -31,11 +31,14 @@ import type {
   RoomGameState,
   RoomGameType,
   RoomLanguage,
+  RoomLeagueHistoryEntry,
+  RoomLeagueSnapshot,
   RoomMessage,
   RoomPrivacy,
   RoomThemeItem,
   UserCurrencyAuditResponse,
   UserProfile,
+  VipPackage,
   VoiceRoom,
   VotingMatch,
   VotingMatchOutcome,
@@ -81,6 +84,8 @@ export interface BootstrapResponse {
   giftCatalog: GiftItem[];
   storeCosmetics?: CosmeticItem[];
   storeThemes?: RoomThemeItem[];
+  storeVipPackages?: VipPackage[];
+  roomLeague?: RoomLeagueSnapshot;
   recentOpponents?: RecentOpponent[];
   categories: Exclude<RoomCategory, 'الكل'>[];
   walletTransactions: WalletTransaction[];
@@ -303,8 +308,7 @@ export function claimDailyRewardApi(uid: string) {
 export function purchaseThemeApi(
   uid: string,
   themeId: string,
-  roomId?: string,
-  payWith: CurrencyType = 'coins'
+  roomId?: string
 ) {
   return apiFetch<{
     ok: true;
@@ -316,14 +320,13 @@ export function purchaseThemeApi(
     remainingGems?: number;
   }>('/api/themes/purchase', uid, {
     method: 'POST',
-    body: JSON.stringify({ themeId, roomId, payWith }),
+    body: JSON.stringify({ themeId, roomId }),
   });
 }
 
 export function purchaseVipApi(
   uid: string,
-  packageId: string,
-  payWith: CurrencyType = 'coins'
+  packageId: string
 ) {
   return apiFetch<{
     ok: true;
@@ -334,14 +337,13 @@ export function purchaseVipApi(
     remainingGems?: number;
   }>('/api/vip/purchase', uid, {
     method: 'POST',
-    body: JSON.stringify({ packageId, payWith }),
+    body: JSON.stringify({ packageId }),
   });
 }
 
 export function purchaseCosmeticApi(
   uid: string,
-  itemId: string,
-  payWith: CurrencyType = 'coins'
+  itemId: string
 ) {
   return apiFetch<{
     ok: true;
@@ -352,7 +354,7 @@ export function purchaseCosmeticApi(
     remainingGems?: number;
   }>('/api/cosmetics/purchase', uid, {
     method: 'POST',
-    body: JSON.stringify({ itemId, payWith }),
+    body: JSON.stringify({ itemId }),
   });
 }
 
@@ -635,6 +637,8 @@ export interface AdminDashboardPayload {
   giftCatalog: GiftItem[];
   storeCosmetics?: CosmeticItem[];
   storeThemes?: RoomThemeItem[];
+  storeVipPackages?: VipPackage[];
+  roomLeague?: RoomLeagueSnapshot;
   reports: ModerationReport[];
   games: RoomGameState[];
   auditLogs: Array<{
@@ -1258,6 +1262,48 @@ export function deleteFeedStoryApi(uid: string, storyId: string): Promise<{ ok: 
   });
 }
 
+export function toggleFeedStoryLikeApi(
+  uid: string,
+  storyId: string
+): Promise<{ ok: true; story: FeedStory }> {
+  return apiFetch<{ ok: true; story: FeedStory }>(
+    `/api/feed/stories/${encodeURIComponent(storyId)}/like`,
+    uid,
+    { method: 'POST' }
+  );
+}
+
+export function replyFeedStoryApi(
+  uid: string,
+  storyId: string,
+  text: string
+): Promise<{ ok: true; message: DirectMessage }> {
+  return apiFetch<{ ok: true; message: DirectMessage }>(
+    `/api/feed/stories/${encodeURIComponent(storyId)}/reply`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }
+  );
+}
+
+export function updateRoomRolePermissionsApi(
+  uid: string,
+  roomId: string,
+  role: 'co_owner' | 'moderator',
+  permissions: ModeratorPermission[]
+): Promise<{ ok: true; room: VoiceRoom }> {
+  return apiFetch<{ ok: true; room: VoiceRoom }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/role-permissions`,
+    uid,
+    {
+      method: 'POST',
+      body: JSON.stringify({ role, permissions }),
+    }
+  );
+}
+
 export function sendFeedGiftApi(
   uid: string,
   payload: {
@@ -1660,3 +1706,40 @@ export function deleteAdminVotingMatchApi(
   });
 }
 
+export function fetchRoomLeagueApi(uid: string): Promise<{ ok: true; roomLeague: RoomLeagueSnapshot }> {
+  return apiFetch('/api/room-league', uid);
+}
+
+export function updateAdminRoomLeagueConfigApi(
+  uid: string,
+  adminToken: string,
+  payload: { title?: string; prizesGems?: [number, number, number] }
+): Promise<{ ok: true; roomLeague: RoomLeagueSnapshot }> {
+  return apiFetch('/api/admin/room-league/config', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function distributeAdminRoomLeagueApi(
+  uid: string,
+  adminToken: string
+): Promise<{ ok: true; roomLeague: RoomLeagueSnapshot; historyEntry?: RoomLeagueHistoryEntry }> {
+  return apiFetch('/api/admin/room-league/distribute', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function updateAdminVipPackageApi(
+  uid: string,
+  adminToken: string,
+  payload: { id: string; priceCoins: number; currency: CurrencyType }
+): Promise<{ ok: true; storeVipPackages: VipPackage[] }> {
+  return apiFetch('/api/admin/store/vip-packages', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}

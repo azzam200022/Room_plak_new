@@ -131,6 +131,13 @@ export interface RoomBanRecord {
   createdAt: number;
 }
 
+export type RoomMicLayout = 'default' | 'two_top_eight_bottom' | 'grid_4' | 'rounds_pk';
+
+export interface RoomRolePermissions {
+  co_owner?: ModeratorPermission[];
+  moderator?: ModeratorPermission[];
+}
+
 export interface VoiceRoom {
   id: string;
   roomNumber?: number;
@@ -149,7 +156,9 @@ export interface VoiceRoom {
   hostName: string;
   hostAvatar: string;
   hostAvatarFrame?: string;
-  maxSeats: 8 | 10 | 12 | 14 | 16 | 20 | 24 | number;
+  maxSeats: 0 | 4 | 6 | 8 | 10 | 12 | 14 | 16 | 20 | 24 | number;
+  micLayout?: RoomMicLayout;
+  rolePermissions?: RoomRolePermissions;
   roomLevel?: number;
   roomXp?: number;
   maxListeners?: number;
@@ -325,6 +334,7 @@ export interface VipPackage {
   tier: 'silver' | 'gold' | 'royal';
   name: string;
   priceCoins: number;
+  currency?: CurrencyType;
   badgeColor: string;
   perks: string[];
 }
@@ -438,7 +448,8 @@ export type WalletTxKind =
   | 'game_commission'
   | 'match_vote_stake'
   | 'match_vote_payout'
-  | 'match_vote_refund';
+  | 'match_vote_refund'
+  | 'room_league_prize';
 
 export interface WalletTransaction {
   id: string;
@@ -535,6 +546,12 @@ export interface AppNotification {
   roomId?: string;
   fromUid?: string;
   fromName?: string;
+  postId?: string;
+  commentId?: string;
+  storyId?: string;
+  gameId?: string;
+  matchId?: string;
+  targetTab?: 'rooms' | 'feed' | 'games' | 'voting' | 'friends' | 'profile';
   isRead: boolean;
   createdAt: number;
 }
@@ -889,6 +906,9 @@ export interface FeedStory {
   mediaKind: 'image' | 'video';
   mediaUrl: string;
   caption: string;
+  likeUids?: string[];
+  likesCount?: number;
+  likedByMe?: boolean;
   createdAt: number;
   expiresAt: number;
 }
@@ -1176,4 +1196,49 @@ export interface VotingMatchWithMyVote extends VotingMatch {
   myVote: MatchVote | null;
 }
 
+export interface RoomLeagueConfig {
+  title: string;
+  roundNumber: number;
+  prizesGems: [number, number, number];
+  roundStartedAt: number;
+  updatedAt: number;
+}
 
+export interface RoomLeagueStandingEntry {
+  rank: number;
+  roomId: string;
+  roomCode?: string;
+  roomTitle: string;
+  coverImage?: string;
+  hostId: string;
+  hostName: string;
+  hostAvatar?: string;
+  points: number;
+  prizeGems: number;
+}
+
+export interface RoomLeagueHistoryWinner {
+  rank: 1 | 2 | 3;
+  roomId: string;
+  roomTitle: string;
+  hostId: string;
+  hostName: string;
+  points: number;
+  prizeGems: number;
+}
+
+export interface RoomLeagueHistoryEntry {
+  id: string;
+  roundNumber: number;
+  title: string;
+  distributedAt: number;
+  distributedByUid: string;
+  distributedByName: string;
+  winners: RoomLeagueHistoryWinner[];
+}
+
+export interface RoomLeagueSnapshot {
+  config: RoomLeagueConfig;
+  standings: RoomLeagueStandingEntry[];
+  history: RoomLeagueHistoryEntry[];
+}

@@ -161,7 +161,7 @@ export function CreateRoomModal({
         </div>
 
         <div className="mt-3 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-100">
-          تُحفظ غرفتك دائماً باسمك! تبدأ بالمستوى 1 (8 مايكات وسعة 30 مستمع) وترتقي حتى المستوى 30 لفتح حتى 24 مايكاً وسعة 1,000 مستمع.
+          تُحفظ غرفتك دائماً باسمك! تبدأ بالمستوى 1 (سعة 30 مستمع). تفتح المايكات عند المستوى 10 (تبدأ بـ 4 مايكات) وترتقي الغرفة حتى المستوى 50 لفتح حتى 12 مايكاً وسعة 2,000 مستمع.
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">

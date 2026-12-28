@@ -51,6 +51,11 @@ import type {
   RoomGameState,
   RoomGameType,
   RoomLanguage,
+  RoomLeagueConfig,
+  RoomLeagueHistoryEntry,
+  RoomLeagueHistoryWinner,
+  RoomLeagueSnapshot,
+  RoomLeagueStandingEntry,
   RoomMemberInfo,
   RoomMessage,
   RoomPkBattleEvent,
@@ -63,7 +68,10 @@ import type {
   UserCurrencySourceBreakdown,
   UserProfile,
   UserProgressState,
+  VipPackage,
   VoiceRoom,
+  RoomMicLayout,
+  RoomRolePermissions,
   VotingMatch,
   VotingMatchOutcome,
   VotingMatchStatus,
@@ -92,6 +100,7 @@ import {
   resolveEffectiveAvatarFrame,
 } from '../src/data/cosmeticsRegistry.ts';
 import {
+  MIN_LEVEL_FOR_MICS,
   ROOM_SEAT_TIERS,
   calculateRoomLevelFromXp,
   getInitialRoomProgressForSeats,
@@ -181,6 +190,16 @@ const DEFAULT_MOD_PERMISSIONS: ModeratorPermission[] = [
   'manage_messages',
 ];
 
+const ALL_MOD_PERMISSIONS: ModeratorPermission[] = [
+  'mute_speakers',
+  'kick_users',
+  'ban_users',
+  'lock_seats',
+  'manage_mic_requests',
+  'manage_messages',
+  'edit_room',
+];
+
 export interface PersistedStore {
   primaryOwnerEmail?: string;
   users: Record<string, UserProfile>;
@@ -221,6 +240,7 @@ export interface PersistedStore {
   deletedGiftIds?: string[];
   storeCosmetics?: CosmeticItem[];
   storeThemes?: RoomThemeItem[];
+  storeVipPackages?: VipPackage[];
   deletedCosmeticIds?: string[];
   deletedThemeIds?: string[];
   recentOpponentsByUser?: Record<string, RecentOpponent[]>;
@@ -235,6 +255,9 @@ export interface PersistedStore {
   votingMatches?: Record<string, VotingMatch>;
   matchVotes?: MatchVote[];
   lastMatchSyncAt?: number;
+  roomLeagueConfig?: RoomLeagueConfig;
+  roomLeaguePointsByRoom?: Record<string, number>;
+  roomLeagueHistory?: RoomLeagueHistoryEntry[];
 }
 
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -411,9 +434,12 @@ class SawtnaStore {
   }
 
   private normalizeRoom(room: VoiceRoom): VoiceRoom {
-    const seatMin = getInitialRoomProgressForSeats(room.maxSeats || 8);
+    const rawSeats = typeof room.maxSeats === 'number' && Number.isFinite(room.maxSeats)
+      ? Math.max(0, Math.min(12, Math.floor(room.maxSeats)))
+      : 0;
+    const seatMin = getInitialRoomProgressForSeats(rawSeats);
     const existingXp = typeof room.roomXp === 'number' ? room.roomXp : room.giftCoinsTotal ?? 0;
-    const effectiveXp = Math.max(seatMin.roomXp, existingXp);
+    const effectiveXp = rawSeats > 0 ? Math.max(seatMin.roomXp, existingXp) : existingXp;
     const levelInfo = calculateRoomLevelFromXp(effectiveXp);
     const uniqueListeners: UserProfile[] = [];
     const seen = new Set<string>();
@@ -423,8 +449,16 @@ class SawtnaStore {
         uniqueListeners.push(l);
       }
     }
+    const clampedSeatsList = (room.seats ?? []).filter((s) => s.seatIndex < rawSeats);
+    const seats = rawSeats === 0
+      ? []
+      : clampedSeatsList.length === rawSeats
+        ? clampedSeatsList
+        : buildEmptySeats(rawSeats, clampedSeatsList);
     return {
       ...room,
+      maxSeats: rawSeats,
+      seats,
       listeners: uniqueListeners,
       listenerCount: uniqueListeners.length,
       roomLevel: room.roomLevel ? Math.max(room.roomLevel, levelInfo.level) : levelInfo.level,
@@ -433,6 +467,11 @@ class SawtnaStore {
         room.maxListeners ??
         Math.max(levelInfo.maxListenersAllowed, uniqueListeners.length + 10),
       micAccessMode: room.micAccessMode ?? 'open',
+      micLayout: room.micLayout ?? 'default',
+      rolePermissions: room.rolePermissions ?? {
+        co_owner: [...ALL_MOD_PERMISSIONS],
+        moderator: [...DEFAULT_MOD_PERMISSIONS],
+      },
       isPermanent: room.isPermanent ?? true,
     };
   }
@@ -590,6 +629,46 @@ class SawtnaStore {
       }
     }
     parsed.storeThemes = mergedThemes;
+
+    const savedVipMap = new Map((parsed.storeVipPackages ?? []).map((v) => [v.id, v]));
+    parsed.storeVipPackages = VIP_PACKAGES.map((pkg) => {
+      const saved = savedVipMap.get(pkg.id);
+      if (!saved) return { ...pkg, currency: pkg.currency === 'gems' ? 'gems' : 'coins' };
+      return {
+        ...pkg,
+        priceCoins:
+          typeof saved.priceCoins === 'number' && Number.isSafeInteger(saved.priceCoins) && saved.priceCoins >= 0
+            ? saved.priceCoins
+            : pkg.priceCoins,
+        currency: saved.currency === 'gems' ? 'gems' : 'coins',
+      };
+    });
+
+    const defaultLeagueConfig: RoomLeagueConfig = {
+      title: 'دوري الغرف الملكي',
+      roundNumber: 1,
+      prizesGems: [5000, 3000, 1500],
+      roundStartedAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const rawCfg = parsed.roomLeagueConfig;
+    const rawPrizes = Array.isArray(rawCfg?.prizesGems) ? rawCfg.prizesGems : defaultLeagueConfig.prizesGems;
+    parsed.roomLeagueConfig = {
+      title: typeof rawCfg?.title === 'string' && rawCfg.title.trim() ? rawCfg.title.trim().slice(0, 60) : defaultLeagueConfig.title,
+      roundNumber: typeof rawCfg?.roundNumber === 'number' && rawCfg.roundNumber >= 1 ? Math.floor(rawCfg.roundNumber) : 1,
+      prizesGems: [
+        Math.max(0, Math.floor(Number(rawPrizes[0]) || 0)),
+        Math.max(0, Math.floor(Number(rawPrizes[1]) || 0)),
+        Math.max(0, Math.floor(Number(rawPrizes[2]) || 0)),
+      ],
+      roundStartedAt: typeof rawCfg?.roundStartedAt === 'number' && rawCfg.roundStartedAt > 0 ? rawCfg.roundStartedAt : Date.now(),
+      updatedAt: typeof rawCfg?.updatedAt === 'number' && rawCfg.updatedAt > 0 ? rawCfg.updatedAt : Date.now(),
+    };
+    parsed.roomLeaguePointsByRoom =
+      parsed.roomLeaguePointsByRoom && typeof parsed.roomLeaguePointsByRoom === 'object'
+        ? parsed.roomLeaguePointsByRoom
+        : {};
+    parsed.roomLeagueHistory = Array.isArray(parsed.roomLeagueHistory) ? parsed.roomLeagueHistory.slice(0, 50) : [];
 
     parsed.idempotencyKeys = parsed.idempotencyKeys ?? [];
     parsed.userCredentials = parsed.userCredentials ?? {};
@@ -891,6 +970,20 @@ class SawtnaStore {
   getStoreThemesCatalog(includeDisabled = false): RoomThemeItem[] {
     const list = this.data.storeThemes ?? ROOM_THEMES_CATALOG;
     return includeDisabled ? list : list.filter((t) => t.enabled !== false);
+  }
+
+  getStoreVipPackagesCatalog(): VipPackage[] {
+    const saved = this.data.storeVipPackages;
+    if (Array.isArray(saved) && saved.length > 0) {
+      return saved.map((pkg) => ({
+        ...pkg,
+        currency: pkg.currency === 'gems' ? 'gems' : 'coins',
+      }));
+    }
+    return VIP_PACKAGES.map((pkg) => ({
+      ...pkg,
+      currency: pkg.currency === 'gems' ? 'gems' : 'coins',
+    }));
   }
 
   private findLiveCosmetic(itemId?: string | null): CosmeticItem | undefined {
@@ -1966,6 +2059,8 @@ class SawtnaStore {
       giftCatalog: this.data.giftCatalog.filter((g) => g.enabled !== false),
       storeCosmetics: this.getStoreCosmeticsCatalog(false),
       storeThemes: this.getStoreThemesCatalog(false),
+      storeVipPackages: this.getStoreVipPackagesCatalog(),
+      roomLeague: this.getRoomLeagueSnapshot(),
       recentOpponents: this.getRecentOpponents(uid),
       categories: this.data.categories,
       walletTransactions: this.data.walletTransactionsByUser[uid] ?? [],
@@ -2256,9 +2351,9 @@ class SawtnaStore {
       return { ok: false, error: 'عنوان الغرفة يجب أن لا يقل عن حرفين.' };
     }
     const startingLevel = 1;
-    const requestedSeats = Number(payload.maxSeats || 8);
+    const requestedSeats = Number(payload.maxSeats ?? 0);
     const seatErr = getRoomSeatLimitError(startingLevel, requestedSeats);
-    const maxSeats = seatErr ? 8 : requestedSeats;
+    const maxSeats = seatErr ? 0 : requestedSeats;
     const privacy: RoomPrivacy = payload.privacy === 'private' ? 'private' : 'public';
     const rawPassword = (payload.password || '').trim();
     if (privacy === 'private' && rawPassword.length < 3) {
@@ -2298,6 +2393,11 @@ class SawtnaStore {
       hostName: host.displayName,
       hostAvatar: host.avatarUrl,
       maxSeats,
+      micLayout: 'default',
+      rolePermissions: {
+        co_owner: [...ALL_MOD_PERMISSIONS],
+        moderator: [...DEFAULT_MOD_PERMISSIONS],
+      },
       roomLevel: startingLevel,
       roomXp: 0,
       maxListeners: startDef.maxListenersAllowed,
@@ -2372,9 +2472,50 @@ class SawtnaStore {
     if (room.hostId === actorUid || this.isAppAdmin(actorUid)) return true;
     const m = room.members?.find((item) => item.uid === actorUid);
     if (!m) return false;
-    if (m.role === 'owner' || m.role === 'co_owner') return true;
-    if (m.role === 'moderator') return m.permissions.includes(perm);
+    if (m.role === 'owner') return true;
+    if (m.role === 'co_owner') {
+      const rankPerms = room.rolePermissions?.co_owner;
+      return Array.isArray(rankPerms) ? rankPerms.includes(perm) : true;
+    }
+    if (m.role === 'moderator') {
+      const rankPerms = room.rolePermissions?.moderator;
+      if (Array.isArray(rankPerms)) return rankPerms.includes(perm);
+      return (m.permissions ?? DEFAULT_MOD_PERMISSIONS).includes(perm);
+    }
     return false;
+  }
+
+  setRoomRolePermissions(
+    roomId: string,
+    actorUid: string,
+    role: 'co_owner' | 'moderator',
+    permissions: ModeratorPermission[]
+  ): { ok: boolean; room?: VoiceRoom; error?: string } {
+    const room = this.data.rooms[roomId];
+    if (!room) return { ok: false, error: 'الغرفة غير موجودة.' };
+    if (room.hostId !== actorUid && !this.isAppAdmin(actorUid)) {
+      return { ok: false, error: 'مدير الروم فقط يمكنه ضبط صلاحيات الرتب.' };
+    }
+    if (role !== 'co_owner' && role !== 'moderator') {
+      return { ok: false, error: 'الرتبة المحددة غير صالحة.' };
+    }
+    const validSet = new Set<ModeratorPermission>(ALL_MOD_PERMISSIONS);
+    const cleaned = Array.from(
+      new Set((Array.isArray(permissions) ? permissions : []).filter((p): p is ModeratorPermission => validSet.has(p)))
+    );
+    const current: RoomRolePermissions = room.rolePermissions ?? {
+      co_owner: [...ALL_MOD_PERMISSIONS],
+      moderator: [...DEFAULT_MOD_PERMISSIONS],
+    };
+    room.rolePermissions = {
+      ...current,
+      [role]: cleaned,
+    };
+    room.members = (room.members ?? []).map((m) =>
+      m.role === role ? { ...m, permissions: [...cleaned] } : m
+    );
+    this.persistNow();
+    return { ok: true, room };
   }
 
   verifyRoomEntry(roomId: string, uid: string, password?: string): { ok: boolean; error?: string; needsPassword?: boolean } {
@@ -2647,6 +2788,12 @@ class SawtnaStore {
     const member = room.members?.find((m) => m.uid === actorUid);
 
     if (payload.action === 'claim') {
+      if ((room.roomLevel ?? 1) < MIN_LEVEL_FOR_MICS && !this.isAppAdmin(actorUid)) {
+        return {
+          ok: false,
+          error: `المايكات مغلقة حتى يصل مستوى الغرفة إلى ${MIN_LEVEL_FOR_MICS} (تبدأ بـ 4 مايكات وحتى 12 مايك).`,
+        };
+      }
       if (this.isTrialDemoUser(actorUid)) {
         return {
           ok: false,
@@ -3021,12 +3168,16 @@ class SawtnaStore {
 
       if (desiredRole === 'co_owner') {
         target.role = 'co_owner';
-        target.permissions = [...DEFAULT_MOD_PERMISSIONS];
+        target.permissions = Array.isArray(room.rolePermissions?.co_owner)
+          ? [...room.rolePermissions!.co_owner!]
+          : [...ALL_MOD_PERMISSIONS];
       } else if (desiredRole === 'moderator') {
         target.role = 'moderator';
-        target.permissions = payload.permissions?.length
-          ? payload.permissions
-          : [...DEFAULT_MOD_PERMISSIONS];
+        target.permissions = Array.isArray(room.rolePermissions?.moderator)
+          ? [...room.rolePermissions!.moderator!]
+          : payload.permissions?.length
+            ? payload.permissions
+            : [...DEFAULT_MOD_PERMISSIONS];
       } else if (desiredRole === 'vip_member') {
         target.role = 'vip_member';
         target.permissions = [];
@@ -3124,6 +3275,7 @@ class SawtnaStore {
       password?: string;
       language?: RoomLanguage;
       maxSeats?: number;
+      micLayout?: RoomMicLayout;
       micAccessMode?: 'open' | 'request_only';
       backgroundId?: string;
       coverImage?: string;
@@ -3182,6 +3334,14 @@ class SawtnaStore {
     }
     if (patch.micAccessMode === 'open' || patch.micAccessMode === 'request_only') {
       room.micAccessMode = patch.micAccessMode;
+    }
+    if (
+      patch.micLayout === 'default' ||
+      patch.micLayout === 'two_top_eight_bottom' ||
+      patch.micLayout === 'grid_4' ||
+      patch.micLayout === 'rounds_pk'
+    ) {
+      room.micLayout = patch.micLayout;
     }
     if (patch.privacy !== undefined) {
       room.privacy = patch.privacy;
@@ -3741,6 +3901,13 @@ class SawtnaStore {
     this.recordUserActivity(sender.uid, 'gift_sent', 1);
     if (room) {
       room.giftCoinsTotal += totalCost;
+      if (totalCost > 0) {
+        if (!this.data.roomLeaguePointsByRoom || typeof this.data.roomLeaguePointsByRoom !== 'object') {
+          this.data.roomLeaguePointsByRoom = {};
+        }
+        const prevPts = Math.max(0, Math.floor(Number(this.data.roomLeaguePointsByRoom[room.id]) || 0));
+        this.data.roomLeaguePointsByRoom[room.id] = prevPts + totalCost;
+      }
     }
 
     const ownerUser = room ? this.data.users[room.hostId] : undefined;
@@ -4018,7 +4185,8 @@ class SawtnaStore {
 
     const owned = user.ownedThemes ?? [];
     const isUnlimitedOwner = this.isPrimaryAdmin(uid);
-    const effectivePayWith: CurrencyType = theme.currency === 'gems' ? 'gems' : payWith === 'gems' ? 'gems' : 'coins';
+    // Strictly enforce the currency configured by the admin on the theme item.
+    const effectivePayWith: CurrencyType = theme.currency === 'gems' ? 'gems' : 'coins';
     const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let tx: WalletTransaction | undefined;
     let deductedAmount = 0;
@@ -4097,7 +4265,7 @@ class SawtnaStore {
     error?: string;
   } {
     const user = this.data.users[uid];
-    const pkg = VIP_PACKAGES.find((p) => p.id === packageId);
+    const pkg = this.getStoreVipPackagesCatalog().find((p) => p.id === packageId);
     if (!user || !pkg) return { ok: false, error: 'الباقة غير موجودة.' };
     if (user.isBanned) return { ok: false, error: 'الحساب مقيد حالياً.' };
     if (!Number.isSafeInteger(pkg.priceCoins) || pkg.priceCoins < 0) {
@@ -4107,10 +4275,13 @@ class SawtnaStore {
     if (!isUnlimitedOwner && user.vipTier === pkg.tier) {
       return { ok: false, error: 'هذه العضوية مفعّلة في حسابك بالفعل.' };
     }
+    // Strictly enforce the currency configured by the admin on the VIP package.
+    const effectivePayWith: CurrencyType = pkg.currency === 'gems' ? 'gems' : 'coins';
+    void payWith;
     const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let deductedAmount = 0;
     if (!isUnlimitedOwner) {
-      if (payWith === 'gems') {
+      if (effectivePayWith === 'gems') {
         if (currentGems < pkg.priceCoins) {
           return {
             ok: false,
@@ -4139,16 +4310,16 @@ class SawtnaStore {
       }
     }
     const tx = this.appendWalletTx(uid, {
-      currency: payWith === 'gems' && !isUnlimitedOwner ? 'gems' : 'coins',
-      kind: payWith === 'gems' && !isUnlimitedOwner ? 'gem_purchase' : 'vip_purchase',
+      currency: effectivePayWith === 'gems' && !isUnlimitedOwner ? 'gems' : 'coins',
+      kind: effectivePayWith === 'gems' && !isUnlimitedOwner ? 'gem_purchase' : 'vip_purchase',
       title: isUnlimitedOwner
         ? `تفعيل ${pkg.name} (امتياز المالك الرئيسي)`
-        : payWith === 'gems'
+        : effectivePayWith === 'gems'
           ? `ترقية إلى ${pkg.name} بالجواهر`
           : `ترقية إلى ${pkg.name}`,
       amount: isUnlimitedOwner ? 0 : -pkg.priceCoins,
       balanceAfter:
-        payWith === 'gems' && !isUnlimitedOwner
+        effectivePayWith === 'gems' && !isUnlimitedOwner
           ? Math.max(0, Math.floor(Number(user.gems) || 0))
           : user.coins,
     });
@@ -4192,7 +4363,9 @@ class SawtnaStore {
       return { ok: false, error: 'هذا العنصر مملوك لديك بالفعل.' };
     }
 
-    const effectivePayWith: CurrencyType = item.currency === 'gems' ? 'gems' : payWith === 'gems' ? 'gems' : 'coins';
+    // Strictly enforce the currency configured by the admin on the cosmetic item.
+    const effectivePayWith: CurrencyType = item.currency === 'gems' ? 'gems' : 'coins';
+    void payWith;
     const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
     let deductedAmount = 0;
     let tx: WalletTransaction | undefined;
@@ -5888,6 +6061,8 @@ class SawtnaStore {
       giftCatalog: this.data.giftCatalog,
       storeCosmetics: this.getStoreCosmeticsCatalog(true),
       storeThemes: this.getStoreThemesCatalog(true),
+      storeVipPackages: this.getStoreVipPackagesCatalog(),
+      roomLeague: this.getRoomLeagueSnapshot(),
       reports: this.data.reports,
       games,
       auditLogs: this.data.auditLogs,
@@ -7904,8 +8079,9 @@ class SawtnaStore {
     };
   }
 
-  private enrichFeedStory(story: FeedStory): FeedStory {
+  private enrichFeedStory(story: FeedStory, viewerUid?: string): FeedStory {
     const author = this.data.users[story.authorUid];
+    const likeUids = Array.isArray(story.likeUids) ? story.likeUids : [];
     return {
       ...story,
       authorName: author?.displayName || story.authorName,
@@ -7913,6 +8089,9 @@ class SawtnaStore {
       authorFrame: author ? resolveEffectiveAvatarFrame(author) : story.authorFrame,
       authorVerifyBadge: author?.equippedVerifyBadge ?? story.authorVerifyBadge,
       authorIsPrimaryOwner: this.isPrimaryAdmin(story.authorUid),
+      likeUids,
+      likesCount: likeUids.length,
+      likedByMe: viewerUid ? likeUids.includes(viewerUid) : false,
     };
   }
 
@@ -7941,7 +8120,7 @@ class SawtnaStore {
         .slice()
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(0, 80)
-        .map((s) => this.enrichFeedStory(s)),
+        .map((s) => this.enrichFeedStory(s, viewerUid)),
     };
   }
 
@@ -8158,6 +8337,9 @@ class SawtnaStore {
         body: text.slice(0, 90),
         fromUid: uid,
         fromName: user.displayName,
+        postId: target.id,
+        commentId: comment.id,
+        targetTab: 'feed',
       });
     }
     this.recordUserActivity(uid, 'feed_interact', 1);
@@ -8211,6 +8393,7 @@ class SawtnaStore {
       mediaKind: payload.mediaKind === 'video' ? 'video' : 'image',
       mediaUrl: payload.mediaUrl.trim(),
       caption: String(payload.caption || '').trim().slice(0, 180),
+      likeUids: [],
       createdAt: now,
       expiresAt: now + 24 * 60 * 60 * 1000,
     };
@@ -8221,7 +8404,89 @@ class SawtnaStore {
     this.recordUserActivity(uid, 'feed_post', 1);
     this.awardUserXp(uid, 15);
     this.persistNow();
-    return { ok: true, story: this.enrichFeedStory(story) };
+    return { ok: true, story: this.enrichFeedStory(story, uid) };
+  }
+
+  toggleFeedStoryLike(
+    uid: string,
+    storyId: string
+  ): { ok: boolean; story?: FeedStory; notification?: AppNotification; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'حسابك غير مصرح له بالتفاعل.' };
+    const now = Date.now();
+    const list = Array.isArray(this.data.feedStories) ? this.data.feedStories : [];
+    const target = list.find((s) => s.id === storyId && s.expiresAt > now);
+    if (!target) return { ok: false, error: 'الستوري غير موجود أو منتهي.' };
+    const likes = Array.isArray(target.likeUids) ? [...target.likeUids] : [];
+    let notification: AppNotification | undefined;
+    if (likes.includes(uid)) {
+      target.likeUids = likes.filter((id) => id !== uid);
+    } else {
+      target.likeUids = [...likes, uid];
+      if (target.authorUid !== uid && this.data.users[target.authorUid]) {
+        notification = this.pushNotification(target.authorUid, {
+          type: 'message',
+          title: `أُعجب ${user.displayName} بقصتك`,
+          body: target.caption ? `«${target.caption.slice(0, 60)}»` : 'تفاعل بإعجاب مع قصتك المنشورة',
+          fromUid: uid,
+          fromName: user.displayName,
+          storyId: target.id,
+          targetTab: 'feed',
+        });
+      }
+      this.recordUserActivity(uid, 'feed_interact', 1);
+      this.awardUserXp(uid, 3);
+    }
+    this.persistNow();
+    return { ok: true, story: this.enrichFeedStory(target, uid), notification };
+  }
+
+  replyToFeedStory(
+    uid: string,
+    storyId: string,
+    rawText: string
+  ): { ok: boolean; message?: DirectMessage; notification?: AppNotification; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'حسابك غير مصرح له بالتعليق.' };
+    const cleanText = String(rawText || '').trim().slice(0, 320);
+    if (!cleanText) return { ok: false, error: 'يرجى كتابة تعليقك على القصة.' };
+    const now = Date.now();
+    const list = Array.isArray(this.data.feedStories) ? this.data.feedStories : [];
+    const target = list.find((s) => s.id === storyId && s.expiresAt > now);
+    if (!target) return { ok: false, error: 'القصة غير موجودة أو انتهت مدتها.' };
+    if (target.authorUid === uid) {
+      return { ok: false, error: 'لا يمكنك إرسال رد خاص على قصتك.' };
+    }
+    if (this.isBlockedEitherWay(uid, target.authorUid)) {
+      return { ok: false, error: 'لا يمكن مراسلة صاحب القصة بسبب وجود حظر.' };
+    }
+    const captionSnippet = target.caption ? ` («${target.caption.slice(0, 45)}»)` : '';
+    const msg: DirectMessage = {
+      id: `dm_${now}_${randomBytes(3).toString('hex')}`,
+      friendUid: target.authorUid,
+      senderUid: uid,
+      senderName: user.displayName,
+      senderChatFrame: user.equippedChatFrame,
+      text: `↩ تعليق على قصتك${captionSnippet}: ${cleanText}`,
+      createdAt: now,
+    };
+    this.data.directMessages.push(msg);
+    if (this.data.directMessages.length > 600) {
+      this.data.directMessages = this.data.directMessages.slice(-600);
+    }
+    const notification = this.pushNotification(target.authorUid, {
+      type: 'message',
+      title: `علّق ${user.displayName} على قصتك`,
+      body: cleanText.slice(0, 90),
+      fromUid: uid,
+      fromName: user.displayName,
+      storyId: target.id,
+      targetTab: 'friends',
+    });
+    this.recordUserActivity(uid, 'feed_interact', 1);
+    this.awardUserXp(uid, 5);
+    this.persistNow();
+    return { ok: true, message: msg, notification };
   }
 
   deleteFeedStory(
@@ -9245,6 +9510,8 @@ class SawtnaStore {
         return 'أرباح تصويت مباراة (جواهر)';
       case 'match_vote_refund':
         return 'استرجاع تصويت مباراة ملغاة';
+      case 'room_league_prize':
+        return 'جائزة دوري الغرف (جواهر)';
       default:
         return kind || 'حركة أخرى';
     }
@@ -9467,7 +9734,7 @@ class SawtnaStore {
 
     this.data.lastMatchSyncAt = fetchedAt;
     if (added > 0 || updated > 0 || settledMatchIds.length > 0) {
-      this.scheduleSave();
+      this.persistNow();
     }
     return {
       added,
@@ -9609,7 +9876,7 @@ class SawtnaStore {
 
     this.recomputeMatchTotals(match);
     match.updatedAt = now;
-    this.scheduleSave();
+    this.persistNow();
 
     return {
       ok: true,
@@ -9674,7 +9941,7 @@ class SawtnaStore {
       existing.manualOverride = true;
       existing.updatedAt = now;
       this.pushAudit(actorUid, 'تعديل مباراة تصويت', `${homeTeam} × ${awayTeam}`);
-      this.scheduleSave();
+      this.persistNow();
       return { ok: true, match: { ...existing } };
     }
 
@@ -9707,7 +9974,7 @@ class SawtnaStore {
     };
     matches[id] = created;
     this.pushAudit(actorUid, 'إضافة مباراة تصويت', `${homeTeam} × ${awayTeam}`);
-    this.scheduleSave();
+    this.persistNow();
     return { ok: true, match: { ...created } };
   }
 
@@ -9779,7 +10046,7 @@ class SawtnaStore {
       if (actorUid) {
         this.pushAudit(actorUid, 'إلغاء مباراة تصويت واسترجاع الجواهر', `${match.homeTeam} × ${match.awayTeam}`);
       }
-      this.scheduleSave();
+      this.persistNow();
       return { ok: true, match: { ...match }, affectedUids, notifications };
     }
 
@@ -9906,7 +10173,7 @@ class SawtnaStore {
     if (actorUid) {
       this.pushAudit(actorUid, 'تسوية مباراة تصويت', `${match.homeTeam} × ${match.awayTeam} -> ${resultLabel}`);
     }
-    this.scheduleSave();
+    this.persistNow();
     return { ok: true, match: { ...match }, affectedUids, notifications };
   }
 
@@ -9926,8 +10193,211 @@ class SawtnaStore {
     delete matches[matchId];
     this.data.matchVotes = this.getMatchVotesList().filter((v) => v.matchId !== matchId);
     this.pushAudit(actorUid, 'حذف مباراة تصويت', `${match.homeTeam} × ${match.awayTeam}`);
-    this.scheduleSave();
+    this.persistNow();
     return { ok: true, affectedUids };
+  }
+
+  // ==================== VIP Packages Admin Editor ====================
+  updateStoreVipPackage(
+    actorUid: string,
+    payload: { id: string; priceCoins: number; currency: CurrencyType }
+  ): { ok: boolean; vipPackages?: VipPackage[]; error?: string } {
+    const cleanId = String(payload.id || '').trim();
+    const current = this.getStoreVipPackagesCatalog();
+    const idx = current.findIndex((p) => p.id === cleanId);
+    if (idx === -1) return { ok: false, error: 'باقة VIP غير موجودة.' };
+
+    const price = Math.floor(Number(payload.priceCoins));
+    if (!Number.isSafeInteger(price) || price < 0) {
+      return { ok: false, error: 'السعر غير صالح.' };
+    }
+    const currency: CurrencyType = payload.currency === 'gems' ? 'gems' : 'coins';
+
+    const next = current.map((p, i) => (i === idx ? { ...p, priceCoins: price, currency } : p));
+    this.data.storeVipPackages = next;
+    this.pushAudit(
+      actorUid,
+      'تعديل باقة VIP',
+      `${next[idx].name} -> ${price.toLocaleString('en-US')} ${currency === 'gems' ? 'جوهرة' : 'ذهب'}`
+    );
+    this.persistNow();
+    return { ok: true, vipPackages: next };
+  }
+
+  // ==================== Room League (Top 3 Gifted Rooms) ====================
+  private ensureRoomLeagueConfig(): RoomLeagueConfig {
+    if (!this.data.roomLeagueConfig) {
+      this.data.roomLeagueConfig = {
+        title: 'دوري الغرف الملكي',
+        roundNumber: 1,
+        prizesGems: [5000, 3000, 1500],
+        roundStartedAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+    }
+    return this.data.roomLeagueConfig;
+  }
+
+  getRoomLeagueSnapshot(): RoomLeagueSnapshot {
+    const config = this.ensureRoomLeagueConfig();
+    const pointsMap = this.data.roomLeaguePointsByRoom ?? {};
+    const allRooms = Object.values(this.data.rooms ?? {});
+    const ranked = allRooms
+      .map((room) => {
+        const pts = Math.max(0, Math.floor(Number(pointsMap[room.id]) || 0));
+        const host = this.data.users[room.hostId];
+        return {
+          room,
+          host,
+          points: pts,
+        };
+      })
+      .sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        return (b.room.giftCoinsTotal ?? 0) - (a.room.giftCoinsTotal ?? 0);
+      })
+      .slice(0, 20);
+
+    const standings: RoomLeagueStandingEntry[] = ranked.map((entry, idx) => ({
+      rank: idx + 1,
+      roomId: entry.room.id,
+      roomCode: entry.room.roomNumber != null ? String(entry.room.roomNumber) : undefined,
+      roomTitle: entry.room.title,
+      coverImage: entry.room.coverImage,
+      hostId: entry.room.hostId,
+      hostName: entry.host?.displayName || entry.room.hostName || 'المضيف',
+      hostAvatar: entry.host?.avatarUrl || entry.room.hostAvatar,
+      points: entry.points,
+      prizeGems: idx < 3 ? Math.max(0, Math.floor(Number(config.prizesGems[idx]) || 0)) : 0,
+    }));
+
+    return {
+      config: {
+        ...config,
+        prizesGems: [config.prizesGems[0], config.prizesGems[1], config.prizesGems[2]],
+      },
+      standings,
+      history: (this.data.roomLeagueHistory ?? []).slice(0, 20),
+    };
+  }
+
+  updateRoomLeagueConfig(
+    actorUid: string,
+    payload: { title?: string; prizesGems?: number[] }
+  ): { ok: boolean; league?: RoomLeagueSnapshot; error?: string } {
+    const config = this.ensureRoomLeagueConfig();
+    if (typeof payload.title === 'string') {
+      const cleanTitle = payload.title.trim().slice(0, 60);
+      if (cleanTitle) config.title = cleanTitle;
+    }
+    if (Array.isArray(payload.prizesGems) && payload.prizesGems.length === 3) {
+      const nextPrizes: [number, number, number] = [0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        const val = Math.floor(Number(payload.prizesGems[i]));
+        if (!Number.isSafeInteger(val) || val < 0 || val > 100_000_000) {
+          return { ok: false, error: 'قيمة جائزة الجواهر غير صالحة.' };
+        }
+        nextPrizes[i] = val;
+      }
+      config.prizesGems = nextPrizes;
+    }
+    config.updatedAt = Date.now();
+    this.pushAudit(
+      actorUid,
+      'تعديل جوائز دوري الغرف',
+      `${config.title}: ${config.prizesGems.join(' / ')} جوهرة`
+    );
+    this.persistNow();
+    return { ok: true, league: this.getRoomLeagueSnapshot() };
+  }
+
+  distributeRoomLeaguePrizes(actorUid: string): {
+    ok: boolean;
+    league?: RoomLeagueSnapshot;
+    historyEntry?: RoomLeagueHistoryEntry;
+    affectedUids?: string[];
+    notifications?: AppNotification[];
+    error?: string;
+  } {
+    const snapshot = this.getRoomLeagueSnapshot();
+    const eligible = snapshot.standings.slice(0, 3).filter((s) => s.points > 0 && s.prizeGems > 0);
+    if (eligible.length === 0) {
+      return {
+        ok: false,
+        error: 'لا توجد غرف بنقاط هدايا في الجولة الحالية لتوزيع الجوائز عليها.',
+      };
+    }
+
+    const now = Date.now();
+    const actor = this.data.users[actorUid];
+    const affectedUids: string[] = [];
+    const notifications: AppNotification[] = [];
+    const winners: RoomLeagueHistoryWinner[] = [];
+
+    for (const entry of eligible) {
+      const host = this.data.users[entry.hostId];
+      if (!host) continue;
+      if (!this.isPrimaryAdmin(host.uid)) {
+        host.gems = Math.max(0, Math.floor((Number(host.gems) || 0) + entry.prizeGems));
+      }
+      this.appendWalletTx(host.uid, {
+        currency: 'gems',
+        kind: 'room_league_prize',
+        title: `جائزة المركز ${entry.rank} في ${snapshot.config.title} (الجولة ${snapshot.config.roundNumber}) — غرفة ${entry.roomTitle}`,
+        amount: entry.prizeGems,
+        balanceAfter: Math.max(0, Math.floor(Number(host.gems) || 0)),
+      });
+      const notif = this.pushNotification(host.uid, {
+        type: 'system',
+        title: `🏆 مبارك! المركز ${entry.rank} في دوري الغرف`,
+        body: `فازت غرفتك "${entry.roomTitle}" بالمركز ${entry.rank} في ${snapshot.config.title} وحصلت على ${entry.prizeGems.toLocaleString('en-US')} جوهرة!`,
+        roomId: entry.roomId,
+      });
+      notifications.push(notif);
+      if (!affectedUids.includes(host.uid)) affectedUids.push(host.uid);
+      winners.push({
+        rank: entry.rank as 1 | 2 | 3,
+        roomId: entry.roomId,
+        roomTitle: entry.roomTitle,
+        hostId: host.uid,
+        hostName: host.displayName,
+        points: entry.points,
+        prizeGems: entry.prizeGems,
+      });
+    }
+
+    const historyEntry: RoomLeagueHistoryEntry = {
+      id: `rlh_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      roundNumber: snapshot.config.roundNumber,
+      title: snapshot.config.title,
+      distributedAt: now,
+      distributedByUid: actorUid,
+      distributedByName: actor?.displayName || 'الإدارة',
+      winners,
+    };
+    this.data.roomLeagueHistory = [historyEntry, ...(this.data.roomLeagueHistory ?? [])].slice(0, 50);
+
+    // Reset points and start next round
+    this.data.roomLeaguePointsByRoom = {};
+    const cfg = this.ensureRoomLeagueConfig();
+    cfg.roundNumber = (cfg.roundNumber || 1) + 1;
+    cfg.roundStartedAt = now;
+    cfg.updatedAt = now;
+
+    this.pushAudit(
+      actorUid,
+      'توزيع جوائز دوري الغرف',
+      `الجولة ${historyEntry.roundNumber} · الفائزون: ${winners.map((w) => `#${w.rank} ${w.roomTitle} (${w.prizeGems} جوهرة)`).join(' | ')}`
+    );
+    this.persistNow();
+
+    return {
+      ok: true,
+      league: this.getRoomLeagueSnapshot(),
+      historyEntry,
+      affectedUids,
+      notifications,
+    };
   }
 }
 

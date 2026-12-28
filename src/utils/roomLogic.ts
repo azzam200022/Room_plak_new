@@ -256,6 +256,14 @@ export function filterRoomsByCategoryAndSearch(
   });
 }
 
+const DEFAULT_CLIENT_MOD_PERMS: ModeratorPermission[] = [
+  'mute_speakers',
+  'kick_users',
+  'lock_seats',
+  'manage_mic_requests',
+  'manage_messages',
+];
+
 export function canPerformRoomAction(
   room: VoiceRoom,
   actorUid: string,
@@ -264,9 +272,20 @@ export function canPerformRoomAction(
   if (room.hostId === actorUid) return true;
   const member = room.members?.find((m) => m.uid === actorUid);
   if (!member) return false;
-  if (member.role === 'owner' || member.role === 'co_owner') return true;
+  if (member.role === 'owner') return true;
+  if (member.role === 'co_owner') {
+    const rankPerms = room.rolePermissions?.co_owner;
+    if (Array.isArray(rankPerms)) {
+      return rankPerms.includes(permission);
+    }
+    return true;
+  }
   if (member.role === 'moderator') {
-    return member.permissions.includes(permission);
+    const rankPerms = room.rolePermissions?.moderator;
+    if (Array.isArray(rankPerms)) {
+      return rankPerms.includes(permission);
+    }
+    return (member.permissions ?? DEFAULT_CLIENT_MOD_PERMS).includes(permission);
   }
   return false;
 }

@@ -35,11 +35,13 @@ import {
 } from './data/seedData';
 import { GIFT_REGISTRY } from './data/giftRegistry';
 import { setLiveCosmeticsCatalog } from './data/cosmeticsRegistry';
-import { setLiveRoomThemesCatalog } from './data/themesRegistry';
+import { setLiveRoomThemesCatalog, setLiveVipPackagesCatalog } from './data/themesRegistry';
 import type {
   AppNotification,
   AppTab,
   CosmeticItem,
+  RoomLeagueSnapshot,
+  VipPackage,
   CurrencyType,
   DirectMessage,
   DominoMatchMode,
@@ -261,6 +263,8 @@ function AppShell() {
   const [giftCatalog, setGiftCatalog] = useState<GiftItem[]>(GIFT_REGISTRY);
   const [storeCosmetics, setStoreCosmetics] = useState<CosmeticItem[]>([]);
   const [storeThemes, setStoreThemes] = useState<RoomThemeItem[]>([]);
+  const [storeVipPackages, setStoreVipPackages] = useState<VipPackage[]>([]);
+  const [roomLeague, setRoomLeague] = useState<RoomLeagueSnapshot | null>(null);
   const [recentOpponents, setRecentOpponents] = useState<RecentOpponent[]>([]);
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedStories, setFeedStories] = useState<FeedStory[]>([]);
@@ -331,6 +335,9 @@ function AppShell() {
   const [roomGameModalMode, setRoomGameModalMode] = useState<'arena' | 'lobby'>('arena');
   const [dismissedRoomGameIds, setDismissedRoomGameIds] = useState<Record<string, boolean>>({});
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [feedDeepLink, setFeedDeepLink] = useState<{ postId: string; commentId?: string } | null>(
+    null
+  );
   const [giftDrawerState, setGiftDrawerState] = useState<{ open: boolean; recipientUid?: string }>({
     open: false,
   });
@@ -642,6 +649,13 @@ function AppShell() {
         if (Array.isArray(data.storeThemes)) {
           setLiveRoomThemesCatalog(data.storeThemes);
           setStoreThemes(data.storeThemes);
+        }
+        if (Array.isArray(data.storeVipPackages)) {
+          setLiveVipPackagesCatalog(data.storeVipPackages);
+          setStoreVipPackages(data.storeVipPackages);
+        }
+        if (data.roomLeague) {
+          setRoomLeague(data.roomLeague);
         }
         if (Array.isArray(data.recentOpponents)) {
           setRecentOpponents(data.recentOpponents);
@@ -1096,6 +1110,21 @@ function AppShell() {
             setFeedStories((prev) =>
               prev.some((s) => s.id === incoming.id) ? prev : [incoming, ...prev]
             );
+          } else if (type === 'feed:story-updated' && data.story) {
+            const incoming = data.story as FeedStory;
+            const myUid = currentUserRef.current.uid;
+            setFeedStories((prev) =>
+              prev.map((s) =>
+                s.id === incoming.id
+                  ? {
+                      ...incoming,
+                      likedByMe: Array.isArray(incoming.likeUids)
+                        ? incoming.likeUids.includes(myUid)
+                        : s.likedByMe,
+                    }
+                  : s
+              )
+            );
           } else if (type === 'feed:story-deleted' && typeof data.storyId === 'string') {
             setFeedStories((prev) => prev.filter((s) => s.id !== data.storyId));
           } else if (type === 'dm:new' && data.message) {
@@ -1159,6 +1188,8 @@ function AppShell() {
             setAgentPortalRefreshTick((t) => t + 1);
           } else if (type === 'match_voting:updated') {
             setMatchVotingRefreshTick((t) => t + 1);
+          } else if (type === 'room_league:updated' && data.roomLeague) {
+            setRoomLeague(data.roomLeague as RoomLeagueSnapshot);
           } else if (type === 'admin:activity' && data.entry) {
             setLatestAdminActivity(data.entry as import('./types').MemberActivityEntry);
           } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
@@ -1173,6 +1204,11 @@ function AppShell() {
               const nextThemes = data.storeThemes as RoomThemeItem[];
               setLiveRoomThemesCatalog(nextThemes);
               setStoreThemes(nextThemes);
+            }
+            if (Array.isArray(data.storeVipPackages)) {
+              const nextVip = data.storeVipPackages as VipPackage[];
+              setLiveVipPackagesCatalog(nextVip);
+              setStoreVipPackages(nextVip);
             }
           }
         } catch {
@@ -2312,22 +2348,22 @@ function AppShell() {
   };
 
   const handlePurchaseVip = async (
-    packageId: string,
-    payWith: CurrencyType = 'coins'
-  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }> => {
+    packageId: string
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }> => {
     try {
-      const res = await purchaseVipApi(currentUser.uid, packageId, payWith);
+      const res = await purchaseVipApi(currentUser.uid, packageId);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
       }
+      const chargedCurrency: CurrencyType = res.tx?.currency === 'gems' ? 'gems' : 'coins';
       const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
       const remainingGems =
         typeof res.remainingGems === 'number' ? res.remainingGems : res.user.gems ?? 0;
       showToast(
-        payWith === 'gems' && !hasUserUnlimitedCoins(res.user)
+        chargedCurrency === 'gems' && !hasUserUnlimitedCoins(res.user)
           ? `مبارك! تم تفعيل باقة VIP · المتبقي: ${remainingGems.toLocaleString('en-US')} جوهرة`
           : formatGiftActionSummary({
               actionLabel: 'مبارك! تم تفعيل باقة VIP',
@@ -2336,29 +2372,29 @@ function AppShell() {
               hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
             })
       );
-      return { ok: true, deductedAmount, remainingCoins, remainingGems };
+      return { ok: true, deductedAmount, remainingCoins, remainingGems, currency: chargedCurrency };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الباقة.' };
     }
   };
 
   const handlePurchaseThemeFromStore = async (
-    themeId: string,
-    payWith: CurrencyType = 'coins'
-  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }> => {
+    themeId: string
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }> => {
     try {
-      const res = await purchaseThemeApi(currentUser.uid, themeId, undefined, payWith);
+      const res = await purchaseThemeApi(currentUser.uid, themeId, undefined);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
       }
+      const chargedCurrency: CurrencyType = res.tx?.currency === 'gems' ? 'gems' : 'coins';
       const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
       const remainingGems =
         typeof res.remainingGems === 'number' ? res.remainingGems : res.user.gems ?? 0;
       showToast(
-        payWith === 'gems' && !hasUserUnlimitedCoins(res.user)
+        chargedCurrency === 'gems' && !hasUserUnlimitedCoins(res.user)
           ? `تم شراء الخلفية · المتبقي: ${remainingGems.toLocaleString('en-US')} جوهرة`
           : formatGiftActionSummary({
               actionLabel: 'تم شراء الخلفية وإضافتها إلى مجموعتك',
@@ -2367,29 +2403,29 @@ function AppShell() {
               hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
             })
       );
-      return { ok: true, deductedAmount, remainingCoins, remainingGems };
+      return { ok: true, deductedAmount, remainingCoins, remainingGems, currency: chargedCurrency };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر شراء الخلفية.' };
     }
   };
 
   const handlePurchaseCosmetic = async (
-    itemId: string,
-    payWith: CurrencyType = 'coins'
-  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number }> => {
+    itemId: string
+  ): Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }> => {
     try {
-      const res = await purchaseCosmeticApi(currentUser.uid, itemId, payWith);
+      const res = await purchaseCosmeticApi(currentUser.uid, itemId);
       setCurrentUser(res.user);
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
       }
+      const chargedCurrency: CurrencyType = res.tx?.currency === 'gems' ? 'gems' : 'coins';
       const deductedAmount = typeof res.deductedAmount === 'number' ? res.deductedAmount : 0;
       const remainingCoins =
         typeof res.remainingCoins === 'number' ? res.remainingCoins : res.user.coins;
       const remainingGems =
         typeof res.remainingGems === 'number' ? res.remainingGems : res.user.gems ?? 0;
       showToast(
-        payWith === 'gems' && !hasUserUnlimitedCoins(res.user)
+        chargedCurrency === 'gems' && !hasUserUnlimitedCoins(res.user)
           ? `تم الشراء وتفعيل العنصر · المتبقي: ${remainingGems.toLocaleString('en-US')} جوهرة`
           : formatGiftActionSummary({
               actionLabel: 'تمت إضافة العنصر إلى مجموعتك وتفعيله بنجاح',
@@ -2398,7 +2434,7 @@ function AppShell() {
               hasUnlimitedCoins: hasUserUnlimitedCoins(res.user),
             })
       );
-      return { ok: true, deductedAmount, remainingCoins, remainingGems };
+      return { ok: true, deductedAmount, remainingCoins, remainingGems, currency: chargedCurrency };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'تعذر إتمام الشراء.' };
     }
@@ -3455,6 +3491,7 @@ function AppShell() {
                   onOpenCreateRoom={() => setShowCreateRoomModal(true)}
                   canCreateRoom={ownedRooms.length === 0}
                   activeRoomId={activeRoomId}
+                  roomLeague={roomLeague}
                 />
               ) : activeTab === 'friends' ? (
                 <FriendsView
@@ -3520,12 +3557,16 @@ function AppShell() {
                   onShowToast={showToast}
                   onRefresh={refreshFeed}
                   friends={friendsList}
+                  deepLinkPostId={feedDeepLink?.postId ?? null}
+                  deepLinkCommentId={feedDeepLink?.commentId ?? null}
+                  onDeepLinkConsumed={() => setFeedDeepLink(null)}
                 />
               ) : activeTab === 'store' ? (
                 <StoreView
                   currentUser={currentUser}
                   storeCosmetics={storeCosmetics}
                   storeThemes={storeThemes}
+                  storeVipPackages={storeVipPackages}
                   onPurchaseVip={handlePurchaseVip}
                   onPurchaseTheme={handlePurchaseThemeFromStore}
                   onPurchaseCosmetic={handlePurchaseCosmetic}
@@ -3538,12 +3579,17 @@ function AppShell() {
                   onAdminTokenChange={setAdminToken}
                   onRefreshBootstrap={() => loadBootstrap(activeUid)}
                   onCatalogSynced={(nextCatalog) => setGiftCatalog(nextCatalog)}
-                  onStoreSynced={(nextCosmetics, nextThemes) => {
+                  onStoreSynced={(nextCosmetics, nextThemes, nextVipPackages) => {
                     setLiveCosmeticsCatalog(nextCosmetics);
                     setStoreCosmetics(nextCosmetics);
                     setLiveRoomThemesCatalog(nextThemes);
                     setStoreThemes(nextThemes);
+                    if (Array.isArray(nextVipPackages)) {
+                      setLiveVipPackagesCatalog(nextVipPackages);
+                      setStoreVipPackages(nextVipPackages);
+                    }
                   }}
+                  onRoomLeagueSynced={(nextLeague) => setRoomLeague(nextLeague)}
                   onPreviewGift={(gift) => handlePreviewGift(gift)}
                   latestActivity={latestAdminActivity}
                 />
@@ -4296,6 +4342,39 @@ function AppShell() {
         notifications={notifications}
         onMarkRead={handleMarkNotificationsRead}
         onOpenRoom={(rid) => handleRequestEnterRoom(rid)}
+        onSelectNotification={(n) => {
+          if (n.postId) {
+            setShowStageScreen(false);
+            setActiveTab('feed');
+            setFeedDeepLink({ postId: n.postId, commentId: n.commentId });
+            return;
+          }
+          if (n.storyId && n.targetTab === 'friends' && n.fromUid) {
+            setShowStageScreen(false);
+            setActiveTab('friends');
+            setActiveChatFriendUid(n.fromUid);
+            return;
+          }
+          if (n.storyId) {
+            setShowStageScreen(false);
+            setActiveTab('feed');
+            return;
+          }
+          if (n.roomId) {
+            handleRequestEnterRoom(n.roomId);
+            return;
+          }
+          if (n.type === 'message' && n.fromUid) {
+            setShowStageScreen(false);
+            setActiveTab('friends');
+            setActiveChatFriendUid(n.fromUid);
+            return;
+          }
+          if (n.targetTab === 'voting' || n.matchId || n.targetTab === 'games' || n.gameId) {
+            setShowStageScreen(false);
+            setActiveTab('games');
+          }
+        }}
       />
 
       {showQuestsModal && (

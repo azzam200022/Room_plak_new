@@ -1,5 +1,5 @@
 export const MIN_USER_LEVEL = 1;
-export const MAX_USER_LEVEL = 60;
+export const MAX_USER_LEVEL = 100;
 
 export interface UserLevelProgress {
   level: number;
@@ -15,12 +15,16 @@ export interface UserLevelProgress {
 export function getXpForUserLevel(level: number): number {
   const clamped = Math.max(MIN_USER_LEVEL, Math.min(MAX_USER_LEVEL, Math.floor(level)));
   if (clamped <= 1) return 0;
-  // Steep progressive curve: easy entry (Lv.2 = 500 XP), genuinely hard at higher tiers
-  // Lv.5 ≈ 14,912 | Lv.10 ≈ 108,828 | Lv.15 ≈ 321,346 | Lv.20 ≈ 681,028 | Lv.30 ≈ 1,980,750
+  // Steep progressive curve up to level 100
   return Math.round(500 * Math.pow(clamped - 1, 2.45));
 }
 
 export function resolveUserRank(level: number): { title: string; badgeColor: string } {
+  if (level >= 100) return { title: 'أسطورة الخلود', badgeColor: '#FEF08A' };
+  if (level >= 90) return { title: 'تاج صَوتنا الأسمى', badgeColor: '#FDE68A' };
+  if (level >= 80) return { title: 'زعيم الملوك', badgeColor: '#FACC15' };
+  if (level >= 70) return { title: 'سلطان القمة', badgeColor: '#FBBF24' };
+  if (level >= 60) return { title: 'إمبراطور الماس', badgeColor: '#38BDF8' };
   if (level >= 50) return { title: 'أسطورة صَوتنا', badgeColor: '#FDE68A' };
   if (level >= 40) return { title: 'إمبراطور الصوت', badgeColor: '#FBBF24' };
   if (level >= 30) return { title: 'سفير النخبة', badgeColor: '#F59E0B' };

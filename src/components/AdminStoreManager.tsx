@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   BadgeCheck,
+  Crown,
   Edit3,
   Eye,
   EyeOff,
@@ -9,22 +10,24 @@ import {
   MessageSquare,
   Palette,
   Plus,
+  Save,
   Sparkles,
   Sticker,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { CosmeticCategory, CosmeticItem, CurrencyType, RoomThemeItem } from '../types';
+import type { CosmeticCategory, CosmeticItem, CurrencyType, RoomThemeItem, VipPackage } from '../types';
 import {
   deleteAdminCosmeticApi,
   deleteAdminThemeApi,
+  updateAdminVipPackageApi,
   uploadAdminMediaApi,
   upsertAdminCosmeticApi,
   upsertAdminThemeApi,
 } from '../services/apiClient';
 import { setLiveCosmeticsCatalog } from '../data/cosmeticsRegistry';
-import { setLiveRoomThemesCatalog } from '../data/themesRegistry';
+import { getLiveVipPackagesCatalog, setLiveRoomThemesCatalog, setLiveVipPackagesCatalog } from '../data/themesRegistry';
 import { AnimatedAvatarFrameOverlay, isVideoAssetUrl } from './CosmeticVisuals';
 
 type StoreManageCategory = CosmeticCategory | 'room_theme';
@@ -34,7 +37,9 @@ interface AdminStoreManagerProps {
   adminToken: string;
   storeCosmetics: CosmeticItem[];
   storeThemes: RoomThemeItem[];
+  storeVipPackages?: VipPackage[];
   onUpdated: (cosmetics: CosmeticItem[], themes: RoomThemeItem[], message: string) => void;
+  onVipUpdated?: (vipPackages: VipPackage[], message: string) => void;
 }
 
 const CATEGORY_META: Array<{
@@ -79,9 +84,17 @@ export function AdminStoreManager({
   adminToken,
   storeCosmetics,
   storeThemes,
+  storeVipPackages,
   onUpdated,
+  onVipUpdated,
 }: AdminStoreManagerProps) {
   const [filterCat, setFilterCat] = useState<'all' | StoreManageCategory>('all');
+  const [vipDrafts, setVipDrafts] = useState<Record<string, { price: string; currency: CurrencyType }>>({});
+  const [savingVipId, setSavingVipId] = useState<string | null>(null);
+  const liveVipPackages =
+    storeVipPackages && storeVipPackages.length > 0
+      ? storeVipPackages
+      : getLiveVipPackagesCatalog();
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [category, setCategory] = useState<StoreManageCategory>('avatar_frame');
@@ -365,7 +378,7 @@ export function AdminStoreManager({
             إدارة المتجر ({storeCosmetics.length + storeThemes.length} منتج)
           </h3>
           <p className="text-[10.5px] text-slate-400">
-            أضف أو عدّل أو أخفِ الإطارات، التوثيق، الخلفيات والملصقات
+            أضف أو عدّل أو أخفِ الإطارات، التوثيق، الخلفيات والملصقات وحدد عملة كل منتج (ذهب أو جواهر)
           </p>
         </div>
         <button
@@ -377,6 +390,87 @@ export function AdminStoreManager({
           {showForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
           <span>{showForm ? 'إغلاق' : 'منتج جديد'}</span>
         </button>
+      </div>
+
+      {/* VIP Packages Price & Currency Config */}
+      <div className="studio-card rounded-2xl p-3 space-y-2" data-testid="admin-vip-packages-panel">
+        <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+          <Crown className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+          <span>أسعار وعملة باقات VIP</span>
+        </div>
+        <div className="space-y-1.5">
+          {liveVipPackages.map((pkg) => {
+            const draft = vipDrafts[pkg.id] ?? {
+              price: String(pkg.priceCoins),
+              currency: pkg.currency === 'gems' ? 'gems' : 'coins',
+            };
+            return (
+              <div
+                key={pkg.id}
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#0D081B] px-2.5 py-2"
+              >
+                <span className="min-w-[84px] flex-1 text-[11px] font-bold text-white">
+                  {pkg.name}
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={draft.price}
+                  onChange={(e) =>
+                    setVipDrafts((prev) => ({
+                      ...prev,
+                      [pkg.id]: { ...draft, price: e.target.value },
+                    }))
+                  }
+                  className="font-mono-num min-h-[34px] w-24 rounded-lg border border-white/15 bg-[#141028] px-2 text-[11px] text-white"
+                />
+                <select
+                  value={draft.currency}
+                  onChange={(e) =>
+                    setVipDrafts((prev) => ({
+                      ...prev,
+                      [pkg.id]: { ...draft, currency: e.target.value === 'gems' ? 'gems' : 'coins' },
+                    }))
+                  }
+                  className="min-h-[34px] rounded-lg border border-white/15 bg-[#141028] px-2 text-[11px] font-bold text-amber-200"
+                >
+                  <option value="coins">ذهب</option>
+                  <option value="gems">جواهر</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={savingVipId === pkg.id}
+                  onClick={async () => {
+                    setFormError('');
+                    setSavingVipId(pkg.id);
+                    try {
+                      const nextPrice = Math.max(0, Math.floor(Number(draft.price) || 0));
+                      const res = await updateAdminVipPackageApi(actorUid, adminToken, {
+                        id: pkg.id,
+                        priceCoins: nextPrice,
+                        currency: draft.currency,
+                      });
+                      setLiveVipPackagesCatalog(res.storeVipPackages);
+                      onVipUpdated?.(
+                        res.storeVipPackages,
+                        `تم تحديث ${pkg.name} إلى ${nextPrice.toLocaleString('en-US')} ${draft.currency === 'gems' ? 'جوهرة' : 'ذهب'}`
+                      );
+                    } catch (err) {
+                      setFormError(err instanceof Error ? err.message : 'تعذر تحديث باقة VIP.');
+                    } finally {
+                      setSavingVipId(null);
+                    }
+                  }}
+                  className="luxe-gold-btn inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[10.5px] font-black disabled:opacity-55"
+                >
+                  {savingVipId === pkg.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                  <span>حفظ</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Category Filter Pills */}

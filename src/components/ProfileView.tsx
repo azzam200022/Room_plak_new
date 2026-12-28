@@ -55,9 +55,9 @@ import type {
 import {
   deleteFeedPostApi,
   fetchFeedApi,
+  fetchPublicProfileApi,
   uploadUserImageApi,
 } from '../services/apiClient';
-import { GIFT_CATALOG } from '../data/seedData';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay, UserVerifyBadge } from './CosmeticVisuals';
 import { GiftSvg } from './GiftArtwork';
@@ -128,7 +128,6 @@ const DEMO_ACCOUNTS = [
   { uid: 'host_noura', label: 'نورة القحطاني (مضيفة)' },
 ];
 
-const HIGHLIGHT_GIFT_IDS = ['rose', 'coffee', 'mic_gold', 'crown'];
 
 const HISTORY_FILTERS: Array<{ id: UserActivityCategory; label: string }> = [
   { id: 'all', label: 'الكل' },
@@ -226,7 +225,8 @@ function ActivityIcon({ item }: { item: UserActivityEntry }) {
 export function ProfileView({
   currentUser,
   ownedRooms,
-  giftCatalog,
+  giftCatalog: _giftCatalog,
+  onPreviewGift: _onPreviewGift,
   isFirebaseSignedIn,
   authError,
   transactions,
@@ -249,7 +249,6 @@ export function ProfileView({
   onOpenAgentPortal,
   onUpdateProfile,
   onClaimDailyReward,
-  onPreviewGift,
   onEnterRoom,
   onReopenRoom,
   onOpenCreateRoom,
@@ -273,6 +272,10 @@ export function ProfileView({
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const [loadedMyPosts, setLoadedMyPosts] = useState<FeedPost[] | null>(null);
   const [myPostsLoading, setMyPostsLoading] = useState(false);
+  const [receivedGifts, setReceivedGifts] = useState<
+    Array<{ giftId: string; giftName: string; imageUrl?: string; count: number }>
+  >([]);
+  const [receivedGiftsLoading, setReceivedGiftsLoading] = useState(false);
   const [previewMyPost, setPreviewMyPost] = useState<FeedPost | null>(null);
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
@@ -321,6 +324,24 @@ export function ProfileView({
       void loadMyPosts();
     }
   }, [profileTab, loadMyPosts]);
+
+  useEffect(() => {
+    let active = true;
+    setReceivedGiftsLoading(true);
+    fetchPublicProfileApi(currentUser.uid, currentUser.uid)
+      .then((res) => {
+        if (active && res.profile?.recentGiftsReceived) {
+          setReceivedGifts(res.profile.recentGiftsReceived);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setReceivedGiftsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser.uid, currentUser.totalGiftsReceived]);
 
   const myPosts = useMemo(() => {
     const source = feedPosts && feedPosts.length > 0 ? feedPosts : loadedMyPosts ?? [];
@@ -430,12 +451,6 @@ export function ProfileView({
           : isOwner
             ? 'VIP'
             : null;
-
-  const sourceCatalog = giftCatalog && giftCatalog.length > 0 ? giftCatalog : GIFT_CATALOG;
-  const highlightGifts = useMemo(() => {
-    const picked = sourceCatalog.filter((g) => HIGHLIGHT_GIFT_IDS.includes(g.id));
-    return (picked.length > 0 ? picked : sourceCatalog).slice(0, 4);
-  }, [sourceCatalog]);
 
   const fullTimeline = useMemo(
     () =>
@@ -1301,44 +1316,50 @@ export function ProfileView({
             </div>
           </section>
 
-          {/* Card: معرض مختار للهدايا (4 Royal Mini Cards) */}
-          <section className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]">
+          {/* Card: الهدايا التي استلمتها */}
+          <section
+            data-testid="profile-received-gifts"
+            className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]"
+          >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-black text-white">معرض مختار للهدايا</h2>
-              <span className="text-[11px] font-medium text-purple-200/75">اضغط للمعاينة</span>
+              <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
+                <Gift className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span>الهدايا المستلمة</span>
+              </h2>
+              <span className="font-mono-num text-[11px] font-bold text-amber-200/85">
+                {receivedGiftsLoading ? '...' : `${receivedGifts.length} نوع`}
+              </span>
             </div>
-            <div className="mt-3 grid grid-cols-4 gap-2">
-              {highlightGifts.map((gift) => (
-                <button
-                  key={gift.id}
-                  type="button"
-                  onClick={() => onPreviewGift(gift)}
-                  className="group flex flex-col items-center justify-between overflow-hidden rounded-2xl border border-[#d8ab52]/30 bg-[linear-gradient(180deg,rgba(65,30,115,0.65)_0%,rgba(30,12,60,0.88)_100%)] px-1.5 py-2.5 text-center transition-all hover:border-amber-300/70 hover:-translate-y-0.5 active:scale-95"
-                >
-                  <div className="flex h-12 w-full items-center justify-center overflow-hidden">
-                    <GiftSvg
-                      giftId={gift.id}
-                      imageUrl={gift.imageUrl}
-                      alt={gift.name}
-                      fillMode={gift.imageUrl ? 'cover' : 'contain'}
-                      className={gift.imageUrl ? 'h-12 w-12 rounded-xl' : 'h-11 w-11'}
-                    />
-                  </div>
-                  <span className="mt-1.5 w-full truncate text-[10.5px] font-bold text-white">
-                    {gift.name}
-                  </span>
-                  <span className="mt-1 inline-flex items-center gap-1 font-mono-num text-[10px] font-black text-amber-200">
-                    <span
-                      aria-hidden="true"
-                      className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-gradient-to-b from-[#ffe58f] to-[#c48312] text-[8px] font-black text-[#2a1202]"
-                    >
-                      $
+            {receivedGifts.length === 0 ? (
+              <p className="mt-3 py-4 text-center text-xs text-purple-200/70">
+                {receivedGiftsLoading ? 'جاري تحميل الهدايا...' : 'لم تستلم هدايا بعد.'}
+              </p>
+            ) : (
+              <div className="mt-3 grid grid-cols-4 gap-2">
+                {receivedGifts.map((g) => (
+                  <div
+                    key={g.giftId}
+                    className="flex flex-col items-center rounded-2xl border border-[#d8ab52]/30 bg-[linear-gradient(180deg,rgba(65,30,115,0.65)_0%,rgba(30,12,60,0.88)_100%)] px-1.5 py-2.5 text-center"
+                  >
+                    <div className="flex h-11 w-full items-center justify-center overflow-hidden">
+                      <GiftSvg
+                        giftId={g.giftId}
+                        imageUrl={g.imageUrl}
+                        alt={g.giftName}
+                        fillMode={g.imageUrl ? 'cover' : 'contain'}
+                        className={g.imageUrl ? 'h-11 w-11 rounded-xl' : 'h-10 w-10'}
+                      />
+                    </div>
+                    <span className="mt-1 w-full truncate text-[10px] font-bold text-white">
+                      {g.giftName}
                     </span>
-                    <span>{gift.price.toLocaleString('en-US')}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
+                    <span className="font-mono-num mt-0.5 text-[11px] font-black text-amber-300">
+                      ×{g.count.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       ) : profileTab === 'history' ? (

@@ -196,6 +196,7 @@ export const VIP_PACKAGES: VipPackage[] = [
     tier: 'silver',
     name: 'VIP الفضية',
     priceCoins: 1500,
+    currency: 'coins',
     badgeColor: '#CBD5E1',
     perks: [
       'إشعار دخول حصري (المستوى 1 — الإطار البرونزي الأنيق)',
@@ -208,6 +209,7 @@ export const VIP_PACKAGES: VipPackage[] = [
     tier: 'gold',
     name: 'VIP الذهبية',
     priceCoins: 4500,
+    currency: 'coins',
     badgeColor: '#FBBF24',
     perks: [
       'إشعار دخول متوّج (المستوى 2 — بنفسجي فاخر بإطار ذهبي وتاج)',
@@ -220,6 +222,7 @@ export const VIP_PACKAGES: VipPackage[] = [
     tier: 'royal',
     name: 'VIP الملكية',
     priceCoins: 12000,
+    currency: 'coins',
     badgeColor: '#C084FC',
     perks: [
       'إشعار دخول إمبراطوري (المستوى 3 — أجنحة ذهبية وتاج ملكي مرصّع)',
@@ -239,6 +242,18 @@ export function setLiveRoomThemesCatalog(items: RoomThemeItem[]): void {
 
 export function getLiveRoomThemesCatalog(): RoomThemeItem[] {
   return liveRoomThemesCatalog;
+}
+
+let liveVipPackagesCatalog: VipPackage[] = VIP_PACKAGES;
+
+export function setLiveVipPackagesCatalog(items: VipPackage[]): void {
+  if (Array.isArray(items) && items.length > 0) {
+    liveVipPackagesCatalog = items;
+  }
+}
+
+export function getLiveVipPackagesCatalog(): VipPackage[] {
+  return liveVipPackagesCatalog;
 }
 
 export function resolveRoomTheme(backgroundId?: string): RoomThemeItem {

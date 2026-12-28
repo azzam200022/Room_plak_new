@@ -208,6 +208,18 @@ export function ThrowableStageOverlay({
   const onImpactRef = useRef(onImpactComplete);
   onImpactRef.current = onImpactComplete;
 
+  const timersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const id of timers) {
+        window.clearTimeout(id);
+      }
+      timers.clear();
+    };
+  }, []);
+
   useEffect(() => {
     if (!latestEvent) return;
     if (seenIdsRef.current.has(latestEvent.throwId)) return;
@@ -253,6 +265,7 @@ export function ThrowableStageOverlay({
     ]);
 
     const impactTimer = window.setTimeout(() => {
+      timersRef.current.delete(impactTimer);
       if (!sfxMuted) {
         playThrowImpactSound(item.id);
       }
@@ -275,15 +288,13 @@ export function ThrowableStageOverlay({
       );
       onImpactRef.current?.(latestEvent);
     }, 520);
+    timersRef.current.add(impactTimer);
 
     const clearTimer = window.setTimeout(() => {
+      timersRef.current.delete(clearTimer);
       setFlights((prev) => prev.filter((f) => f.event.throwId !== flightId));
     }, 2250);
-
-    return () => {
-      window.clearTimeout(impactTimer);
-      window.clearTimeout(clearTimer);
-    };
+    timersRef.current.add(clearTimer);
   }, [latestEvent, sfxMuted, seenIdsRef]);
 
   if (flights.length === 0) return null;

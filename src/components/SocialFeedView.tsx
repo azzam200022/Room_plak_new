@@ -46,8 +46,10 @@ import {
   deleteFeedPostApi,
   deleteFeedStoryApi,
   fetchSavedFeedPostsApi,
+  replyFeedStoryApi,
   sendFeedGiftApi,
   toggleFeedLikeApi,
+  toggleFeedStoryLikeApi,
   toggleSaveFeedPostApi,
   updateFeedPostPrivacyApi,
   uploadFeedMediaApi,
@@ -76,6 +78,9 @@ interface SocialFeedViewProps {
   onVisitProfile: (uid: string) => void;
   onShowToast: (message: string) => void;
   onRefresh: () => void;
+  deepLinkPostId?: string | null;
+  deepLinkCommentId?: string | null;
+  onDeepLinkConsumed?: () => void;
 }
 
 function getVisibilityMeta(vis?: FeedPostVisibility): {
@@ -334,6 +339,9 @@ export function SocialFeedView({
   onVisitProfile,
   onShowToast,
   onRefresh,
+  deepLinkPostId = null,
+  deepLinkCommentId = null,
+  onDeepLinkConsumed,
 }: SocialFeedViewProps) {
   const [filter, setFilter] = useState<FeedFilter>('all');
   const [savedPosts, setSavedPosts] = useState<FeedPost[] | null>(null);
@@ -375,7 +383,33 @@ export function SocialFeedView({
 
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [storyProgress, setStoryProgress] = useState(0);
+  const [storyReplyDraft, setStoryReplyDraft] = useState('');
+  const [storyReplyBusy, setStoryReplyBusy] = useState(false);
+  const [storyLikeBusy, setStoryLikeBusy] = useState(false);
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTargetRequest | null>(null);
+
+  useEffect(() => {
+    if (!deepLinkPostId) return;
+    setFilter('all');
+    setCommentPostId(deepLinkPostId);
+    if (deepLinkCommentId) {
+      setHighlightedCommentId(deepLinkCommentId);
+      const t = window.setTimeout(() => {
+        const el = document.querySelector(`[data-comment-id="${deepLinkCommentId}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 280);
+      onDeepLinkConsumed?.();
+      return () => window.clearTimeout(t);
+    }
+    onDeepLinkConsumed?.();
+  }, [deepLinkPostId, deepLinkCommentId, onDeepLinkConsumed]);
+
+  useEffect(() => {
+    setStoryReplyDraft('');
+  }, [activeStoryIndex]);
 
   // Full-screen swipeable reels/videos viewer
   const [reelsViewerOpen, setReelsViewerOpen] = useState(false);
@@ -1702,7 +1736,12 @@ export function SocialFeedView({
                   return (
                     <div
                       key={cmt.id}
-                      className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/5 p-3"
+                      data-comment-id={cmt.id}
+                      className={`flex items-start gap-2.5 rounded-2xl border p-3 transition-colors ${
+                        highlightedCommentId === cmt.id
+                          ? 'border-amber-300/80 bg-amber-400/15 shadow-[0_0_16px_rgba(251,191,36,0.25)]'
+                          : 'border-white/10 bg-white/5'
+                      }`}
                     >
                       <button
                         type="button"
@@ -1730,7 +1769,7 @@ export function SocialFeedView({
                               {formatRelativeTime(cmt.createdAt)}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             {cmt.authorUid !== currentUser.uid && (
                               <button
                                 type="button"
@@ -1754,7 +1793,7 @@ export function SocialFeedView({
                                     },
                                   })
                                 }
-                                className="text-purple-300/60 hover:text-rose-300"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-purple-300/70 hover:bg-rose-500/15 hover:text-rose-300"
                                 aria-label="الإبلاغ عن التعليق"
                               >
                                 <Flag className="h-3.5 w-3.5" />
@@ -1763,9 +1802,11 @@ export function SocialFeedView({
                             {canDel && (
                               <button
                                 type="button"
+                                data-testid={`delete-comment-${cmt.id}`}
                                 onClick={() => void handleDeleteComment(activeCommentPost.id, cmt.id)}
-                                className="text-purple-300/60 hover:text-rose-300"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/10 text-rose-300 hover:bg-rose-500/25"
                                 aria-label="حذف التعليق"
+                                title="حذف التعليق"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -2057,26 +2098,110 @@ export function SocialFeedView({
               )}
             </div>
 
-            <div className="relative z-20 flex items-end justify-between gap-3 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-4">
-              <p className="flex-1 text-xs font-semibold leading-relaxed text-white drop-shadow">
-                {activeStory.caption}
-              </p>
-              {activeStory.authorUid !== currentUser.uid && (
+            <div className="relative z-20 space-y-2.5 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-4">
+              {activeStory.caption && (
+                <p className="text-xs font-semibold leading-relaxed text-white drop-shadow">
+                  {activeStory.caption}
+                </p>
+              )}
+              <div className="flex items-center gap-2">
+                {activeStory.authorUid !== currentUser.uid && (
+                  <form
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-white/25 bg-black/55 px-3 py-1 backdrop-blur-md"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const text = storyReplyDraft.trim();
+                      if (!text || storyReplyBusy) return;
+                      setStoryReplyBusy(true);
+                      try {
+                        await replyFeedStoryApi(currentUser.uid, activeStory.id, text);
+                        setStoryReplyDraft('');
+                        onShowToast('تم إرسال تعليقك إلى دردشة صاحب القصة');
+                      } catch (err) {
+                        onShowToast(err instanceof Error ? err.message : 'تعذر إرسال التعليق');
+                      } finally {
+                        setStoryReplyBusy(false);
+                      }
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={storyReplyDraft}
+                      onChange={(e) => setStoryReplyDraft(e.target.value)}
+                      maxLength={320}
+                      placeholder="اكتب تعليقاً يصل لدردشته..."
+                      data-testid="story-reply-input"
+                      className="min-h-[34px] min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-white/60 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!storyReplyDraft.trim() || storyReplyBusy}
+                      aria-label="إرسال تعليق على القصة"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-400 text-[#281202] disabled:opacity-45"
+                    >
+                      {storyReplyBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </form>
+                )}
+
                 <button
                   type="button"
-                  onClick={() =>
-                    setGiftTarget({
-                      recipientUid: activeStory.authorUid,
-                      recipientName: activeStory.authorName,
-                      storyId: activeStory.id,
-                    })
-                  }
-                  className="luxe-gold-btn inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-black"
+                  disabled={storyLikeBusy}
+                  data-testid="story-like-btn"
+                  aria-label="إعجاب بالقصة"
+                  onClick={async () => {
+                    if (storyLikeBusy) return;
+                    setStoryLikeBusy(true);
+                    try {
+                      const res = await toggleFeedStoryLikeApi(currentUser.uid, activeStory.id);
+                      onStoriesChange((prev) =>
+                        prev.map((s) => (s.id === res.story.id ? res.story : s))
+                      );
+                    } catch (err) {
+                      onShowToast(err instanceof Error ? err.message : 'تعذر التفاعل');
+                    } finally {
+                      setStoryLikeBusy(false);
+                    }
+                  }}
+                  className={`inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-black backdrop-blur-md transition-transform active:scale-95 ${
+                    activeStory.likedByMe || activeStory.likeUids?.includes(currentUser.uid)
+                      ? 'border-rose-400/80 bg-rose-500/30 text-rose-100'
+                      : 'border-white/25 bg-black/50 text-white'
+                  }`}
                 >
-                  <Gift className="h-4 w-4" />
-                  <span>هدية</span>
+                  <Heart
+                    className={`h-4 w-4 ${
+                      activeStory.likedByMe || activeStory.likeUids?.includes(currentUser.uid)
+                        ? 'fill-rose-400 text-rose-400'
+                        : ''
+                    }`}
+                  />
+                  <span className="font-mono-num">
+                    {activeStory.likesCount ?? activeStory.likeUids?.length ?? 0}
+                  </span>
                 </button>
-              )}
+
+                {activeStory.authorUid !== currentUser.uid && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGiftTarget({
+                        recipientUid: activeStory.authorUid,
+                        recipientName: activeStory.authorName,
+                        storyId: activeStory.id,
+                      })
+                    }
+                    className="luxe-gold-btn inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-full px-3 text-xs font-black"
+                  >
+                    <Gift className="h-4 w-4" />
+                    <span>هدية</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

@@ -1,4 +1,15 @@
-import { Bell, CheckCheck, Gift, Headphones, Mic, Shield, Sparkles, X } from 'lucide-react';
+import {
+  Bell,
+  CheckCheck,
+  Gift,
+  Headphones,
+  MessageCircle,
+  Mic,
+  Shield,
+  Sparkles,
+  Trophy,
+  X,
+} from 'lucide-react';
 import type { AppNotification } from '../types';
 
 interface NotificationsModalProps {
@@ -7,6 +18,7 @@ interface NotificationsModalProps {
   notifications: AppNotification[];
   onMarkRead: (notifId?: string) => Promise<void>;
   onOpenRoom: (roomId: string) => void;
+  onSelectNotification?: (notification: AppNotification) => void;
 }
 
 export function NotificationsModal({
@@ -15,15 +27,24 @@ export function NotificationsModal({
   notifications,
   onMarkRead,
   onOpenRoom,
+  onSelectNotification,
 }: NotificationsModalProps) {
   if (!isOpen) return null;
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
-  const renderIcon = (type: AppNotification['type']) => {
-    switch (type) {
+  const renderIcon = (n: AppNotification) => {
+    if (n.postId || n.commentId) {
+      return <MessageCircle className="h-4 w-4 text-amber-300" aria-hidden="true" />;
+    }
+    if (n.matchId || n.targetTab === 'voting') {
+      return <Trophy className="h-4 w-4 text-amber-300" aria-hidden="true" />;
+    }
+    switch (n.type) {
       case 'gift':
         return <Gift className="h-4 w-4 text-amber-300" aria-hidden="true" />;
+      case 'message':
+        return <MessageCircle className="h-4 w-4 text-sky-300" aria-hidden="true" />;
       case 'mic_accepted':
         return <Mic className="h-4 w-4 text-emerald-300" aria-hidden="true" />;
       case 'moderator_assigned':
@@ -34,6 +55,17 @@ export function NotificationsModal({
       default:
         return <Sparkles className="h-4 w-4 text-violet-300" aria-hidden="true" />;
     }
+  };
+
+  const getActionHint = (n: AppNotification): string | null => {
+    if (n.commentId || n.postId) return 'اضغط للانتقال إلى التعليق ←';
+    if (n.storyId && n.targetTab === 'friends' && n.fromUid) return 'اضغط لفتح الدردشة ←';
+    if (n.storyId) return 'اضغط لعرض القصص ←';
+    if (n.roomId) return 'اضغط للدخول إلى الغرفة ←';
+    if (n.type === 'message' && n.fromUid) return 'اضغط لفتح الدردشة ←';
+    if (n.targetTab === 'voting' || n.matchId) return 'اضغط لعرض المباريات ←';
+    if (n.targetTab === 'games' || n.gameId) return 'اضغط لفتح الألعاب ←';
+    return null;
   };
 
   return (
@@ -87,40 +119,48 @@ export function NotificationsModal({
               لا توجد إشعارات جديدة حالياً.
             </p>
           ) : (
-            notifications.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => {
-                  if (!n.isRead) void onMarkRead(n.id);
-                  if (n.roomId) {
-                    onClose();
-                    onOpenRoom(n.roomId);
-                  }
-                }}
-                className={`flex w-full items-start gap-3 rounded-2xl border p-3 text-right transition-colors ${
-                  n.isRead
-                    ? 'border-white/10 bg-[#141028] text-slate-300'
-                    : 'border-amber-300/40 bg-gradient-to-l from-amber-500/14 via-violet-500/10 to-[#181334] text-white'
-                }`}
-              >
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0A0817] border border-white/10">
-                  {renderIcon(n.type)}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-xs font-bold">{n.title}</p>
-                    {!n.isRead && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />}
+            notifications.map((n) => {
+              const hint = getActionHint(n);
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => {
+                    if (!n.isRead) void onMarkRead(n.id);
+                    if (onSelectNotification) {
+                      onClose();
+                      onSelectNotification(n);
+                      return;
+                    }
+                    if (n.roomId) {
+                      onClose();
+                      onOpenRoom(n.roomId);
+                    }
+                  }}
+                  className={`flex w-full items-start gap-3 rounded-2xl border p-3 text-right transition-colors ${
+                    n.isRead
+                      ? 'border-white/10 bg-[#141028] text-slate-300'
+                      : 'border-amber-300/40 bg-gradient-to-l from-amber-500/14 via-violet-500/10 to-[#181334] text-white'
+                  }`}
+                >
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0A0817] border border-white/10">
+                    {renderIcon(n)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-xs font-bold">{n.title}</p>
+                      {!n.isRead && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300">{n.body}</p>
+                    {hint && (
+                      <span className="mt-1.5 inline-block text-[10px] font-bold text-amber-300">
+                        {hint}
+                      </span>
+                    )}
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-300">{n.body}</p>
-                  {n.roomId && (
-                    <span className="mt-1.5 inline-block text-[10px] font-bold text-amber-300">
-                      اضغط للدخول إلى الغرفة ←
-                    </span>
-                  )}
-                </div>
-              </button>
-            ))
+                </button>
+              );
+            })
           )}
         </div>
       </div>
