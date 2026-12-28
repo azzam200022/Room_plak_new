@@ -1382,6 +1382,7 @@ export function claimAchievementApi(
   snapshot: import('../types').ProgressionSnapshot;
   rewardCoins: number;
   rewardXp: number;
+  rewardCurrency?: CurrencyType;
 }> {
   return apiFetch('/api/progress/achievements/claim', uid, {
     method: 'POST',
@@ -1741,5 +1742,47 @@ export function updateAdminVipPackageApi(
     method: 'POST',
     headers: { 'x-admin-token': adminToken },
     body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAdminAchievementsApi(
+  uid: string,
+  adminToken: string
+): Promise<{ ok: true; items: import('../types').AchievementConfigItem[] }> {
+  return apiFetch('/api/admin/achievements', uid, {
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function updateAdminAchievementApi(
+  uid: string,
+  adminToken: string,
+  payload: {
+    id: string;
+    baseRewardCoins: number;
+    stageBonusCoins: number;
+    maxRewardCoins: number;
+    baseRewardXp: number;
+    stageBonusXp: number;
+    maxRewardXp: number;
+    rewardCurrency: CurrencyType;
+  }
+): Promise<{ ok: true; items: import('../types').AchievementConfigItem[] }> {
+  return apiFetch('/api/admin/achievements', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function resetAdminAchievementApi(
+  uid: string,
+  adminToken: string,
+  id: string
+): Promise<{ ok: true; items: import('../types').AchievementConfigItem[] }> {
+  return apiFetch('/api/admin/achievements/reset', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify({ id }),
   });
 }

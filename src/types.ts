@@ -935,6 +935,37 @@ export interface DailyTaskStatus {
   claimed: boolean;
 }
 
+export interface AchievementRewardOverride {
+  baseRewardCoins: number;
+  stageBonusCoins: number;
+  maxRewardCoins: number;
+  baseRewardXp: number;
+  stageBonusXp: number;
+  maxRewardXp: number;
+  rewardCurrency: CurrencyType;
+}
+
+export interface AchievementConfigItem {
+  id: string;
+  title: string;
+  metric: string;
+  baseTarget: number;
+  maxTarget?: number;
+  progressionMode: 'multiply' | 'add';
+  stepValue: number;
+  baseRewardCoins: number;
+  stageBonusCoins: number;
+  maxRewardCoins: number;
+  baseRewardXp: number;
+  stageBonusXp: number;
+  maxRewardXp: number;
+  rewardCurrency: CurrencyType;
+  previewStage1Coins: number;
+  previewStage20Coins: number;
+  previewMaxStageLabel: string;
+  isCustomized: boolean;
+}
+
 export interface AchievementStatus {
   id: string;
   title: string;
@@ -947,6 +978,8 @@ export interface AchievementStatus {
   nextTarget?: number;
   rewardCoins: number;
   rewardXp: number;
+  rewardCurrency?: CurrencyType;
+  maxReached?: boolean;
   completed: boolean;
   claimed: boolean;
 }
@@ -1201,6 +1234,7 @@ export interface RoomLeagueConfig {
   roundNumber: number;
   prizesGems: [number, number, number];
   roundStartedAt: number;
+  roundEndsAt?: number;
   updatedAt: number;
 }
 

@@ -7,6 +7,7 @@ import {
   Coins,
   Crown,
   Gamepad2,
+  Gem,
   Gift,
   Heart,
   Loader2,
@@ -161,8 +162,9 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
       setSnapshot(res.snapshot);
       onSnapshotUpdated?.(res.snapshot);
       onUserUpdated?.(res.user);
+      const currLabel = res.rewardCurrency === 'gems' ? 'جوهرة' : 'ذهب';
       onNotify?.(
-        `مبروك! حصلت على +${res.rewardCoins.toLocaleString('en-US')} ذهب و +${res.rewardXp} خبرة — تقدّمت للمرحلة التالية!`
+        `مبروك! حصلت على +${res.rewardCoins.toLocaleString('en-US')} ${currLabel} و +${res.rewardXp} خبرة!`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر استلام مكافأة الإنجاز.');
@@ -427,16 +429,25 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
                     </div>
                     <div className="mt-2.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 text-[11px] font-extrabold">
-                        <span className="inline-flex items-center gap-1 text-amber-300">
-                          <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-                          +{ach.rewardCoins.toLocaleString('en-US')}
+                        <span
+                          className={`inline-flex items-center gap-1 tabular-nums ${
+                            ach.rewardCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {ach.rewardCurrency === 'gems' ? (
+                            <Gem className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          +{ach.rewardCoins.toLocaleString('en-US')}{' '}
+                          {ach.rewardCurrency === 'gems' ? 'جوهرة' : 'ذهب'}
                         </span>
-                        <span className="text-fuchsia-300">+{ach.rewardXp} XP</span>
+                        <span className="text-fuchsia-300 tabular-nums">+{ach.rewardXp} XP</span>
                       </div>
-                      {ach.claimed ? (
+                      {ach.claimed || ach.maxReached ? (
                         <span className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 text-[11px] font-black text-emerald-300">
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          مكتمل
+                          {ach.maxReached ? 'الحد الأقصى' : 'مكتمل'}
                         </span>
                       ) : ach.completed ? (
                         <button

@@ -33,11 +33,37 @@ export function NotificationsModal({
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
+  const isLegacyFeedInteraction = (n: AppNotification) =>
+    Boolean(n.title && /^(علّق|علق|أُعجب|اعجب)/.test(n.title.trim())) &&
+    !n.title.includes('قصتك');
+
+  const isMatchVotingNotif = (n: AppNotification) =>
+    Boolean(n.matchId || n.targetTab === 'voting' || (n.title && n.title.includes('المباراة')));
+
+  const isFriendNotif = (n: AppNotification) =>
+    Boolean(
+      n.type === 'friend_joined' ||
+        (n.title && (n.title.includes('صداقة') || n.title.includes('الصداقة')))
+    );
+
+  const isDirectMessageNotif = (n: AppNotification) =>
+    n.type === 'message' &&
+    Boolean(n.fromUid) &&
+    !n.postId &&
+    !n.commentId &&
+    !n.roomId &&
+    !n.matchId &&
+    n.targetTab !== 'feed' &&
+    n.targetTab !== 'voting' &&
+    n.targetTab !== 'games' &&
+    !isLegacyFeedInteraction(n) &&
+    !(n.storyId && n.title && n.title.includes('أُعجب'));
+
   const renderIcon = (n: AppNotification) => {
-    if (n.postId || n.commentId) {
+    if (n.postId || n.commentId || isLegacyFeedInteraction(n)) {
       return <MessageCircle className="h-4 w-4 text-amber-300" aria-hidden="true" />;
     }
-    if (n.matchId || n.targetTab === 'voting') {
+    if (isMatchVotingNotif(n)) {
       return <Trophy className="h-4 w-4 text-amber-300" aria-hidden="true" />;
     }
     switch (n.type) {
@@ -58,13 +84,18 @@ export function NotificationsModal({
   };
 
   const getActionHint = (n: AppNotification): string | null => {
-    if (n.commentId || n.postId) return 'اضغط للانتقال إلى التعليق ←';
-    if (n.storyId && n.targetTab === 'friends' && n.fromUid) return 'اضغط لفتح الدردشة ←';
-    if (n.storyId) return 'اضغط لعرض القصص ←';
+    if (n.commentId) return 'اضغط للانتقال إلى التعليق ←';
+    if (n.postId && n.type === 'gift') return 'اضغط لعرض المنشور ←';
+    if (n.postId) return 'اضغط لعرض المنشور/الفيديو ←';
+    if (isLegacyFeedInteraction(n)) return 'اضغط لعرض اللحظات ←';
+    if (n.storyId && n.title && n.title.includes('أُعجب')) return 'اضغط لعرض القصة ←';
+    if (n.storyId) return 'اضغط لفتح تعليق القصة في الدردشة ←';
     if (n.roomId) return 'اضغط للدخول إلى الغرفة ←';
-    if (n.type === 'message' && n.fromUid) return 'اضغط لفتح الدردشة ←';
-    if (n.targetTab === 'voting' || n.matchId) return 'اضغط لعرض المباريات ←';
+    if (isMatchVotingNotif(n)) return 'اضغط لعرض مباريات التصويت ←';
+    if (isFriendNotif(n)) return 'اضغط لفتح قسم الأصدقاء ←';
+    if (isDirectMessageNotif(n)) return 'اضغط لفتح الدردشة ←';
     if (n.targetTab === 'games' || n.gameId) return 'اضغط لفتح الألعاب ←';
+    if (n.type === 'gift') return 'اضغط لعرض الهدايا في ملفك ←';
     return null;
   };
 

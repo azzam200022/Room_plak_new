@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import type {
+  AchievementConfigItem,
+  AchievementRewardOverride,
   AchievementStatus,
   AdminAgentsOverview,
   AgentLedgerEntry,
@@ -107,12 +109,13 @@ import {
   getRoomLevelDef,
   getRoomSeatLimitError,
 } from '../src/utils/roomLevels.ts';
-import { calculateUserLevelFromXp, getXpForUserLevel } from '../src/utils/userLevels.ts';
+import { MAX_USER_LEVEL, calculateUserLevelFromXp, getXpForUserLevel } from '../src/utils/userLevels.ts';
 import {
   ACHIEVEMENTS_CATALOG,
   DAILY_TASKS_CATALOG,
   getUtcDayKey,
   resolveAchievementStage,
+  type AchievementDefinition,
   type ProgressMetricKey,
 } from '../src/utils/progressionRegistry.ts';
 import { sanitizeReplyTarget } from '../src/utils/chatMessageHelpers.ts';
@@ -249,6 +252,7 @@ export interface PersistedStore {
   feedStories?: FeedStory[];
   savedPostIdsByUser?: Record<string, string[]>;
   userProgressByUser?: Record<string, UserProgressState>;
+  achievementOverrides?: Record<string, AchievementRewardOverride>;
   agentsById?: Record<string, AgentProfile>;
   gemCodesById?: Record<string, GemRechargeCode>;
   agentLedgerByAgentId?: Record<string, AgentLedgerEntry[]>;
@@ -555,6 +559,10 @@ class SawtnaStore {
         ? parsed.savedPostIdsByUser
         : {};
     parsed.userProgressByUser = parsed.userProgressByUser ?? {};
+    parsed.achievementOverrides =
+      parsed.achievementOverrides && typeof parsed.achievementOverrides === 'object'
+        ? parsed.achievementOverrides
+        : {};
     parsed.agentsById =
       parsed.agentsById && typeof parsed.agentsById === 'object' ? parsed.agentsById : {};
     parsed.gemCodesById =
@@ -564,8 +572,9 @@ class SawtnaStore {
         ? parsed.agentLedgerByAgentId
         : {};
     for (const u of Object.values(parsed.users)) {
+      u.level = Math.min(MAX_USER_LEVEL, Math.max(1, Math.floor(Number(u.level) || 1)));
       if (typeof u.userXp !== 'number' || !Number.isFinite(u.userXp)) {
-        u.userXp = getXpForUserLevel(Math.max(1, u.level || 1));
+        u.userXp = getXpForUserLevel(u.level);
       }
       u.gems = Math.max(0, Math.floor(Number(u.gems) || 0));
     }
@@ -644,15 +653,23 @@ class SawtnaStore {
       };
     });
 
+    const nowTs = Date.now();
     const defaultLeagueConfig: RoomLeagueConfig = {
       title: 'دوري الغرف الملكي',
       roundNumber: 1,
       prizesGems: [5000, 3000, 1500],
-      roundStartedAt: Date.now(),
-      updatedAt: Date.now(),
+      roundStartedAt: nowTs,
+      roundEndsAt: this.getNextFridayMidnightMs(nowTs),
+      updatedAt: nowTs,
     };
     const rawCfg = parsed.roomLeagueConfig;
     const rawPrizes = Array.isArray(rawCfg?.prizesGems) ? rawCfg.prizesGems : defaultLeagueConfig.prizesGems;
+    const safeStartedAt =
+      typeof rawCfg?.roundStartedAt === 'number' && rawCfg.roundStartedAt > 0 ? rawCfg.roundStartedAt : nowTs;
+    const safeEndsAt =
+      typeof rawCfg?.roundEndsAt === 'number' && rawCfg.roundEndsAt > 0
+        ? rawCfg.roundEndsAt
+        : this.getNextFridayMidnightMs(nowTs);
     parsed.roomLeagueConfig = {
       title: typeof rawCfg?.title === 'string' && rawCfg.title.trim() ? rawCfg.title.trim().slice(0, 60) : defaultLeagueConfig.title,
       roundNumber: typeof rawCfg?.roundNumber === 'number' && rawCfg.roundNumber >= 1 ? Math.floor(rawCfg.roundNumber) : 1,
@@ -661,8 +678,9 @@ class SawtnaStore {
         Math.max(0, Math.floor(Number(rawPrizes[1]) || 0)),
         Math.max(0, Math.floor(Number(rawPrizes[2]) || 0)),
       ],
-      roundStartedAt: typeof rawCfg?.roundStartedAt === 'number' && rawCfg.roundStartedAt > 0 ? rawCfg.roundStartedAt : Date.now(),
-      updatedAt: typeof rawCfg?.updatedAt === 'number' && rawCfg.updatedAt > 0 ? rawCfg.updatedAt : Date.now(),
+      roundStartedAt: safeStartedAt,
+      roundEndsAt: safeEndsAt,
+      updatedAt: typeof rawCfg?.updatedAt === 'number' && rawCfg.updatedAt > 0 ? rawCfg.updatedAt : nowTs,
     };
     parsed.roomLeaguePointsByRoom =
       parsed.roomLeaguePointsByRoom && typeof parsed.roomLeaguePointsByRoom === 'object'
@@ -1014,13 +1032,20 @@ class SawtnaStore {
     const linkedAgent = this.findAgentByUid(user.uid);
     const isAgent = Boolean(linkedAgent && linkedAgent.isActive);
     const agentId = linkedAgent?.id;
+    const clampedLevel = Math.min(MAX_USER_LEVEL, Math.max(1, Math.floor(Number(user.level) || 1)));
+    user.level = clampedLevel;
+    const normalizedXp =
+      typeof user.userXp === 'number' && Number.isFinite(user.userXp)
+        ? Math.max(0, user.userXp)
+        : getXpForUserLevel(clampedLevel);
     if (!isOwner) {
       return {
         ...user,
+        level: clampedLevel,
         gems,
         isAgent,
         agentId,
-        userXp: typeof user.userXp === 'number' ? user.userXp : getXpForUserLevel(Math.max(1, user.level || 1)),
+        userXp: normalizedXp,
         equippedAvatarFrame: effectiveFrame,
         isPrimaryOwner: false,
         hasUnlimitedCoins: false,
@@ -1031,10 +1056,11 @@ class SawtnaStore {
     }
     return {
       ...user,
+      level: clampedLevel,
       gems,
       isAgent,
       agentId,
-      userXp: typeof user.userXp === 'number' ? user.userXp : getXpForUserLevel(Math.max(1, user.level || 1)),
+      userXp: normalizedXp,
       equippedAvatarFrame: effectiveFrame,
       isAdmin: true,
       allowFriendRoomFollow,
@@ -1426,18 +1452,180 @@ class SawtnaStore {
     return progress;
   }
 
+  private clampUserLevel(rawLevel: unknown): number {
+    return Math.min(MAX_USER_LEVEL, Math.max(1, Math.floor(Number(rawLevel) || 1)));
+  }
+
+  private resolveLiveAchievementDef(def: AchievementDefinition): AchievementDefinition {
+    const ov = this.data.achievementOverrides?.[def.id];
+    if (!ov) return def;
+    const baseRewardCoins = Math.min(
+      1_000_000,
+      Math.max(0, Math.floor(Number.isFinite(ov.baseRewardCoins) ? ov.baseRewardCoins : def.baseRewardCoins))
+    );
+    const stageBonusCoins = Math.min(
+      1_000_000,
+      Math.max(0, Math.floor(Number.isFinite(ov.stageBonusCoins) ? ov.stageBonusCoins : (def.stageBonusCoins ?? 0)))
+    );
+    const maxRewardCoins = Math.min(
+      1_000_000,
+      Math.max(baseRewardCoins, Math.floor(Number.isFinite(ov.maxRewardCoins) ? ov.maxRewardCoins : (def.maxRewardCoins ?? baseRewardCoins)))
+    );
+    const baseRewardXp = Math.min(
+      100_000,
+      Math.max(0, Math.floor(Number.isFinite(ov.baseRewardXp) ? ov.baseRewardXp : def.baseRewardXp))
+    );
+    const stageBonusXp = Math.min(
+      100_000,
+      Math.max(0, Math.floor(Number.isFinite(ov.stageBonusXp) ? ov.stageBonusXp : (def.stageBonusXp ?? 0)))
+    );
+    const maxRewardXp = Math.min(
+      100_000,
+      Math.max(baseRewardXp, Math.floor(Number.isFinite(ov.maxRewardXp) ? ov.maxRewardXp : (def.maxRewardXp ?? baseRewardXp)))
+    );
+    const rewardCurrency: CurrencyType = ov.rewardCurrency === 'gems' ? 'gems' : 'coins';
+    return {
+      ...def,
+      baseRewardCoins,
+      stageBonusCoins,
+      maxRewardCoins,
+      baseRewardXp,
+      stageBonusXp,
+      maxRewardXp,
+      rewardCurrency,
+    };
+  }
+
+  getAdminAchievementConfigs(): AchievementConfigItem[] {
+    const overrides = this.data.achievementOverrides ?? {};
+    return ACHIEVEMENTS_CATALOG.map((baseDef) => {
+      const liveDef = this.resolveLiveAchievementDef(baseDef);
+      const s1 = resolveAchievementStage(liveDef, 1);
+      const maxStage =
+        typeof liveDef.maxTarget === 'number' && liveDef.progressionMode === 'add' && liveDef.stepValue > 0
+          ? Math.max(1, Math.floor((liveDef.maxTarget - liveDef.baseTarget) / liveDef.stepValue) + 1)
+          : 20;
+      const sMax = resolveAchievementStage(liveDef, maxStage);
+      return {
+        id: liveDef.id,
+        title: liveDef.title,
+        metric: liveDef.metric,
+        baseTarget: liveDef.baseTarget,
+        maxTarget: liveDef.maxTarget,
+        progressionMode: liveDef.progressionMode,
+        stepValue: liveDef.stepValue,
+        baseRewardCoins: liveDef.baseRewardCoins,
+        stageBonusCoins: liveDef.stageBonusCoins ?? 0,
+        maxRewardCoins: liveDef.maxRewardCoins ?? liveDef.baseRewardCoins,
+        baseRewardXp: liveDef.baseRewardXp,
+        stageBonusXp: liveDef.stageBonusXp ?? 0,
+        maxRewardXp: liveDef.maxRewardXp ?? liveDef.baseRewardXp,
+        rewardCurrency: liveDef.rewardCurrency ?? 'coins',
+        previewStage1Coins: s1.rewardCoins,
+        previewStage20Coins: sMax.rewardCoins,
+        previewMaxStageLabel:
+          typeof liveDef.maxTarget === 'number'
+            ? `المرحلة ${maxStage} (مستوى ${liveDef.maxTarget})`
+            : `المرحلة ${maxStage}`,
+        isCustomized: Boolean(overrides[baseDef.id]),
+      };
+    });
+  }
+
+  updateAdminAchievementConfig(
+    actorUid: string,
+    payload: {
+      id: string;
+      baseRewardCoins: number;
+      stageBonusCoins?: number;
+      maxRewardCoins?: number;
+      baseRewardXp: number;
+      stageBonusXp?: number;
+      maxRewardXp?: number;
+      rewardCurrency?: CurrencyType;
+    }
+  ): { ok: boolean; items?: AchievementConfigItem[]; error?: string } {
+    const def = ACHIEVEMENTS_CATALOG.find((a) => a.id === payload.id);
+    if (!def) return { ok: false, error: 'الإنجاز غير موجود.' };
+
+    const rawBaseCoins = Number(payload.baseRewardCoins);
+    const rawStepCoins = payload.stageBonusCoins !== undefined ? Number(payload.stageBonusCoins) : (def.stageBonusCoins ?? 0);
+    const rawMaxCoins = payload.maxRewardCoins !== undefined ? Number(payload.maxRewardCoins) : (def.maxRewardCoins ?? Math.max(0, rawBaseCoins));
+    const rawBaseXp = Number(payload.baseRewardXp);
+    const rawStepXp = payload.stageBonusXp !== undefined ? Number(payload.stageBonusXp) : (def.stageBonusXp ?? 0);
+    const rawMaxXp = payload.maxRewardXp !== undefined ? Number(payload.maxRewardXp) : (def.maxRewardXp ?? Math.max(0, rawBaseXp));
+
+    if (
+      !Number.isFinite(rawBaseCoins) || rawBaseCoins < 0 || rawBaseCoins > 1_000_000 ||
+      !Number.isFinite(rawStepCoins) || rawStepCoins < 0 || rawStepCoins > 1_000_000 ||
+      !Number.isFinite(rawMaxCoins) || rawMaxCoins < 0 || rawMaxCoins > 1_000_000 ||
+      !Number.isFinite(rawBaseXp) || rawBaseXp < 0 || rawBaseXp > 100_000 ||
+      !Number.isFinite(rawStepXp) || rawStepXp < 0 || rawStepXp > 100_000 ||
+      !Number.isFinite(rawMaxXp) || rawMaxXp < 0 || rawMaxXp > 100_000
+    ) {
+      return { ok: false, error: 'القيم المدخلة خارج النطاق المسموح.' };
+    }
+
+    const baseRewardCoins = Math.floor(rawBaseCoins);
+    const stageBonusCoins = Math.floor(rawStepCoins);
+    const maxRewardCoins = Math.max(baseRewardCoins, Math.floor(rawMaxCoins));
+    const baseRewardXp = Math.floor(rawBaseXp);
+    const stageBonusXp = Math.floor(rawStepXp);
+    const maxRewardXp = Math.max(baseRewardXp, Math.floor(rawMaxXp));
+    const rewardCurrency: CurrencyType = payload.rewardCurrency === 'gems' ? 'gems' : 'coins';
+
+    if (!this.data.achievementOverrides) this.data.achievementOverrides = {};
+    this.data.achievementOverrides[def.id] = {
+      baseRewardCoins,
+      stageBonusCoins,
+      maxRewardCoins,
+      baseRewardXp,
+      stageBonusXp,
+      maxRewardXp,
+      rewardCurrency,
+    };
+
+    const currLabel = rewardCurrency === 'gems' ? 'جوهرة' : 'ذهب';
+    this.pushAudit(
+      actorUid,
+      'تعديل مكافأة إنجاز',
+      `${def.title}: أساسي ${baseRewardCoins} ${currLabel} · زيادة ${stageBonusCoins} · سقف ${maxRewardCoins} · XP ${baseRewardXp}`
+    );
+    this.persistNow();
+    return { ok: true, items: this.getAdminAchievementConfigs() };
+  }
+
+  resetAdminAchievementConfig(
+    actorUid: string,
+    id: string
+  ): { ok: boolean; items?: AchievementConfigItem[]; error?: string } {
+    const def = ACHIEVEMENTS_CATALOG.find((a) => a.id === id);
+    if (!def) return { ok: false, error: 'الإنجاز غير موجود.' };
+    if (this.data.achievementOverrides && this.data.achievementOverrides[id]) {
+      delete this.data.achievementOverrides[id];
+      this.pushAudit(actorUid, 'إعادة ضبط مكافأة إنجاز', def.title);
+      this.persistNow();
+    }
+    return { ok: true, items: this.getAdminAchievementConfigs() };
+  }
+
   private awardUserXp(uid: string, deltaXp: number): number {
     const user = this.data.users[uid];
-    if (!user || !Number.isFinite(deltaXp) || deltaXp <= 0) return user?.level ?? 1;
+    if (!user) return 1;
+    const clampedCurrent = this.clampUserLevel(user.level);
+    if (!Number.isFinite(deltaXp) || deltaXp <= 0) {
+      user.level = clampedCurrent;
+      return clampedCurrent;
+    }
     const baseXp =
       typeof user.userXp === 'number' && Number.isFinite(user.userXp)
-        ? user.userXp
-        : getXpForUserLevel(Math.max(1, user.level || 1));
+        ? Math.max(0, user.userXp)
+        : getXpForUserLevel(clampedCurrent);
     const nextXp = Math.max(0, Math.floor(baseXp + Math.floor(deltaXp)));
     const info = calculateUserLevelFromXp(nextXp);
     user.userXp = nextXp;
-    // Never retroactively drop an existing user's level
-    user.level = Math.max(user.level || 1, info.level);
+    // Never retroactively drop an existing user's level, and never exceed MAX_USER_LEVEL (100) even for admin
+    user.level = Math.min(MAX_USER_LEVEL, Math.max(clampedCurrent, info.level));
     return user.level;
   }
 
@@ -1465,12 +1653,14 @@ class SawtnaStore {
       this.scheduleSave();
     }
 
+    const clampedCurrentLevel = this.clampUserLevel(user.level);
+    user.level = clampedCurrentLevel;
     const effectiveXp =
       typeof user.userXp === 'number' && Number.isFinite(user.userXp)
-        ? user.userXp
-        : getXpForUserLevel(Math.max(1, user.level || 1));
+        ? Math.max(0, user.userXp)
+        : getXpForUserLevel(clampedCurrentLevel);
     const levelInfo = calculateUserLevelFromXp(effectiveXp);
-    const displayLevel = Math.max(user.level || 1, levelInfo.level);
+    const displayLevel = Math.min(MAX_USER_LEVEL, Math.max(clampedCurrentLevel, levelInfo.level));
 
     const dailyTasks: DailyTaskStatus[] = DAILY_TASKS_CATALOG.map((def) => {
       const current = Math.min(def.target, Math.max(0, progress.dailyCounts[def.metric] ?? 0));
@@ -1490,7 +1680,8 @@ class SawtnaStore {
       };
     });
 
-    const achievements: AchievementStatus[] = ACHIEVEMENTS_CATALOG.map((def) => {
+    const achievements: AchievementStatus[] = ACHIEVEMENTS_CATALOG.map((baseDef) => {
+      const def = this.resolveLiveAchievementDef(baseDef);
       let rawVal = 0;
       if (def.metric === 'gift_coins') {
         rawVal = Math.max(0, Math.floor(user.totalGiftsSent || 0));
@@ -1504,22 +1695,27 @@ class SawtnaStore {
         Math.floor(progress.achievementTiersClaimed?.[def.id] ?? 0)
       );
       const currentStage = resolveAchievementStage(def, claimedStageCount + 1);
+      const isMaxClaimed = currentStage.maxReached;
       const current = Math.min(currentStage.target, rawVal);
-      const completed = rawVal >= currentStage.target;
+      const completed = isMaxClaimed ? true : rawVal >= currentStage.target;
       return {
         id: def.id,
         title: def.title,
-        description: currentStage.description,
+        description: isMaxClaimed
+          ? `أنجزت جميع المراحل ووصلت للحد الأقصى (${currentStage.target.toLocaleString('en-US')})!`
+          : currentStage.description,
         icon: def.icon,
         tier: currentStage.tier,
         current,
         target: currentStage.target,
-        stage: currentStage.stage,
+        stage: isMaxClaimed ? Math.max(1, claimedStageCount) : currentStage.stage,
         nextTarget: currentStage.nextTarget,
         rewardCoins: currentStage.rewardCoins,
         rewardXp: currentStage.rewardXp,
+        rewardCurrency: currentStage.rewardCurrency,
+        maxReached: isMaxClaimed,
         completed,
-        claimed: false,
+        claimed: isMaxClaimed,
       };
     });
 
@@ -1585,23 +1781,37 @@ class SawtnaStore {
   claimAchievementReward(
     uid: string,
     achievementId: string
-  ): { ok: boolean; user?: UserProfile; snapshot?: ProgressionSnapshot; rewardCoins?: number; rewardXp?: number; error?: string } {
+  ): {
+    ok: boolean;
+    user?: UserProfile;
+    snapshot?: ProgressionSnapshot;
+    rewardCoins?: number;
+    rewardXp?: number;
+    rewardCurrency?: CurrencyType;
+    error?: string;
+  } {
     const user = this.data.users[uid];
     if (!user || user.isBanned) return { ok: false, error: 'الحساب غير مصرح له.' };
-    const def = ACHIEVEMENTS_CATALOG.find((a) => a.id === achievementId);
-    if (!def) return { ok: false, error: 'الإنجاز غير موجود.' };
+    const baseDef = ACHIEVEMENTS_CATALOG.find((a) => a.id === achievementId);
+    if (!baseDef) return { ok: false, error: 'الإنجاز غير موجود.' };
+    const def = this.resolveLiveAchievementDef(baseDef);
     const progress = this.ensureUserProgress(uid);
     const claimedStageCount = Math.max(
       0,
       Math.floor(progress.achievementTiersClaimed?.[def.id] ?? 0)
     );
     const currentStage = resolveAchievementStage(def, claimedStageCount + 1);
+    if (currentStage.maxReached) {
+      return { ok: false, error: 'لقد وصلت إلى الحد الأقصى لهذا الإنجاز واستلمت جميع مراحله.' };
+    }
 
+    const clampedLevel = this.clampUserLevel(user.level);
+    user.level = clampedLevel;
     let rawVal = 0;
     if (def.metric === 'gift_coins') {
       rawVal = Math.max(0, Math.floor(user.totalGiftsSent || 0));
     } else if (def.metric === 'user_level') {
-      rawVal = Math.max(1, user.level || 1);
+      rawVal = clampedLevel;
     } else {
       rawVal = Math.max(0, progress.totals[def.metric] ?? 0);
     }
@@ -1615,23 +1825,39 @@ class SawtnaStore {
     if (!progress.achievementsClaimedIds.includes(legacyKey)) {
       progress.achievementsClaimedIds.push(legacyKey);
     }
-    if (!this.isPrimaryAdmin(uid) && !user.hasUnlimitedCoins) {
-      user.coins = Math.max(0, Math.floor((Number(user.coins) || 0) + currentStage.rewardCoins));
+
+    const currency = currentStage.rewardCurrency;
+    const rewardAmount = Math.max(0, Math.floor(currentStage.rewardCoins));
+    if (currency === 'gems') {
+      user.gems = Math.max(0, Math.floor((Number(user.gems) || 0) + rewardAmount));
+      this.appendWalletTx(uid, {
+        currency: 'gems',
+        kind: 'daily_reward',
+        title: `مكافأة لقب: ${def.title} (المرحلة ${currentStage.stage})`,
+        amount: rewardAmount,
+        balanceAfter: user.gems,
+      });
+    } else {
+      if (!this.isPrimaryAdmin(uid) && !user.hasUnlimitedCoins) {
+        user.coins = Math.max(0, Math.floor((Number(user.coins) || 0) + rewardAmount));
+      }
+      this.appendWalletTx(uid, {
+        currency: 'coins',
+        kind: 'daily_reward',
+        title: `مكافأة لقب: ${def.title} (المرحلة ${currentStage.stage})`,
+        amount: rewardAmount,
+        balanceAfter: user.coins,
+      });
     }
     this.awardUserXp(uid, currentStage.rewardXp);
-    this.appendWalletTx(uid, {
-      kind: 'daily_reward',
-      title: `مكافأة لقب: ${def.title} (المرحلة ${currentStage.stage})`,
-      amount: currentStage.rewardCoins,
-      balanceAfter: user.coins,
-    });
     this.persistNow();
     return {
       ok: true,
       user: this.decorateUser(user),
       snapshot: this.getProgressionSnapshot(uid) || undefined,
-      rewardCoins: currentStage.rewardCoins,
+      rewardCoins: rewardAmount,
       rewardXp: currentStage.rewardXp,
+      rewardCurrency: currency,
     };
   }
 
@@ -4614,6 +4840,7 @@ class SawtnaStore {
       body: `أرسل لك ${reqUser.displayName} طلب صداقة على صَوتنا`,
       fromUid: reqUser.uid,
       fromName: reqUser.displayName,
+      targetTab: 'friends',
     });
     this.scheduleSave();
     return { ok: true, friendship: fr, notification: notif };
@@ -4635,6 +4862,7 @@ class SawtnaStore {
         body: `وافق ${fr.recipientName} على صداقتكما`,
         fromUid: fr.recipientId,
         fromName: fr.recipientName,
+        targetTab: 'friends',
       });
     }
     this.scheduleSave();
@@ -8283,7 +8511,7 @@ class SawtnaStore {
   toggleFeedPostLike(
     uid: string,
     postId: string
-  ): { ok: boolean; post?: FeedPost; error?: string } {
+  ): { ok: boolean; post?: FeedPost; notification?: AppNotification; error?: string } {
     const user = this.data.users[uid];
     if (!user || user.isBanned) return { ok: false, error: 'غير مصرح لك بالتفاعل.' };
     const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
@@ -8293,15 +8521,33 @@ class SawtnaStore {
       return { ok: false, error: 'ليس لديك صلاحية التفاعل مع هذا المنشور.' };
     }
     const likes = Array.isArray(target.likeUids) ? target.likeUids : [];
+    let notification: AppNotification | undefined;
     if (likes.includes(uid)) {
       target.likeUids = likes.filter((id) => id !== uid);
     } else {
       target.likeUids = [...likes, uid];
+      if (target.authorUid !== uid && this.data.users[target.authorUid]) {
+        const mediaLabel =
+          target.mediaKind === 'reel'
+            ? 'الريلز'
+            : target.mediaKind === 'video'
+              ? 'الفيديو'
+              : 'منشورك';
+        notification = this.pushNotification(target.authorUid, {
+          type: 'system',
+          title: `أُعجب ${user.displayName} بـ${mediaLabel}`,
+          body: target.caption ? `«${target.caption.slice(0, 70)}»` : `تفاعل بإعجاب مع ${mediaLabel}`,
+          fromUid: uid,
+          fromName: user.displayName,
+          postId: target.id,
+          targetTab: 'feed',
+        });
+      }
       this.recordUserActivity(uid, 'feed_interact', 1);
       this.awardUserXp(uid, 4);
     }
     this.persistNow();
-    return { ok: true, post: this.enrichFeedPost(target, uid) };
+    return { ok: true, post: this.enrichFeedPost(target, uid), notification };
   }
 
   addFeedComment(
@@ -8331,9 +8577,15 @@ class SawtnaStore {
     target.comments = [...comments, comment].slice(-200);
     let notification: AppNotification | undefined;
     if (target.authorUid !== uid && this.data.users[target.authorUid]) {
+      const mediaLabel =
+        target.mediaKind === 'reel'
+          ? 'الريلز الخاص بك'
+          : target.mediaKind === 'video'
+            ? 'الفيديو الخاص بك'
+            : 'منشورك';
       notification = this.pushNotification(target.authorUid, {
-        type: 'message',
-        title: `علّق ${user.displayName} على منشورك`,
+        type: 'system',
+        title: `علّق ${user.displayName} على ${mediaLabel}`,
         body: text.slice(0, 90),
         fromUid: uid,
         fromName: user.displayName,
@@ -8425,7 +8677,7 @@ class SawtnaStore {
       target.likeUids = [...likes, uid];
       if (target.authorUid !== uid && this.data.users[target.authorUid]) {
         notification = this.pushNotification(target.authorUid, {
-          type: 'message',
+          type: 'system',
           title: `أُعجب ${user.displayName} بقصتك`,
           body: target.caption ? `«${target.caption.slice(0, 60)}»` : 'تفاعل بإعجاب مع قصتك المنشورة',
           fromUid: uid,
@@ -8597,6 +8849,9 @@ class SawtnaStore {
       body: `على ${label}ك بقيمة ${totalCost.toLocaleString('en-US')} ذهب`,
       fromUid: sender.uid,
       fromName: sender.displayName,
+      postId: payload.postId,
+      storyId: payload.storyId,
+      targetTab: 'feed',
     });
 
     this.persistNow();
@@ -9826,17 +10081,15 @@ class SawtnaStore {
       };
     }
 
-    const isUnlimitedOwner = this.isPrimaryAdmin(uid);
-    if (!isUnlimitedOwner) {
-      const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
-      if (currentGems < stake) {
-        return {
-          ok: false,
-          error: `رصيد الجواهر غير كافٍ (${currentGems.toLocaleString('en-US')} متاح).`,
-        };
-      }
-      user.gems = currentGems - stake;
+    // Always deduct real gems from every voter (including admin/primary owner)
+    const currentGems = Math.max(0, Math.floor(Number(user.gems) || 0));
+    if (currentGems < stake) {
+      return {
+        ok: false,
+        error: `رصيد الجواهر غير كافٍ (${currentGems.toLocaleString('en-US')} متاح).`,
+      };
     }
+    user.gems = currentGems - stake;
 
     const choiceLabel =
       choice === 'home'
@@ -10023,9 +10276,7 @@ class SawtnaStore {
         v.updatedAt = now;
         const u = this.data.users[v.uid];
         if (!u) continue;
-        if (!this.isPrimaryAdmin(v.uid)) {
-          u.gems = Math.max(0, Math.floor((Number(u.gems) || 0) + v.amountGems));
-        }
+        u.gems = Math.max(0, Math.floor((Number(u.gems) || 0) + v.amountGems));
         this.appendWalletTx(v.uid, {
           currency: 'gems',
           kind: 'match_vote_refund',
@@ -10038,6 +10289,8 @@ class SawtnaStore {
             type: 'system',
             title: 'استرجاع جواهر المباراة الملغاة',
             body: `تم إلغاء مباراة ${match.homeTeam} × ${match.awayTeam} وإرجاع ${v.amountGems.toLocaleString('en-US')} جوهرة إلى رصيدك.`,
+            matchId: match.id,
+            targetTab: 'voting',
           })
         );
         if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
@@ -10089,9 +10342,8 @@ class SawtnaStore {
         v.updatedAt = now;
         const u = this.data.users[v.uid];
         if (!u) continue;
-        if (!this.isPrimaryAdmin(v.uid)) {
-          u.gems = Math.max(0, Math.floor((Number(u.gems) || 0) + share));
-        }
+        // Credit payout (includes original vote stake + profit) to every winning voter
+        u.gems = Math.max(0, Math.floor((Number(u.gems) || 0) + share));
         this.appendWalletTx(v.uid, {
           currency: 'gems',
           kind: 'match_vote_payout',
@@ -10105,7 +10357,9 @@ class SawtnaStore {
           this.pushNotification(v.uid, {
             type: 'system',
             title: 'مبروك! توقعك للمباراة صحيح',
-            body: `ربحت ${share.toLocaleString('en-US')} جوهرة من مباراة ${match.homeTeam} × ${match.awayTeam} (${resultLabel}).`,
+            body: `ربحت ${share.toLocaleString('en-US')} جوهرة (تشمل مبلغ تصويتك ${v.amountGems.toLocaleString('en-US')} جوهرة) من مباراة ${match.homeTeam} × ${match.awayTeam} (${resultLabel}).`,
+            matchId: match.id,
+            targetTab: 'voting',
           })
         );
         if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
@@ -10149,6 +10403,8 @@ class SawtnaStore {
             type: 'system',
             title: 'انتهت نتيجة مباراة التصويت',
             body: `انتهت مباراة ${match.homeTeam} × ${match.awayTeam} بنتيجة ${resultLabel}. حظاً أوفر في المباريات القادمة.`,
+            matchId: match.id,
+            targetTab: 'voting',
           })
         );
         if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
@@ -10164,6 +10420,8 @@ class SawtnaStore {
             type: 'system',
             title: 'نتيجة مباراة التصويت',
             body: `انتهت مباراة ${match.homeTeam} × ${match.awayTeam} بنتيجة ${resultLabel} ولم يصوّت أحد على النتيجة الصحيحة.`,
+            matchId: match.id,
+            targetTab: 'voting',
           })
         );
         if (!affectedUids.includes(v.uid)) affectedUids.push(v.uid);
@@ -10224,16 +10482,38 @@ class SawtnaStore {
     return { ok: true, vipPackages: next };
   }
 
-  // ==================== Room League (Top 3 Gifted Rooms) ====================
+  // ==================== Room League (Top 3 Gifted Rooms — Weekly Friday 12:00 AM UTC+3) ====================
+  private getNextFridayMidnightMs(fromMs: number = Date.now()): number {
+    // Iraq/Riyadh/Gulf timezone (UTC+3, no DST): resets every Friday at 00:00 (12:00 AM)
+    const UTC_PLUS_3_MS = 3 * 60 * 60 * 1000;
+    const shifted = new Date(fromMs + UTC_PLUS_3_MS);
+    const dow = shifted.getUTCDay(); // 0=Sun .. 5=Fri .. 6=Sat
+    const daysAhead = dow === 5 ? 7 : (5 - dow + 7) % 7;
+    const targetUtc3Midnight = Date.UTC(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth(),
+      shifted.getUTCDate() + daysAhead,
+      0,
+      0,
+      0,
+      0
+    );
+    return targetUtc3Midnight - UTC_PLUS_3_MS;
+  }
+
   private ensureRoomLeagueConfig(): RoomLeagueConfig {
+    const now = Date.now();
     if (!this.data.roomLeagueConfig) {
       this.data.roomLeagueConfig = {
         title: 'دوري الغرف الملكي',
         roundNumber: 1,
         prizesGems: [5000, 3000, 1500],
-        roundStartedAt: Date.now(),
-        updatedAt: Date.now(),
+        roundStartedAt: now,
+        roundEndsAt: this.getNextFridayMidnightMs(now),
+        updatedAt: now,
       };
+    } else if (!this.data.roomLeagueConfig.roundEndsAt || !Number.isFinite(this.data.roomLeagueConfig.roundEndsAt)) {
+      this.data.roomLeagueConfig.roundEndsAt = this.getNextFridayMidnightMs(now);
     }
     return this.data.roomLeagueConfig;
   }
@@ -10274,6 +10554,7 @@ class SawtnaStore {
     return {
       config: {
         ...config,
+        roundEndsAt: config.roundEndsAt ?? this.getNextFridayMidnightMs(Date.now()),
         prizesGems: [config.prizesGems[0], config.prizesGems[1], config.prizesGems[2]],
       },
       standings,
@@ -10311,7 +10592,45 @@ class SawtnaStore {
     return { ok: true, league: this.getRoomLeagueSnapshot() };
   }
 
+  checkAndAutoRotateRoomLeague(): {
+    rotated: boolean;
+    league?: RoomLeagueSnapshot;
+    historyEntry?: RoomLeagueHistoryEntry;
+    affectedUids?: string[];
+    notifications?: AppNotification[];
+  } {
+    const cfg = this.ensureRoomLeagueConfig();
+    const now = Date.now();
+    const endsAt = cfg.roundEndsAt ?? this.getNextFridayMidnightMs(now);
+    if (now < endsAt) {
+      return { rotated: false };
+    }
+
+    const res = this.distributeRoomLeaguePrizesInternal(null, true);
+    return {
+      rotated: true,
+      league: res.league,
+      historyEntry: res.historyEntry,
+      affectedUids: res.affectedUids,
+      notifications: res.notifications,
+    };
+  }
+
   distributeRoomLeaguePrizes(actorUid: string): {
+    ok: boolean;
+    league?: RoomLeagueSnapshot;
+    historyEntry?: RoomLeagueHistoryEntry;
+    affectedUids?: string[];
+    notifications?: AppNotification[];
+    error?: string;
+  } {
+    return this.distributeRoomLeaguePrizesInternal(actorUid, false);
+  }
+
+  private distributeRoomLeaguePrizesInternal(
+    actorUid: string | null,
+    isAutoWeekly: boolean
+  ): {
     ok: boolean;
     league?: RoomLeagueSnapshot;
     historyEntry?: RoomLeagueHistoryEntry;
@@ -10321,7 +10640,7 @@ class SawtnaStore {
   } {
     const snapshot = this.getRoomLeagueSnapshot();
     const eligible = snapshot.standings.slice(0, 3).filter((s) => s.points > 0 && s.prizeGems > 0);
-    if (eligible.length === 0) {
+    if (!isAutoWeekly && eligible.length === 0) {
       return {
         ok: false,
         error: 'لا توجد غرف بنقاط هدايا في الجولة الحالية لتوزيع الجوائز عليها.',
@@ -10329,7 +10648,7 @@ class SawtnaStore {
     }
 
     const now = Date.now();
-    const actor = this.data.users[actorUid];
+    const actor = actorUid ? this.data.users[actorUid] : undefined;
     const affectedUids: string[] = [];
     const notifications: AppNotification[] = [];
     const winners: RoomLeagueHistoryWinner[] = [];
@@ -10337,9 +10656,7 @@ class SawtnaStore {
     for (const entry of eligible) {
       const host = this.data.users[entry.hostId];
       if (!host) continue;
-      if (!this.isPrimaryAdmin(host.uid)) {
-        host.gems = Math.max(0, Math.floor((Number(host.gems) || 0) + entry.prizeGems));
-      }
+      host.gems = Math.max(0, Math.floor((Number(host.gems) || 0) + entry.prizeGems));
       this.appendWalletTx(host.uid, {
         currency: 'gems',
         kind: 'room_league_prize',
@@ -10366,29 +10683,45 @@ class SawtnaStore {
       });
     }
 
-    const historyEntry: RoomLeagueHistoryEntry = {
-      id: `rlh_${now}_${Math.random().toString(36).slice(2, 6)}`,
-      roundNumber: snapshot.config.roundNumber,
-      title: snapshot.config.title,
-      distributedAt: now,
-      distributedByUid: actorUid,
-      distributedByName: actor?.displayName || 'الإدارة',
-      winners,
-    };
-    this.data.roomLeagueHistory = [historyEntry, ...(this.data.roomLeagueHistory ?? [])].slice(0, 50);
+    let historyEntry: RoomLeagueHistoryEntry | undefined;
+    if (winners.length > 0) {
+      historyEntry = {
+        id: `rlh_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        roundNumber: snapshot.config.roundNumber,
+        title: snapshot.config.title,
+        distributedAt: now,
+        distributedByUid: actorUid || 'system',
+        distributedByName: isAutoWeekly
+          ? 'التوزيع الأسبوعي التلقائي (الجمعة 12:00 ص)'
+          : (actor?.displayName || 'الإدارة'),
+        winners,
+      };
+      this.data.roomLeagueHistory = [historyEntry, ...(this.data.roomLeagueHistory ?? [])].slice(0, 50);
+    }
 
-    // Reset points and start next round
+    // Reset points and start next round ending next Friday at 12:00 AM (UTC+3)
     this.data.roomLeaguePointsByRoom = {};
     const cfg = this.ensureRoomLeagueConfig();
     cfg.roundNumber = (cfg.roundNumber || 1) + 1;
     cfg.roundStartedAt = now;
+    cfg.roundEndsAt = this.getNextFridayMidnightMs(now);
     cfg.updatedAt = now;
 
-    this.pushAudit(
-      actorUid,
-      'توزيع جوائز دوري الغرف',
-      `الجولة ${historyEntry.roundNumber} · الفائزون: ${winners.map((w) => `#${w.rank} ${w.roomTitle} (${w.prizeGems} جوهرة)`).join(' | ')}`
-    );
+    if (actorUid) {
+      this.pushAudit(
+        actorUid,
+        'توزيع جوائز دوري الغرف',
+        `الجولة ${snapshot.config.roundNumber} · الفائزون: ${winners.map((w) => `#${w.rank} ${w.roomTitle} (${w.prizeGems} جوهرة)`).join(' | ')}`
+      );
+    } else if (winners.length > 0) {
+      console.log(
+        `[RoomLeague] Auto-rotated round #${snapshot.config.roundNumber} -> #${cfg.roundNumber}. Winners: ${winners.length}`
+      );
+    } else {
+      console.log(
+        `[RoomLeague] Auto-rotated empty round #${snapshot.config.roundNumber} -> #${cfg.roundNumber}. Next reset: ${new Date(cfg.roundEndsAt).toISOString()}`
+      );
+    }
     this.persistNow();
 
     return {

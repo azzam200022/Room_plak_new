@@ -206,6 +206,8 @@ export async function loadStoreFromMongo(): Promise<PersistedStore | null> {
         (feedSlice.savedPostIdsByUser as PersistedStore['savedPostIdsByUser']) ?? {},
       userProgressByUser:
         (progressSlice.userProgressByUser as PersistedStore['userProgressByUser']) ?? {},
+      achievementOverrides:
+        (progressSlice.achievementOverrides as PersistedStore['achievementOverrides']) ?? {},
       agentsById:
         (gemsAgentsSlice.agentsById as PersistedStore['agentsById']) ?? {},
       gemCodesById:
@@ -334,6 +336,7 @@ function buildSlices(target: PersistedStore): StateSliceDoc[] {
       updatedAt: now,
       payload: {
         userProgressByUser: target.userProgressByUser ?? {},
+        achievementOverrides: target.achievementOverrides ?? {},
       },
     },
     {

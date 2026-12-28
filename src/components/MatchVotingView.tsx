@@ -200,7 +200,7 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
       setToast('الحد الأدنى للتصويت هو 10 جواهر.');
       return;
     }
-    if (!currentUser.isPrimaryOwner && stakeValue > userGems) {
+    if (stakeValue > userGems) {
       setToast('رصيدك من الجواهر غير كافٍ لإتمام التصويت.');
       return;
     }

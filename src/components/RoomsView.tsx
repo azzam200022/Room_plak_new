@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { RoomCategory, RoomLanguage, RoomLeagueSnapshot, RoomPrivacy, VoiceRoom } from '../types';
 import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
+import { formatLeagueCountdownAr } from '../utils/roomLeagueTime';
 
 interface RoomsViewProps {
   currentUserUid: string;
@@ -293,8 +294,12 @@ export function RoomsView({
                   {roomLeague.config.title}
                 </h2>
                 <p className="text-[10px] text-amber-200/85">
-                  أفضل 3 غرف تستقبل هدايا · الجولة{' '}
+                  الجولة{' '}
                   <span className="font-mono-num font-bold">{roomLeague.config.roundNumber}</span>
+                  {' · ينتهي الجمعة 12:00 ص'}
+                  {formatLeagueCountdownAr(roomLeague.config.roundEndsAt)
+                    ? ` (${formatLeagueCountdownAr(roomLeague.config.roundEndsAt)})`
+                    : ''}
                 </p>
               </div>
             </div>
@@ -590,8 +595,11 @@ export function RoomsView({
                   </h2>
                   <p className="text-[10.5px] text-amber-200/80">
                     الجولة{' '}
-                    <span className="font-mono-num font-bold">{roomLeague.config.roundNumber}</span>{' '}
-                    · جوائز الجواهر للمراكز الثلاثة الأولى
+                    <span className="font-mono-num font-bold">{roomLeague.config.roundNumber}</span>
+                    {' · يتجدد تلقائياً كل جمعة 12:00 ص'}
+                    {formatLeagueCountdownAr(roomLeague.config.roundEndsAt)
+                      ? ` · متبقي ${formatLeagueCountdownAr(roomLeague.config.roundEndsAt)}`
+                      : ''}
                   </p>
                 </div>
               </div>

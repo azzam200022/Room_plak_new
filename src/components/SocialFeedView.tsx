@@ -80,6 +80,7 @@ interface SocialFeedViewProps {
   onRefresh: () => void;
   deepLinkPostId?: string | null;
   deepLinkCommentId?: string | null;
+  deepLinkStoryId?: string | null;
   onDeepLinkConsumed?: () => void;
 }
 
@@ -341,6 +342,7 @@ export function SocialFeedView({
   onRefresh,
   deepLinkPostId = null,
   deepLinkCommentId = null,
+  deepLinkStoryId = null,
   onDeepLinkConsumed,
 }: SocialFeedViewProps) {
   const [filter, setFilter] = useState<FeedFilter>('all');
@@ -390,22 +392,45 @@ export function SocialFeedView({
   const [reportTarget, setReportTarget] = useState<ReportTargetRequest | null>(null);
 
   useEffect(() => {
+    if (deepLinkStoryId) {
+      if (loading && stories.length === 0) return;
+      const idx = stories.findIndex((s) => s.id === deepLinkStoryId);
+      if (idx >= 0) {
+        setActiveStoryIndex(idx);
+        setStoryProgress(0);
+      }
+      onDeepLinkConsumed?.();
+      return;
+    }
     if (!deepLinkPostId) return;
+    if (loading && posts.length === 0) return;
+    const targetPost =
+      posts.find((p) => p.id === deepLinkPostId) ??
+      savedPosts?.find((p) => p.id === deepLinkPostId);
+    if (!targetPost) {
+      if (!loading) onDeepLinkConsumed?.();
+      return;
+    }
+
     setFilter('all');
-    setCommentPostId(deepLinkPostId);
+    if (targetPost.mediaKind === 'reel' || targetPost.mediaKind === 'video') {
+      setActiveReelId(targetPost.id);
+      setReelsViewerOpen(true);
+    }
     if (deepLinkCommentId) {
+      setCommentPostId(targetPost.id);
       setHighlightedCommentId(deepLinkCommentId);
       const t = window.setTimeout(() => {
         const el = document.querySelector(`[data-comment-id="${deepLinkCommentId}"]`);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
-      }, 280);
+      }, 320);
       onDeepLinkConsumed?.();
       return () => window.clearTimeout(t);
     }
     onDeepLinkConsumed?.();
-  }, [deepLinkPostId, deepLinkCommentId, onDeepLinkConsumed]);
+  }, [deepLinkPostId, deepLinkCommentId, deepLinkStoryId, posts, savedPosts, stories, loading, onDeepLinkConsumed]);
 
   useEffect(() => {
     setStoryReplyDraft('');

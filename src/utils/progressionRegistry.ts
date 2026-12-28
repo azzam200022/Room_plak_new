@@ -1,3 +1,5 @@
+import { MAX_USER_LEVEL } from './userLevels.ts';
+
 export type ProgressMetricKey =
   | 'checkin'
   | 'room_visit'
@@ -26,23 +28,43 @@ export interface AchievementDefinition {
   descriptionTemplate: string; // uses {target}
   metric: ProgressMetricKey;
   baseTarget: number;
+  maxTarget?: number;
   progressionMode: 'multiply' | 'add';
   stepValue: number; // e.g., 2 for doubling (20k -> 40k -> 80k), or 5 for additive (5 -> 10 -> 15)
   baseRewardCoins: number;
+  stageBonusCoins?: number;
+  maxRewardCoins?: number;
   baseRewardXp: number;
-  rewardCoinMultiplier: number;
-  rewardXpMultiplier: number;
+  stageBonusXp?: number;
+  maxRewardXp?: number;
+  rewardCurrency?: 'coins' | 'gems';
+  rewardCoinMultiplier?: number;
+  rewardXpMultiplier?: number;
   icon: 'mic' | 'chat' | 'camera' | 'sparkles' | 'heart' | 'gift' | 'crown' | 'gamepad' | 'star' | 'trophy';
 }
 
 export interface ResolvedAchievementStage {
   stage: number;
   target: number;
-  nextTarget: number;
+  nextTarget?: number;
+  maxReached: boolean;
   rewardCoins: number;
   rewardXp: number;
+  rewardCurrency: 'coins' | 'gems';
   tier: 'bronze' | 'silver' | 'gold' | 'royal';
   description: string;
+}
+
+export function computeAchievementTarget(def: AchievementDefinition, stage: number): number {
+  const safeStage = Math.max(1, Math.floor(stage));
+  const raw =
+    def.progressionMode === 'multiply'
+      ? Math.round(def.baseTarget * Math.pow(def.stepValue, safeStage - 1))
+      : Math.round(def.baseTarget + def.stepValue * (safeStage - 1));
+  if (typeof def.maxTarget === 'number' && Number.isFinite(def.maxTarget) && def.maxTarget > 0) {
+    return Math.min(Math.floor(def.maxTarget), raw);
+  }
+  return raw;
 }
 
 export function resolveAchievementStage(
@@ -50,21 +72,43 @@ export function resolveAchievementStage(
   stage: number
 ): ResolvedAchievementStage {
   const safeStage = Math.max(1, Math.floor(stage));
-  const computeTarget = (s: number): number => {
-    if (def.progressionMode === 'multiply') {
-      return Math.round(def.baseTarget * Math.pow(def.stepValue, s - 1));
-    }
-    return Math.round(def.baseTarget + def.stepValue * (s - 1));
-  };
+  const rawTarget =
+    def.progressionMode === 'multiply'
+      ? Math.round(def.baseTarget * Math.pow(def.stepValue, safeStage - 1))
+      : Math.round(def.baseTarget + def.stepValue * (safeStage - 1));
+  const hasMaxTarget =
+    typeof def.maxTarget === 'number' && Number.isFinite(def.maxTarget) && def.maxTarget > 0;
+  const maxTarget = hasMaxTarget ? Math.floor(def.maxTarget!) : null;
+  const maxReached = maxTarget !== null && rawTarget > maxTarget;
+  const target = maxTarget !== null ? Math.min(maxTarget, rawTarget) : rawTarget;
 
-  const target = computeTarget(safeStage);
-  const nextTarget = computeTarget(safeStage + 1);
-  const rewardCoins = Math.round(
-    (def.baseRewardCoins * Math.pow(def.rewardCoinMultiplier, safeStage - 1)) / 50
-  ) * 50;
-  const rewardXp = Math.round(
-    (def.baseRewardXp * Math.pow(def.rewardXpMultiplier, safeStage - 1)) / 25
-  ) * 25;
+  const nextTarget =
+    maxTarget !== null && target >= maxTarget
+      ? undefined
+      : computeAchievementTarget(def, safeStage + 1);
+
+  const rewardCurrency: 'coins' | 'gems' = def.rewardCurrency === 'gems' ? 'gems' : 'coins';
+  const baseCoins = Math.max(0, Math.floor(Number.isFinite(def.baseRewardCoins) ? def.baseRewardCoins : 0));
+  const stepCoins =
+    typeof def.stageBonusCoins === 'number' && Number.isFinite(def.stageBonusCoins)
+      ? Math.max(0, Math.floor(def.stageBonusCoins))
+      : 0;
+  const capCoins =
+    typeof def.maxRewardCoins === 'number' && Number.isFinite(def.maxRewardCoins)
+      ? Math.max(baseCoins, Math.floor(def.maxRewardCoins))
+      : Math.max(baseCoins, 20000);
+  const rewardCoins = Math.min(capCoins, Math.max(0, baseCoins + stepCoins * (safeStage - 1)));
+
+  const baseXp = Math.max(0, Math.floor(Number.isFinite(def.baseRewardXp) ? def.baseRewardXp : 0));
+  const stepXp =
+    typeof def.stageBonusXp === 'number' && Number.isFinite(def.stageBonusXp)
+      ? Math.max(0, Math.floor(def.stageBonusXp))
+      : 0;
+  const capXp =
+    typeof def.maxRewardXp === 'number' && Number.isFinite(def.maxRewardXp)
+      ? Math.max(baseXp, Math.floor(def.maxRewardXp))
+      : Math.max(baseXp, 10000);
+  const rewardXp = Math.min(capXp, Math.max(0, baseXp + stepXp * (safeStage - 1)));
 
   const tier: ResolvedAchievementStage['tier'] =
     safeStage >= 4 ? 'royal' : safeStage === 3 ? 'gold' : safeStage === 2 ? 'silver' : 'bronze';
@@ -73,8 +117,10 @@ export function resolveAchievementStage(
     stage: safeStage,
     target,
     nextTarget,
-    rewardCoins: Math.max(50, rewardCoins),
-    rewardXp: Math.max(25, rewardXp),
+    maxReached,
+    rewardCoins,
+    rewardXp,
+    rewardCurrency,
     tier,
     description: def.descriptionTemplate.replace('{target}', target.toLocaleString('en-US')),
   };
@@ -163,9 +209,12 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     progressionMode: 'multiply',
     stepValue: 2,
     baseRewardCoins: 1500,
+    stageBonusCoins: 500,
+    maxRewardCoins: 15000,
     baseRewardXp: 900,
-    rewardCoinMultiplier: 1.5,
-    rewardXpMultiplier: 1.4,
+    stageBonusXp: 250,
+    maxRewardXp: 5000,
+    rewardCurrency: 'coins',
     icon: 'crown',
   },
   {
@@ -177,9 +226,12 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     progressionMode: 'multiply',
     stepValue: 2,
     baseRewardCoins: 500,
+    stageBonusCoins: 200,
+    maxRewardCoins: 5000,
     baseRewardXp: 350,
-    rewardCoinMultiplier: 1.5,
-    rewardXpMultiplier: 1.35,
+    stageBonusXp: 100,
+    maxRewardXp: 2500,
+    rewardCurrency: 'coins',
     icon: 'gift',
   },
   {
@@ -191,9 +243,12 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     progressionMode: 'multiply',
     stepValue: 2,
     baseRewardCoins: 300,
+    stageBonusCoins: 150,
+    maxRewardCoins: 4000,
     baseRewardXp: 225,
-    rewardCoinMultiplier: 1.45,
-    rewardXpMultiplier: 1.35,
+    stageBonusXp: 75,
+    maxRewardXp: 2000,
+    rewardCurrency: 'coins',
     icon: 'mic',
   },
   {
@@ -205,9 +260,12 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     progressionMode: 'multiply',
     stepValue: 2,
     baseRewardCoins: 600,
+    stageBonusCoins: 200,
+    maxRewardCoins: 6000,
     baseRewardXp: 425,
-    rewardCoinMultiplier: 1.45,
-    rewardXpMultiplier: 1.35,
+    stageBonusXp: 100,
+    maxRewardXp: 3000,
+    rewardCurrency: 'coins',
     icon: 'chat',
   },
   {
@@ -219,9 +277,12 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     progressionMode: 'multiply',
     stepValue: 2,
     baseRewardCoins: 650,
+    stageBonusCoins: 200,
+    maxRewardCoins: 6000,
     baseRewardXp: 450,
-    rewardCoinMultiplier: 1.5,
-    rewardXpMultiplier: 1.35,
+    stageBonusXp: 100,
+    maxRewardXp: 3000,
+    rewardCurrency: 'coins',
     icon: 'sparkles',
   },
   {
@@ -233,9 +294,12 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     progressionMode: 'multiply',
     stepValue: 2,
     baseRewardCoins: 450,
+    stageBonusCoins: 150,
+    maxRewardCoins: 4500,
     baseRewardXp: 325,
-    rewardCoinMultiplier: 1.45,
-    rewardXpMultiplier: 1.35,
+    stageBonusXp: 75,
+    maxRewardXp: 2200,
+    rewardCurrency: 'coins',
     icon: 'heart',
   },
   {
@@ -247,9 +311,12 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     progressionMode: 'multiply',
     stepValue: 2,
     baseRewardCoins: 550,
+    stageBonusCoins: 200,
+    maxRewardCoins: 5500,
     baseRewardXp: 400,
-    rewardCoinMultiplier: 1.5,
-    rewardXpMultiplier: 1.35,
+    stageBonusXp: 100,
+    maxRewardXp: 2800,
+    rewardCurrency: 'coins',
     icon: 'gamepad',
   },
   {
@@ -258,12 +325,16 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     descriptionTemplate: 'اوصل بمستواك الشخصي إلى المستوى {target}.',
     metric: 'user_level',
     baseTarget: 5,
+    maxTarget: MAX_USER_LEVEL,
     progressionMode: 'add',
     stepValue: 5,
     baseRewardCoins: 900,
+    stageBonusCoins: 200,
+    maxRewardCoins: 5000,
     baseRewardXp: 550,
-    rewardCoinMultiplier: 1.6,
-    rewardXpMultiplier: 1.4,
+    stageBonusXp: 125,
+    maxRewardXp: 3000,
+    rewardCurrency: 'coins',
     icon: 'trophy',
   },
 ];

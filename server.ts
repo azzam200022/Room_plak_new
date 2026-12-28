@@ -3422,6 +3422,62 @@ async function startServer(): Promise<void> {
     }
   );
 
+  app.get(
+    '/api/admin/achievements',
+    requireVerifiedAdmin,
+    (_req: Request, res: Response) => {
+      res.json({ ok: true, items: sawtnaStore.getAdminAchievementConfigs() });
+    }
+  );
+
+  app.post(
+    '/api/admin/achievements',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const body = (req.body || {}) as {
+        id?: string;
+        baseRewardCoins?: number;
+        stageBonusCoins?: number;
+        maxRewardCoins?: number;
+        baseRewardXp?: number;
+        stageBonusXp?: number;
+        maxRewardXp?: number;
+        rewardCurrency?: 'coins' | 'gems';
+      };
+      const result = sawtnaStore.updateAdminAchievementConfig(uid, {
+        id: String(body.id || ''),
+        baseRewardCoins: Number(body.baseRewardCoins),
+        stageBonusCoins: body.stageBonusCoins !== undefined ? Number(body.stageBonusCoins) : undefined,
+        maxRewardCoins: body.maxRewardCoins !== undefined ? Number(body.maxRewardCoins) : undefined,
+        baseRewardXp: Number(body.baseRewardXp),
+        stageBonusXp: body.stageBonusXp !== undefined ? Number(body.stageBonusXp) : undefined,
+        maxRewardXp: body.maxRewardXp !== undefined ? Number(body.maxRewardXp) : undefined,
+        rewardCurrency: body.rewardCurrency === 'gems' ? 'gems' : 'coins',
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    }
+  );
+
+  app.post(
+    '/api/admin/achievements/reset',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const { id } = (req.body || {}) as { id?: string };
+      const result = sawtnaStore.resetAdminAchievementConfig(uid, String(id || ''));
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    }
+  );
+
   app.post(
     '/api/admin/upload-media',
     requireVerifiedAdmin,
@@ -3789,6 +3845,12 @@ async function startServer(): Promise<void> {
           post: viewerUid === uid ? result.post : sanitized,
         });
       }
+    }
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
     }
     sawtnaStore.logActivity({
       category: 'feed',
@@ -4792,11 +4854,34 @@ async function startServer(): Promise<void> {
     }
   });
 
+  const runRoomLeagueRotation = () => {
+    try {
+      const res = sawtnaStore.checkAndAutoRotateRoomLeague();
+      if (!res.rotated || !res.league) return;
+      for (const notif of res.notifications ?? []) {
+        sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+      }
+      for (const targetUid of res.affectedUids ?? []) {
+        const updatedUser = sawtnaStore.getUser(targetUid);
+        if (updatedUser) {
+          sendToUid(targetUid, { type: 'user:updated', user: updatedUser });
+        }
+      }
+      broadcastAll({
+        type: 'room_league:updated',
+        roomLeague: res.league,
+      });
+    } catch (err) {
+      console.error('[RoomLeague] Rotation check failed:', err);
+    }
+  };
+
   const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Sawtna Voice Server listening on http://0.0.0.0:${PORT}`);
     // Non-blocking startup sync for upcoming real football fixtures (next 7 days)
     void runMatchVotingSync().catch(() => {});
+    runRoomLeagueRotation();
   });
 
   const matchSyncTimer = setInterval(() => {
@@ -4804,9 +4889,16 @@ async function startServer(): Promise<void> {
   }, 15 * 60 * 1000);
   matchSyncTimer.unref?.();
 
+  // Check Room League Friday 12:00 AM (UTC+3) weekly rollover every 30s
+  const roomLeagueTimer = setInterval(() => {
+    runRoomLeagueRotation();
+  }, 30 * 1000);
+  roomLeagueTimer.unref?.();
+
   const shutdown = async () => {
     clearInterval(wsHeartbeatTimer);
     clearInterval(matchSyncTimer);
+    clearInterval(roomLeagueTimer);
     for (const timer of botTimersByGameId.values()) {
       clearTimeout(timer);
     }

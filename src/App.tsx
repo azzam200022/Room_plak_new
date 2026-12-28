@@ -335,9 +335,13 @@ function AppShell() {
   const [roomGameModalMode, setRoomGameModalMode] = useState<'arena' | 'lobby'>('arena');
   const [dismissedRoomGameIds, setDismissedRoomGameIds] = useState<Record<string, boolean>>({});
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
-  const [feedDeepLink, setFeedDeepLink] = useState<{ postId: string; commentId?: string } | null>(
-    null
-  );
+  const [feedDeepLink, setFeedDeepLink] = useState<{
+    postId?: string;
+    commentId?: string;
+    storyId?: string;
+  } | null>(null);
+  const [openMatchVotingTick, setOpenMatchVotingTick] = useState(0);
+  const clearFeedDeepLink = useCallback(() => setFeedDeepLink(null), []);
   const [giftDrawerState, setGiftDrawerState] = useState<{ open: boolean; recipientUid?: string }>({
     open: false,
   });
@@ -3540,6 +3544,7 @@ function AppShell() {
                   onRespondInvite={handleRespondOnlineInvite}
                   onUserUpdated={(u) => setCurrentUser((prev) => ({ ...prev, ...u }))}
                   matchVotingRefreshTick={matchVotingRefreshTick}
+                  openMatchVotingTick={openMatchVotingTick}
                 />
               ) : activeTab === 'feed' ? (
                 <SocialFeedView
@@ -3559,7 +3564,8 @@ function AppShell() {
                   friends={friendsList}
                   deepLinkPostId={feedDeepLink?.postId ?? null}
                   deepLinkCommentId={feedDeepLink?.commentId ?? null}
-                  onDeepLinkConsumed={() => setFeedDeepLink(null)}
+                  deepLinkStoryId={feedDeepLink?.storyId ?? null}
+                  onDeepLinkConsumed={clearFeedDeepLink}
                 />
               ) : activeTab === 'store' ? (
                 <StoreView
@@ -4343,36 +4349,82 @@ function AppShell() {
         onMarkRead={handleMarkNotificationsRead}
         onOpenRoom={(rid) => handleRequestEnterRoom(rid)}
         onSelectNotification={(n) => {
+          const isLegacyFeed =
+            Boolean(n.title && /^(علّق|علق|أُعجب|اعجب)/.test(n.title.trim())) &&
+            !n.title.includes('قصتك');
+          const isStoryLike = Boolean(n.storyId && n.title && n.title.includes('أُعجب'));
+          const isMatchVoting = Boolean(
+            n.matchId || n.targetTab === 'voting' || (n.title && n.title.includes('المباراة'))
+          );
+          const isFriendNotif = Boolean(
+            n.type === 'friend_joined' ||
+              (n.title && (n.title.includes('صداقة') || n.title.includes('الصداقة')))
+          );
+
+          // 1. Post / video / reel comment, like, or gift -> jump straight to that post/video & comment
           if (n.postId) {
             setShowStageScreen(false);
             setActiveTab('feed');
+            refreshFeed();
             setFeedDeepLink({ postId: n.postId, commentId: n.commentId });
             return;
           }
-          if (n.storyId && n.targetTab === 'friends' && n.fromUid) {
+          // 2. Story like -> jump straight to that story viewer in Feed
+          if (isStoryLike && n.storyId) {
+            setShowStageScreen(false);
+            setActiveTab('feed');
+            refreshFeed();
+            setFeedDeepLink({ storyId: n.storyId });
+            return;
+          }
+          // 3. Story comment/reply -> goes to DM chat (where story replies live)
+          if (n.storyId && n.fromUid) {
             setShowStageScreen(false);
             setActiveTab('friends');
             setActiveChatFriendUid(n.fromUid);
             return;
           }
-          if (n.storyId) {
+          if (n.storyId || isLegacyFeed || n.targetTab === 'feed') {
             setShowStageScreen(false);
             setActiveTab('feed');
+            refreshFeed();
             return;
           }
+          // 4. Room notifications (invite, mic accepted, moderator, room gift, room league win)
           if (n.roomId) {
             handleRequestEnterRoom(n.roomId);
             return;
           }
+          // 5. Match voting results / refunds -> open MatchVotingView directly
+          if (isMatchVoting) {
+            setShowStageScreen(false);
+            setActiveTab('games');
+            setOpenMatchVotingTick((t) => t + 1);
+            return;
+          }
+          // 6. Games
+          if (n.targetTab === 'games' || n.gameId) {
+            setShowStageScreen(false);
+            setActiveTab('games');
+            return;
+          }
+          // 7. Friend request / acceptance -> open Friends tab
+          if (isFriendNotif) {
+            setShowStageScreen(false);
+            setActiveTab('friends');
+            return;
+          }
+          // 8. Genuine direct message ONLY
           if (n.type === 'message' && n.fromUid) {
             setShowStageScreen(false);
             setActiveTab('friends');
             setActiveChatFriendUid(n.fromUid);
             return;
           }
-          if (n.targetTab === 'voting' || n.matchId || n.targetTab === 'games' || n.gameId) {
+          // 9. Gifts / wallet / gems / agent updates -> open Profile
+          if (n.type === 'gift' || n.type === 'system') {
             setShowStageScreen(false);
-            setActiveTab('games');
+            setActiveTab('profile');
           }
         }}
       />

@@ -74,6 +74,7 @@ interface GamesHubViewProps {
   onRespondInvite: (inviteId: string, decision: 'accepted' | 'declined') => Promise<void>;
   onUserUpdated?: (user: UserProfile) => void;
   matchVotingRefreshTick?: number;
+  openMatchVotingTick?: number;
 }
 
 const HUB_UI_ASSETS = {
@@ -181,10 +182,17 @@ export function GamesHubView({
   onRespondInvite,
   onUserUpdated,
   matchVotingRefreshTick = 0,
+  openMatchVotingTick = 0,
 }: GamesHubViewProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedGameType, setSelectedGameType] = useState<RoomGameType | null>(null);
   const [showMatchVoting, setShowMatchVoting] = useState(false);
+
+  useEffect(() => {
+    if (openMatchVotingTick > 0) {
+      setShowMatchVoting(true);
+    }
+  }, [openMatchVotingTick]);
   const [modalBusyAction, setModalBusyAction] = useState<'matchmake' | 'practice' | null>(null);
   const [challengeContext, setChallengeContext] = useState<{
     gameType: RoomGameType;

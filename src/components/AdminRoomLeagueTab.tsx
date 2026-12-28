@@ -6,6 +6,7 @@ import {
   fetchRoomLeagueApi,
   updateAdminRoomLeagueConfigApi,
 } from '../services/apiClient';
+import { formatLeagueCountdownAr } from '../utils/roomLeagueTime';
 
 interface AdminRoomLeagueTabProps {
   actorUid: string;
@@ -125,7 +126,10 @@ export function AdminRoomLeagueTab({
                 <span className="font-mono-num font-bold text-amber-200">
                   {league?.config.roundNumber ?? 1}
                 </span>{' '}
-                · تُمنح الجوائز بالجواهر لملاك الغرف الثلاث الأولى حسب نقاط الهدايا
+                · ينتهي تلقائياً كل جمعة الساعة 12:00 صباحاً ويبدأ دوري جديد فوراً
+                {formatLeagueCountdownAr(league?.config.roundEndsAt)
+                  ? ` · متبقي ${formatLeagueCountdownAr(league?.config.roundEndsAt)}`
+                  : ''}
               </p>
             </div>
           </div>

@@ -123,6 +123,7 @@ export function AdminAgentsTab({
 
   // Balance Adjust Modal
   const [balanceTargetId, setBalanceTargetId] = useState<string | null>(null);
+  const [balanceMode, setBalanceMode] = useState<'topup' | 'deduct'>('topup');
   const [balanceDelta, setBalanceDelta] = useState('1000');
   const [balanceNote, setBalanceNote] = useState('');
   const [adjustingBalance, setAdjustingBalance] = useState(false);
@@ -238,11 +239,12 @@ export function AdminAgentsTab({
   const handleAdjustBalance = async (e: FormEvent) => {
     e.preventDefault();
     if (!balanceTargetId) return;
-    const delta = Math.floor(Number(balanceDelta));
-    if (!Number.isFinite(delta) || delta === 0) {
-      setError('أدخل مبلغاً صحيحاً غير صفري.');
+    const rawAmount = Math.floor(Math.abs(Number(balanceDelta)));
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+      setError('أدخل مبلغاً صحيحاً أكبر من صفر.');
       return;
     }
+    const delta = balanceMode === 'deduct' ? -rawAmount : rawAmount;
     setAdjustingBalance(true);
     setError('');
     setNotice('');
@@ -257,7 +259,11 @@ export function AdminAgentsTab({
       setOverview(res.overview);
       setBalanceTargetId(null);
       setBalanceNote('');
-      setNotice(`تم تحديث رصيد الوكيل ${res.agent.name}.`);
+      setNotice(
+        balanceMode === 'deduct'
+          ? `تم خصم ${rawAmount.toLocaleString('en-US')} جوهرة من رصيد الوكيل ${res.agent.name}.`
+          : `تم تزويد الوكيل ${res.agent.name} بـ ${rawAmount.toLocaleString('en-US')} جوهرة.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تعديل رصيد الوكيل.');
     } finally {
@@ -472,15 +478,31 @@ export function AdminAgentsTab({
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
+                    data-testid={`agent-topup-btn-${agent.id}`}
                     onClick={() => {
                       setBalanceTargetId(agent.id);
+                      setBalanceMode('topup');
                       setBalanceDelta('1000');
                       setBalanceNote('');
                     }}
-                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-teal-400/35 bg-teal-500/15 px-3 text-xs font-bold text-teal-200 hover:bg-teal-500/25"
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    تزويد رصيد
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`agent-deduct-btn-${agent.id}`}
+                    onClick={() => {
+                      setBalanceTargetId(agent.id);
+                      setBalanceMode('deduct');
+                      setBalanceDelta('100');
+                      setBalanceNote('');
+                    }}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
                   >
                     <Gem className="h-3.5 w-3.5" />
-                    تزويد / خصم رصيد
+                    خصم رصيد
                   </button>
                   <button
                     type="button"
@@ -922,7 +944,7 @@ export function AdminAgentsTab({
         </div>
       )}
 
-      {/* Modal: Adjust Agent Balance */}
+      {/* Modal: Adjust Agent Balance (Dedicated Top-up / Deduct) */}
       {balanceTargetAgent && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
@@ -932,20 +954,33 @@ export function AdminAgentsTab({
             onSubmit={handleAdjustBalance}
             onClick={(e) => e.stopPropagation()}
             dir="rtl"
-            className="w-full max-w-sm rounded-2xl border border-teal-400/35 bg-[#1b0a36] p-5 text-white shadow-2xl space-y-3"
+            className={`w-full max-w-sm rounded-2xl border bg-[#1b0a36] p-5 text-white shadow-2xl space-y-3 ${
+              balanceMode === 'deduct' ? 'border-rose-400/40' : 'border-emerald-400/40'
+            }`}
           >
-            <h3 className="text-base font-extrabold">
-              تعديل رصيد {balanceTargetAgent.name}
+            <h3 className="text-base font-extrabold flex items-center gap-2">
+              {balanceMode === 'deduct' ? (
+                <Gem className="h-4 w-4 text-rose-300" />
+              ) : (
+                <Plus className="h-4 w-4 text-emerald-300" />
+              )}
+              <span>
+                {balanceMode === 'deduct'
+                  ? `خصم رصيد من ${balanceTargetAgent.name}`
+                  : `تزويد رصيد ${balanceTargetAgent.name}`}
+              </span>
             </h3>
             <p className="text-xs text-white/65 font-mono-num">
               الرصيد الحالي: {balanceTargetAgent.gemsBalance.toLocaleString('en-US')} جوهرة
             </p>
             <div>
               <label className="mb-1 block text-xs font-bold text-white/80">
-                المبلغ (موجب للإضافة · سالب للخصم)
+                {balanceMode === 'deduct' ? 'مبلغ الخصم (جواهر)' : 'مبلغ التزويد (جواهر)'}
               </label>
               <input
                 type="number"
+                min={1}
+                step={1}
                 value={balanceDelta}
                 onChange={(e) => setBalanceDelta(e.target.value)}
                 required
@@ -959,7 +994,7 @@ export function AdminAgentsTab({
                 maxLength={140}
                 value={balanceNote}
                 onChange={(e) => setBalanceNote(e.target.value)}
-                placeholder="مثال: دفعة تحويل بنكي..."
+                placeholder={balanceMode === 'deduct' ? 'مثال: تسوية أو استرجاع رصيد...' : 'مثال: دفعة تحويل بنكي...'}
                 className="h-11 w-full rounded-xl border border-white/15 bg-[#120426] px-3 text-xs text-white"
               />
             </div>
@@ -974,9 +1009,17 @@ export function AdminAgentsTab({
               <button
                 type="submit"
                 disabled={adjustingBalance}
-                className="h-11 flex-1 rounded-xl bg-gradient-to-b from-teal-300 to-cyan-500 text-xs font-extrabold text-[#04242b] disabled:opacity-50"
+                className={`h-11 flex-1 rounded-xl text-xs font-extrabold disabled:opacity-50 ${
+                  balanceMode === 'deduct'
+                    ? 'bg-gradient-to-b from-rose-400 to-rose-600 text-white'
+                    : 'bg-gradient-to-b from-emerald-300 to-emerald-500 text-[#032418]'
+                }`}
               >
-                {adjustingBalance ? 'جارٍ التحديث...' : 'تنفيذ'}
+                {adjustingBalance
+                  ? 'جارٍ التنفيذ...'
+                  : balanceMode === 'deduct'
+                    ? 'تأكيد الخصم'
+                    : 'تأكيد التزويد'}
               </button>
             </div>
           </form>
