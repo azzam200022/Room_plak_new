@@ -2069,9 +2069,12 @@ export function SocialFeedView({
 
       {/* ==================== FULL-SCREEN STORY VIEWER ==================== */}
       {activeStory && (
-        <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/95">
-          <div className="relative flex h-full w-full max-w-[430px] flex-col overflow-hidden bg-[#0c031b]">
-            <div className="absolute inset-x-0 top-0 z-20 flex gap-1 px-2.5 pt-2.5">
+        <div
+          data-testid="story-viewer-modal"
+          className="fixed inset-0 z-[55] flex h-[100dvh] items-center justify-center bg-black/95"
+        >
+          <div className="relative flex h-[100dvh] w-full max-w-[430px] flex-col overflow-hidden bg-[#0c031b]">
+            <div className="absolute inset-x-0 top-0 z-20 flex gap-1 px-2.5 pt-[max(0.65rem,env(safe-area-inset-top))]">
               {stories.map((s, idx) => (
                 <div key={s.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
                   <div
@@ -2089,7 +2092,7 @@ export function SocialFeedView({
               ))}
             </div>
 
-            <div className="absolute inset-x-0 top-5 z-20 flex items-center justify-between gap-2 px-3">
+            <div className="absolute inset-x-0 top-[max(1.25rem,calc(env(safe-area-inset-top)+0.95rem))] z-20 flex items-center justify-between gap-2 px-3">
               <button
                 type="button"
                 onClick={() => {
@@ -2135,7 +2138,7 @@ export function SocialFeedView({
               </div>
             </div>
 
-            <div className="relative flex flex-1 items-center justify-center">
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
               {activeStory.mediaKind === 'video' ? (
                 <video
                   src={activeStory.mediaUrl}
@@ -2148,6 +2151,7 @@ export function SocialFeedView({
                 <img
                   src={activeStory.mediaUrl}
                   alt={activeStory.caption || 'ستوري'}
+                  decoding="async"
                   className="max-h-full w-full object-contain"
                 />
               )}
@@ -2180,14 +2184,17 @@ export function SocialFeedView({
               )}
             </div>
 
-            <div className="relative z-20 space-y-2.5 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-4">
+            <div
+              data-testid="story-viewer-bottom-bar"
+              className="relative z-30 shrink-0 space-y-2 bg-gradient-to-t from-black via-black/85 to-black/15 px-3.5 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]"
+            >
               {activeStory.caption && (
                 <p className="text-xs font-semibold leading-relaxed text-white drop-shadow">
                   {activeStory.caption}
                 </p>
               )}
               <div className="flex items-center gap-2">
-                {activeStory.authorUid !== currentUser.uid && (
+                {activeStory.authorUid !== currentUser.uid ? (
                   <form
                     className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-white/25 bg-black/55 px-3 py-1 backdrop-blur-md"
                     onSubmit={async (e) => {
@@ -2230,6 +2237,11 @@ export function SocialFeedView({
                       )}
                     </button>
                   </form>
+                ) : (
+                  <div className="flex min-h-[42px] min-w-0 flex-1 items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 text-[11px] font-bold text-white/90 backdrop-blur-md">
+                    <MessageCircle className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                    <span className="truncate">قصتك — تصل تعليقات الأصدقاء للدردشة</span>
+                  </div>
                 )}
 
                 <button

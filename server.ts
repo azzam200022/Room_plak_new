@@ -2,6 +2,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -907,6 +908,131 @@ async function startServer(): Promise<void> {
 
   const app = express();
   app.set('trust proxy', 1);
+
+  // Zero-dependency Brotli/Gzip compression for text, JS, CSS, JSON, and SVG responses
+  const COMPRESSIBLE_RE =
+    /^(?:text\/(?:html|css|plain|javascript)|application\/(?:javascript|x-javascript|json|manifest\+json)|image\/svg\+xml)(?:;|$)/i;
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'HEAD' || req.headers.range) {
+      return next();
+    }
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    const encoding: 'br' | 'gzip' | null = /\bbr\b/i.test(acceptEncoding)
+      ? 'br'
+      : /\bgzip\b/i.test(acceptEncoding)
+        ? 'gzip'
+        : null;
+    if (!encoding) {
+      return next();
+    }
+
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+    let compressor: zlib.BrotliCompress | zlib.Gzip | null = null;
+    let decided = false;
+
+    const shouldCompress = (knownLength?: number): boolean => {
+      if (res.statusCode < 200 || res.statusCode === 204 || res.statusCode === 206 || res.statusCode === 304) {
+        return false;
+      }
+      if (res.getHeader('Content-Encoding')) return false;
+      const cacheControl = String(res.getHeader('Cache-Control') || '');
+      if (/no-transform/i.test(cacheControl)) return false;
+      const contentType = String(res.getHeader('Content-Type') || '');
+      if (!COMPRESSIBLE_RE.test(contentType)) return false;
+      const lenHeader = Number(res.getHeader('Content-Length'));
+      const totalLen =
+        typeof knownLength === 'number' && Number.isFinite(knownLength)
+          ? knownLength
+          : Number.isFinite(lenHeader) && lenHeader > 0
+            ? lenHeader
+            : NaN;
+      if (Number.isFinite(totalLen) && totalLen < 1024) return false;
+      return true;
+    };
+
+    const initCompressor = (knownLength?: number): zlib.BrotliCompress | zlib.Gzip | null => {
+      if (decided) return compressor;
+      decided = true;
+      if (!shouldCompress(knownLength)) return null;
+      res.setHeader('Content-Encoding', encoding);
+      res.append('Vary', 'Accept-Encoding');
+      res.removeHeader('Content-Length');
+      const stream =
+        encoding === 'br'
+          ? zlib.createBrotliCompress({
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+            })
+          : zlib.createGzip({ level: 6 });
+      stream.on('data', (chunk: Buffer) => {
+        if (!res.writableEnded) {
+          origWrite(chunk);
+        }
+      });
+      stream.on('end', () => {
+        if (!res.writableEnded) {
+          origEnd();
+        }
+      });
+      stream.on('error', () => {
+        if (!res.writableEnded) {
+          origEnd();
+        }
+      });
+      res.on('close', () => {
+        if (!stream.destroyed) {
+          stream.destroy();
+        }
+      });
+      compressor = stream;
+      return compressor;
+    };
+
+    res.write = ((chunk: unknown, encOrCb?: BufferEncoding | ((err?: Error | null) => void), cb?: (err?: Error | null) => void) => {
+      const stream = initCompressor();
+      if (!stream) {
+        return origWrite(chunk as string | Uint8Array, encOrCb as BufferEncoding, cb as (err?: Error | null) => void);
+      }
+      if (typeof encOrCb === 'function') {
+        return stream.write(chunk as string | Uint8Array, encOrCb);
+      }
+      return stream.write(chunk as string | Uint8Array, encOrCb as BufferEncoding, cb);
+    }) as typeof res.write;
+
+    res.end = ((chunk?: unknown, encOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
+      const hasChunk = chunk !== undefined && chunk !== null && typeof chunk !== 'function';
+      const knownLen =
+        !decided && hasChunk
+          ? Buffer.isBuffer(chunk)
+            ? chunk.length
+            : typeof chunk === 'string'
+              ? Buffer.byteLength(chunk, typeof encOrCb === 'string' ? encOrCb : 'utf8')
+              : chunk instanceof Uint8Array
+                ? chunk.byteLength
+                : undefined
+          : undefined;
+      const stream = initCompressor(knownLen);
+      if (!stream) {
+        return origEnd(chunk as string | Uint8Array, encOrCb as BufferEncoding, cb);
+      }
+      if (typeof chunk === 'function') {
+        stream.end(chunk);
+        return res;
+      }
+      if (typeof encOrCb === 'function') {
+        stream.end(chunk as string | Uint8Array, encOrCb);
+        return res;
+      }
+      if (hasChunk) {
+        stream.end(chunk as string | Uint8Array, encOrCb as BufferEncoding, cb);
+      } else {
+        stream.end(cb);
+      }
+      return res;
+    }) as typeof res.end;
+
+    next();
+  });
 
   const uploadsRoot = path.resolve(process.cwd(), '.data', 'uploads');
   const giftUploadsDir = path.resolve(uploadsRoot, 'gifts');
