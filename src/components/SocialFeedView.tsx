@@ -80,6 +80,7 @@ interface SocialFeedViewProps {
   onRefresh: () => void;
   deepLinkPostId?: string | null;
   deepLinkCommentId?: string | null;
+  deepLinkOpenComments?: boolean;
   deepLinkStoryId?: string | null;
   onDeepLinkConsumed?: () => void;
 }
@@ -342,6 +343,7 @@ export function SocialFeedView({
   onRefresh,
   deepLinkPostId = null,
   deepLinkCommentId = null,
+  deepLinkOpenComments = false,
   deepLinkStoryId = null,
   onDeepLinkConsumed,
 }: SocialFeedViewProps) {
@@ -386,54 +388,107 @@ export function SocialFeedView({
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [storyProgress, setStoryProgress] = useState(0);
   const [storyReplyDraft, setStoryReplyDraft] = useState('');
+  const [storyInputFocused, setStoryInputFocused] = useState(false);
   const [storyReplyBusy, setStoryReplyBusy] = useState(false);
   const [storyLikeBusy, setStoryLikeBusy] = useState(false);
   const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTargetRequest | null>(null);
+  const deepLinkStartedLoadingRef = useRef<string | null>(null);
+  const deepLinkTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (deepLinkStoryId) {
-      if (loading && stories.length === 0) return;
       const idx = stories.findIndex((s) => s.id === deepLinkStoryId);
       if (idx >= 0) {
         setActiveStoryIndex(idx);
         setStoryProgress(0);
+        onDeepLinkConsumed?.();
+        return;
+      }
+      if (loading) {
+        deepLinkStartedLoadingRef.current = `story:${deepLinkStoryId}`;
+        return;
+      }
+      // Wait briefly for refreshFeed() to kick off before giving up
+      if (deepLinkStartedLoadingRef.current !== `story:${deepLinkStoryId}`) {
+        const t = window.setTimeout(() => {
+          onDeepLinkConsumed?.();
+        }, 1800);
+        return () => window.clearTimeout(t);
       }
       onDeepLinkConsumed?.();
       return;
     }
-    if (!deepLinkPostId) return;
-    if (loading && posts.length === 0) return;
+    if (!deepLinkPostId) {
+      deepLinkStartedLoadingRef.current = null;
+      return;
+    }
     const targetPost =
       posts.find((p) => p.id === deepLinkPostId) ??
       savedPosts?.find((p) => p.id === deepLinkPostId);
     if (!targetPost) {
-      if (!loading) onDeepLinkConsumed?.();
+      if (loading) {
+        deepLinkStartedLoadingRef.current = `post:${deepLinkPostId}`;
+        return;
+      }
+      // Give refreshFeed() a moment to start and return fresh posts before clearing the deep link
+      if (deepLinkStartedLoadingRef.current !== `post:${deepLinkPostId}`) {
+        if (deepLinkTimerRef.current) window.clearTimeout(deepLinkTimerRef.current);
+        deepLinkTimerRef.current = window.setTimeout(() => {
+          onDeepLinkConsumed?.();
+        }, 2000);
+        return () => {
+          if (deepLinkTimerRef.current) {
+            window.clearTimeout(deepLinkTimerRef.current);
+            deepLinkTimerRef.current = null;
+          }
+        };
+      }
+      onDeepLinkConsumed?.();
       return;
     }
+
+    if (deepLinkTimerRef.current) {
+      window.clearTimeout(deepLinkTimerRef.current);
+      deepLinkTimerRef.current = null;
+    }
+    deepLinkStartedLoadingRef.current = null;
 
     setFilter('all');
     if (targetPost.mediaKind === 'reel' || targetPost.mediaKind === 'video') {
       setActiveReelId(targetPost.id);
       setReelsViewerOpen(true);
     }
-    if (deepLinkCommentId) {
+    if (deepLinkCommentId || deepLinkOpenComments) {
       setCommentPostId(targetPost.id);
-      setHighlightedCommentId(deepLinkCommentId);
-      const t = window.setTimeout(() => {
-        const el = document.querySelector(`[data-comment-id="${deepLinkCommentId}"]`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }, 320);
-      onDeepLinkConsumed?.();
-      return () => window.clearTimeout(t);
+      if (deepLinkCommentId) {
+        setHighlightedCommentId(deepLinkCommentId);
+        const t = window.setTimeout(() => {
+          const el = document.querySelector(`[data-comment-id="${deepLinkCommentId}"]`);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        }, 380);
+        onDeepLinkConsumed?.();
+        return () => window.clearTimeout(t);
+      }
     }
     onDeepLinkConsumed?.();
-  }, [deepLinkPostId, deepLinkCommentId, deepLinkStoryId, posts, savedPosts, stories, loading, onDeepLinkConsumed]);
+  }, [
+    deepLinkPostId,
+    deepLinkCommentId,
+    deepLinkOpenComments,
+    deepLinkStoryId,
+    posts,
+    savedPosts,
+    stories,
+    loading,
+    onDeepLinkConsumed,
+  ]);
 
   useEffect(() => {
     setStoryReplyDraft('');
+    setStoryInputFocused(false);
   }, [activeStoryIndex]);
 
   // Full-screen swipeable reels/videos viewer
@@ -506,7 +561,9 @@ export function SocialFeedView({
       : null;
 
   useEffect(() => {
-    if (!activeStory || giftTarget) return;
+    if (!activeStory || giftTarget || storyInputFocused || storyReplyDraft.trim().length > 0 || storyReplyBusy) {
+      return;
+    }
     setStoryProgress(0);
     const durationMs = activeStory.mediaKind === 'video' ? 12000 : 6000;
     const stepMs = 100;
@@ -523,7 +580,7 @@ export function SocialFeedView({
       }
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [activeStory, stories.length, giftTarget]);
+  }, [activeStory, stories.length, giftTarget, storyInputFocused, storyReplyDraft, storyReplyBusy]);
 
   const loadSavedPosts = useCallback(async () => {
     setSavedLoading(true);
@@ -2152,17 +2209,19 @@ export function SocialFeedView({
                     <input
                       type="text"
                       value={storyReplyDraft}
+                      onFocus={() => setStoryInputFocused(true)}
+                      onBlur={() => setStoryInputFocused(false)}
                       onChange={(e) => setStoryReplyDraft(e.target.value)}
                       maxLength={320}
                       placeholder="اكتب تعليقاً يصل لدردشته..."
                       data-testid="story-reply-input"
-                      className="min-h-[34px] min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-white/60 focus:outline-none"
+                      className="min-h-[38px] min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-white/60 focus:outline-none"
                     />
                     <button
                       type="submit"
                       disabled={!storyReplyDraft.trim() || storyReplyBusy}
                       aria-label="إرسال تعليق على القصة"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-400 text-[#281202] disabled:opacity-45"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-400 text-[#281202] disabled:opacity-45"
                     >
                       {storyReplyBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

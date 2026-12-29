@@ -10,6 +10,7 @@ import {
   Bell,
   Clapperboard,
   Coins,
+  Crown,
   Gamepad2,
   Gem,
   Headphones,
@@ -41,6 +42,7 @@ import type {
   AppTab,
   CosmeticItem,
   RoomLeagueSnapshot,
+  RoyalGiftBannerEvent,
   VipPackage,
   CurrencyType,
   DirectMessage,
@@ -275,6 +277,7 @@ function AppShell() {
   const [showAgentPortalModal, setShowAgentPortalModal] = useState(false);
   const [agentsRefreshTick, setAgentsRefreshTick] = useState(0);
   const [matchVotingRefreshTick, setMatchVotingRefreshTick] = useState(0);
+  const [gameLeagueRefreshTick, setGameLeagueRefreshTick] = useState(0);
   const [agentPortalRefreshTick, setAgentPortalRefreshTick] = useState(0);
   const [latestAdminActivity, setLatestAdminActivity] = useState<import('./types').MemberActivityEntry | null>(null);
   const [categories, setCategories] = useState<Exclude<RoomCategory, 'الكل'>[]>(DEFAULT_CATEGORIES);
@@ -338,8 +341,12 @@ function AppShell() {
   const [feedDeepLink, setFeedDeepLink] = useState<{
     postId?: string;
     commentId?: string;
+    openComments?: boolean;
     storyId?: string;
   } | null>(null);
+  const [royalGiftBanner, setRoyalGiftBanner] = useState<RoyalGiftBannerEvent | null>(null);
+  const [royalBannerConfirm, setRoyalBannerConfirm] = useState<RoyalGiftBannerEvent | null>(null);
+  const royalBannerTimerRef = useRef<number | null>(null);
   const [openMatchVotingTick, setOpenMatchVotingTick] = useState(0);
   const clearFeedDeepLink = useCallback(() => setFeedDeepLink(null), []);
   const [giftDrawerState, setGiftDrawerState] = useState<{ open: boolean; recipientUid?: string }>({
@@ -621,6 +628,15 @@ function AppShell() {
             new Set([...(data.currentUser.favoriteRoomIds ?? []), ...savedFavs])
           ),
         };
+        // Keep banned authenticated users stably on the ban screen instead of kicking/flickering
+        const hasSignedInSession =
+          isFirebaseSignedInRef.current || (!mergedUser.isDemoAccount && Boolean(mergedUser.uid) && !mergedUser.uid.startsWith('guest_'));
+        if (mergedUser.isBanned && hasSignedInSession) {
+          setCurrentUser(mergedUser);
+          setIsAuthenticated(true);
+          setAuthInitialized(true);
+          return;
+        }
         const verified = isVerifiedAuthenticatedUser(
           mergedUser,
           isFirebaseSignedInRef.current
@@ -755,6 +771,11 @@ function AppShell() {
             }
           }
 
+          if (sessionRes.user.isBanned) {
+            setActiveUid(fbUser.uid);
+            return;
+          }
+
           if (fbUser.uid === activeUid) {
             await loadBootstrap(fbUser.uid);
           } else {
@@ -778,7 +799,7 @@ function AppShell() {
 
   // Real-Time WebSocket Client with Auto-Reconnect & State Resync
   useEffect(() => {
-    if (!isAuthenticated || !activeUid) {
+    if (!isAuthenticated || !activeUid || currentUser.isBanned) {
       setWsReady(false);
       return;
     }
@@ -1194,6 +1215,8 @@ function AppShell() {
             setMatchVotingRefreshTick((t) => t + 1);
           } else if (type === 'room_league:updated' && data.roomLeague) {
             setRoomLeague(data.roomLeague as RoomLeagueSnapshot);
+          } else if (type === 'game_league:updated') {
+            setGameLeagueRefreshTick((t) => t + 1);
           } else if (type === 'admin:activity' && data.entry) {
             setLatestAdminActivity(data.entry as import('./types').MemberActivityEntry);
           } else if (type === 'catalog:updated' && Array.isArray(data.giftCatalog)) {
@@ -1214,6 +1237,14 @@ function AppShell() {
               setLiveVipPackagesCatalog(nextVip);
               setStoreVipPackages(nextVip);
             }
+          } else if (type === 'room:royal-gift-banner' && data.banner) {
+            const banner = data.banner as RoyalGiftBannerEvent;
+            setRoyalGiftBanner(banner);
+            if (royalBannerTimerRef.current) window.clearTimeout(royalBannerTimerRef.current);
+            royalBannerTimerRef.current = window.setTimeout(() => {
+              setRoyalGiftBanner((curr) => (curr?.id === banner.id ? null : curr));
+              royalBannerTimerRef.current = null;
+            }, 10500);
           }
         } catch {
           // Ignore invalid socket payloads
@@ -1246,7 +1277,7 @@ function AppShell() {
       activeSocket?.close();
       wsRef.current = null;
     };
-  }, [activeUid, isAuthenticated, loadBootstrap]);
+  }, [activeUid, isAuthenticated, currentUser.isBanned, loadBootstrap]);
 
   // Fallback reconciliation while a game view is open and WebSocket is temporarily offline
   useEffect(() => {
@@ -1395,6 +1426,7 @@ function AppShell() {
     wsReady,
     isSeated: Boolean(myActiveSeat),
     isMuted: Boolean(myActiveSeat?.isMuted ?? true),
+    isDeafened: Boolean(giftPreferences.sfxMuted),
     allowMicCapture: !isTrialDemoUser,
     onSpeakingChange: handleSpeakingChange,
     onAudioError: showToast,
@@ -3270,6 +3302,14 @@ function AppShell() {
             giftCatalog={giftCatalog}
             giftPreferences={giftPreferences}
             isGiftShowcaseActive={Boolean(giftQueue.activeVip)}
+            royalGiftBanner={royalGiftBanner}
+            onClickRoyalGiftBanner={(banner) => {
+              if (banner.roomId === activeRoom.id) {
+                showToast('أنت بالفعل داخل نفس الغرفة');
+                return;
+              }
+              setRoyalBannerConfirm(banner);
+            }}
             onToggleGiftSfx={handleToggleGiftSfx}
             onToggleAudioChannel={handleToggleAudioChannel}
             onBackToLobby={() => setShowStageScreen(false)}
@@ -3445,19 +3485,6 @@ function AppShell() {
                       </span>
                     )}
                   </button>
-
-                  {ownedRooms.length === 0 && (
-                    <button
-                      type="button"
-                      data-testid="open-create-room-btn"
-                      onClick={() => setShowCreateRoomModal(true)}
-                      aria-label="إنشاء غرفة"
-                      title="إنشاء غرفة"
-                      className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-xl border border-amber-100/75 bg-gradient-to-b from-[#fde07d] via-[#eab33e] to-[#c48118] text-[#311502] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
-                    >
-                      <Plus className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
-                    </button>
-                  )}
                 </div>
               </div>
               <div
@@ -3521,11 +3548,13 @@ function AppShell() {
                 <GamesHubView
                   currentUser={currentUser}
                   friends={friendsList}
+                  communityUsers={communityUsers}
                   myOnlineGames={onlineGames.filter((g) => g.status !== 'finished')}
                   openOnlineGames={openOnlineGames}
                   friendGames={friendOnlineGames}
                   ongoingRoomGames={ongoingRoomGames}
                   onlineInvites={onlineInvites}
+                  onOpenQuests={() => setShowQuestsModal(true)}
                   onMatchmake={handleMatchmakeOnlineGame}
                   onStartPractice={handlePracticeOnlineGame}
                   onChallengeFriend={handleChallengeFriendGame}
@@ -3544,6 +3573,7 @@ function AppShell() {
                   onRespondInvite={handleRespondOnlineInvite}
                   onUserUpdated={(u) => setCurrentUser((prev) => ({ ...prev, ...u }))}
                   matchVotingRefreshTick={matchVotingRefreshTick}
+                  gameLeagueRefreshTick={gameLeagueRefreshTick}
                   openMatchVotingTick={openMatchVotingTick}
                 />
               ) : activeTab === 'feed' ? (
@@ -3564,6 +3594,7 @@ function AppShell() {
                   friends={friendsList}
                   deepLinkPostId={feedDeepLink?.postId ?? null}
                   deepLinkCommentId={feedDeepLink?.commentId ?? null}
+                  deepLinkOpenComments={Boolean(feedDeepLink?.openComments)}
                   deepLinkStoryId={feedDeepLink?.storyId ?? null}
                   onDeepLinkConsumed={clearFeedDeepLink}
                 />
@@ -4363,10 +4394,17 @@ function AppShell() {
 
           // 1. Post / video / reel comment, like, or gift -> jump straight to that post/video & comment
           if (n.postId) {
+            const openComments = Boolean(
+              n.commentId || (n.title && /(علّق|علق|تعليق)/.test(n.title))
+            );
             setShowStageScreen(false);
             setActiveTab('feed');
             refreshFeed();
-            setFeedDeepLink({ postId: n.postId, commentId: n.commentId });
+            setFeedDeepLink({
+              postId: n.postId,
+              commentId: n.commentId,
+              openComments,
+            });
             return;
           }
           // 2. Story like -> jump straight to that story viewer in Feed
@@ -4562,6 +4600,57 @@ function AppShell() {
           className="pointer-events-none fixed bottom-28 left-1/2 z-50 max-w-[390px] -translate-x-1/2 rounded-xl border border-amber-300/35 bg-[#240d49]/95 px-4 py-2.5 text-xs font-medium text-amber-50 shadow-2xl backdrop-blur-md"
         >
           {toastNotice}
+        </div>
+      )}
+
+      {royalBannerConfirm && (
+        <div
+          dir="rtl"
+          data-testid="royal-gift-banner-confirm-modal"
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-[360px] space-y-4 rounded-3xl border border-amber-300/50 bg-gradient-to-b from-[#2f1159] via-[#1c0838] to-[#120426] p-5 text-center shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-300/60 bg-amber-400/20 text-amber-200 shadow-[0_0_20px_rgba(251,191,36,0.45)]">
+              <Crown className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-display text-base font-black text-amber-100">
+                الانتقال إلى الغرفة الملكية
+              </h3>
+              <p className="text-xs leading-relaxed text-purple-100/90">
+                أرسل <span className="font-bold text-amber-300">{royalBannerConfirm.senderName}</span>{' '}
+                هدية <span className="font-bold text-amber-200">{royalBannerConfirm.giftName}</span>{' '}
+                إلى <span className="font-bold text-rose-200">{royalBannerConfirm.recipientName}</span>{' '}
+                في غرفة «{royalBannerConfirm.roomTitle}».
+              </p>
+              <p className="text-[11px] font-semibold text-purple-200/80">
+                هل توافق على مغادرة الغرفة الحالية والانتقال إليها؟
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="royal-banner-accept-btn"
+                onClick={() => {
+                  const targetRoomId = royalBannerConfirm.roomId;
+                  setRoyalBannerConfirm(null);
+                  setRoyalGiftBanner(null);
+                  handleRequestEnterRoom(targetRoomId);
+                }}
+                className="luxe-gold-btn min-h-[44px] rounded-xl text-xs font-black"
+              >
+                موافقة
+              </button>
+              <button
+                type="button"
+                data-testid="royal-banner-reject-btn"
+                onClick={() => setRoyalBannerConfirm(null)}
+                className="min-h-[44px] rounded-xl border border-white/20 bg-white/10 text-xs font-bold text-white transition-colors hover:bg-white/15"
+              >
+                رفض
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -12,6 +12,7 @@ import type {
   AudioConnectionStatus,
   PinnedThrowState,
   SoundboardCategory,
+  RoomGameType,
   ThrowablePlayEvent,
   VotingMatchOutcome,
   VotingMatchStatus,
@@ -206,6 +207,43 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
       const action = isPracticeBotUid(latest.currentTurnUid)
         ? pickBotAction(latest, latest.currentTurnUid)
         : { type: 'roll', isAuto: true };
+      if (!action) return;
+      const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, action);
+      if (res.ok && res.game) {
+        broadcastGameUpdate(gameId);
+        if (res.game.status === 'finished' && res.game.scope === 'room' && res.game.roomId) {
+          emitRoomState(res.game.roomId);
+        }
+      }
+    }, waitMs);
+    botTimersByGameId.set(gameId, timer);
+    return;
+  }
+
+  if (raw.gameType === 'shadow_threads') {
+    const st = raw.state as { turnDeadlineAt?: number; phase?: string };
+    const now = Date.now();
+    const isBot = isPracticeBotUid(raw.currentTurnUid);
+    const defaultWait = isBot ? 750 : 15_000;
+    const deadline = st.turnDeadlineAt ?? (now + defaultWait);
+    const waitMs = Math.max(250, deadline - now);
+    const scheduledUpdatedAt = raw.updatedAt;
+    const scheduledTurnUid = raw.currentTurnUid;
+
+    const timer = setTimeout(() => {
+      botTimersByGameId.delete(gameId);
+      const latest = sawtnaStore.getRawGame(gameId);
+      if (
+        !latest ||
+        latest.status !== 'playing' ||
+        latest.currentTurnUid !== scheduledTurnUid ||
+        latest.updatedAt !== scheduledUpdatedAt
+      ) {
+        return;
+      }
+      const action = isPracticeBotUid(latest.currentTurnUid)
+        ? pickBotAction(latest, latest.currentTurnUid)
+        : { type: 'timeout', actionId: `timeout_${latest.id}_${Date.now()}` };
       if (!action) return;
       const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, action);
       if (res.ok && res.game) {
@@ -1529,6 +1567,31 @@ async function startServer(): Promise<void> {
         type: 'room_league:updated',
         roomLeague: sawtnaStore.getRoomLeagueSnapshot(),
       });
+      const royalEv = (result.events ?? []).find(
+        (ev) =>
+          ev.gift.tier === 'royal' ||
+          ev.gift.tier === 'luxury' ||
+          ev.gift.tier === 'vip' ||
+          ev.gift.tier === 'diamond'
+      );
+      if (royalEv && result.room) {
+        const count = (result.events ?? []).length;
+        broadcastAll({
+          type: 'room:royal-gift-banner',
+          banner: {
+            id: royalEv.id,
+            roomId: effectiveRoomId,
+            roomTitle: result.room.title,
+            senderName: royalEv.senderName,
+            senderAvatar: royalEv.senderAvatar,
+            recipientName: count > 1 ? 'جميع المتحدثين' : royalEv.recipientName,
+            giftName: royalEv.gift.name,
+            giftImageUrl: royalEv.gift.imageUrl,
+            quantity: royalEv.quantity,
+            createdAt: royalEv.createdAt,
+          },
+        });
+      }
     } else if (result.targetGameId) {
       for (const ev of result.events ?? []) {
         broadcastToGameViewers(result.targetGameId, {
@@ -1797,6 +1860,27 @@ async function startServer(): Promise<void> {
     });
   });
 
+  app.get('/api/game-leagues', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    res.json({
+      ok: true,
+      gameLeagues: sawtnaStore.getAllGameLeaguesSnapshot(uid || undefined),
+    });
+  });
+
+  app.get('/api/game-leagues/:gameType', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const gt = String(req.params.gameType || '') as RoomGameType;
+    if (!['uno', 'domino', 'snakes_ladders', 'chess', 'shadow_threads'].includes(gt)) {
+      res.status(400).json({ ok: false, error: 'نوع اللعبة غير صالح.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      gameLeague: sawtnaStore.getGameLeagueSnapshot(gt, uid || undefined),
+    });
+  });
+
   app.get('/api/users/:uid/public-profile', (req: Request, res: Response) => {
     const viewerUid = getUidFromReq(req);
     const targetUid = String(req.params.uid || '').trim();
@@ -2010,7 +2094,7 @@ async function startServer(): Promise<void> {
   app.post('/api/online-games/matchmake', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const { gameType, mode, maxPlayers, matchMode, targetPoints, stakeCurrency, entryFee } = (req.body || {}) as {
-      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
       mode?: 'matchmake' | 'create_public';
       maxPlayers?: 2 | 4;
       matchMode?: 'single_round' | 'points';
@@ -2049,7 +2133,7 @@ async function startServer(): Promise<void> {
   app.post('/api/online-games/practice', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const { gameType, maxPlayers, matchMode, targetPoints } = (req.body || {}) as {
-      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
       maxPlayers?: 2 | 4;
       matchMode?: 'single_round' | 'points';
       targetPoints?: number;
@@ -2079,7 +2163,7 @@ async function startServer(): Promise<void> {
     const uid = getUidFromReq(req);
     const { gameType, friendUid, maxPlayers, matchMode, targetPoints, stakeCurrency, entryFee } =
       (req.body || {}) as {
-        gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+        gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
         friendUid: string;
         maxPlayers?: 2 | 4;
         matchMode?: 'single_round' | 'points';
@@ -2752,8 +2836,14 @@ async function startServer(): Promise<void> {
       return;
     }
     broadcastGameUpdate(result.game.id);
-    if (result.game.status === 'finished' && result.game.scope === 'room' && result.game.roomId) {
-      emitRoomState(result.game.roomId);
+    if (result.game.status === 'finished') {
+      if (result.game.scope === 'room' && result.game.roomId) {
+        emitRoomState(result.game.roomId);
+      }
+      broadcastAll({
+        type: 'game_league:updated',
+        gameType: result.game.gameType,
+      });
     }
     const boot = sawtnaStore.getBootstrap(uid);
     res.json({
@@ -3417,6 +3507,61 @@ async function startServer(): Promise<void> {
       res.json({
         ok: true,
         roomLeague: result.league,
+        historyEntry: result.historyEntry,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/game-leagues/:gameType/config',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const gt = String(req.params.gameType || '') as RoomGameType;
+      const { title, prizesGems } = (req.body || {}) as {
+        title?: string;
+        prizesGems?: number[];
+      };
+      const result = sawtnaStore.updateGameLeagueConfig(uid, gt, { title, prizesGems });
+      if (!result.ok || !result.league) {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastAll({
+        type: 'game_league:updated',
+        gameType: gt,
+      });
+      res.json({ ok: true, gameLeague: result.league });
+    }
+  );
+
+  app.post(
+    '/api/admin/game-leagues/:gameType/distribute',
+    requireVerifiedAdmin,
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const gt = String(req.params.gameType || '') as RoomGameType;
+      const result = sawtnaStore.distributeGameLeaguePrizes(uid, gt);
+      if (!result.ok || !result.league) {
+        res.status(400).json(result);
+        return;
+      }
+      for (const notif of result.notifications ?? []) {
+        sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+      }
+      for (const targetUid of result.affectedUids ?? []) {
+        const updatedUser = sawtnaStore.getUser(targetUid);
+        if (updatedUser) {
+          sendToUid(targetUid, { type: 'user:updated', user: updatedUser });
+        }
+      }
+      broadcastAll({
+        type: 'game_league:updated',
+        gameType: gt,
+      });
+      res.json({
+        ok: true,
+        gameLeague: result.league,
         historyEntry: result.historyEntry,
       });
     }
@@ -4873,6 +5018,26 @@ async function startServer(): Promise<void> {
       });
     } catch (err) {
       console.error('[RoomLeague] Rotation check failed:', err);
+    }
+
+    try {
+      const glRes = sawtnaStore.checkAndAutoRotateGameLeagues();
+      if (glRes.rotatedGames.length > 0) {
+        for (const notif of glRes.notifications) {
+          sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+        }
+        for (const targetUid of glRes.affectedUids) {
+          const updatedUser = sawtnaStore.getUser(targetUid);
+          if (updatedUser) {
+            sendToUid(targetUid, { type: 'user:updated', user: updatedUser });
+          }
+        }
+        for (const gt of glRes.rotatedGames) {
+          broadcastAll({ type: 'game_league:updated', gameType: gt });
+        }
+      }
+    } catch (err) {
+      console.error('[GameLeague] Rotation check failed:', err);
     }
   };
 

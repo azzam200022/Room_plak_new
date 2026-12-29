@@ -909,6 +909,8 @@ export function ThreeGameStage({
       case 'uno':
         handle = buildUnoScene(game, viewerUid, { maxAnisotropy: maxAniso });
         break;
+      default:
+        return;
     }
 
     scene.add(handle.group);

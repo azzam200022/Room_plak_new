@@ -16,6 +16,7 @@ interface UseAgoraAudioOptions {
   wsReady: boolean;
   isSeated: boolean;
   isMuted: boolean;
+  isDeafened?: boolean;
   allowMicCapture?: boolean;
   onSpeakingChange?: (speaking: boolean) => void;
   onAudioError?: (message: string) => void;
@@ -30,6 +31,7 @@ export function useAgoraAudio({
   wsReady,
   isSeated,
   isMuted,
+  isDeafened = false,
   allowMicCapture = true,
   onSpeakingChange,
   onAudioError,
@@ -65,6 +67,7 @@ export function useAgoraAudio({
 
   const isSeatedRef = useRef(isSeated);
   const isMutedRef = useRef(isMuted);
+  const isDeafenedRef = useRef(isDeafened);
   const allowMicCaptureRef = useRef(allowMicCapture);
   const onSpeakingChangeRef = useRef(onSpeakingChange);
   const onAudioErrorRef = useRef(onAudioError);
@@ -72,10 +75,31 @@ export function useAgoraAudio({
 
   isSeatedRef.current = isSeated;
   isMutedRef.current = isMuted;
+  isDeafenedRef.current = isDeafened;
   allowMicCaptureRef.current = allowMicCapture;
   onSpeakingChangeRef.current = onSpeakingChange;
   onAudioErrorRef.current = onAudioError;
   wsRef.current = ws;
+
+  useEffect(() => {
+    const client = clientRef.current;
+    if (!client) return;
+    for (const remoteUser of client.remoteUsers) {
+      const track = remoteUser.audioTrack;
+      if (!track) continue;
+      try {
+        if (isDeafened) {
+          track.setVolume(0);
+          track.stop();
+        } else {
+          track.setVolume(100);
+          track.play();
+        }
+      } catch {
+        // Ignore transient remote playback errors
+      }
+    }
+  }, [isDeafened]);
 
   const sendAudioStatus = useCallback((targetRoomId: string, status: AudioConnectionStatus) => {
     const socket = wsRef.current;
@@ -424,7 +448,13 @@ export function useAgoraAudio({
           try {
             await client.subscribe(user, 'audio');
             if (sessionSeqRef.current === seq) {
-              user.audioTrack?.play();
+              if (isDeafenedRef.current) {
+                user.audioTrack?.setVolume(0);
+                user.audioTrack?.stop();
+              } else {
+                user.audioTrack?.setVolume(100);
+                user.audioTrack?.play();
+              }
               remoteUidsRef.current.add(String(user.uid));
               syncPeersCount();
             }
@@ -504,7 +534,13 @@ export function useAgoraAudio({
             try {
               await client.subscribe(remoteUser, 'audio');
               if (sessionSeqRef.current === seq) {
-                remoteUser.audioTrack?.play();
+                if (isDeafenedRef.current) {
+                  remoteUser.audioTrack?.setVolume(0);
+                  remoteUser.audioTrack?.stop();
+                } else {
+                  remoteUser.audioTrack?.setVolume(100);
+                  remoteUser.audioTrack?.play();
+                }
               }
             } catch {
               // Ignore remote subscribe error during initial sync

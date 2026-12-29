@@ -43,6 +43,7 @@ import { AdminActivityLogTab } from './AdminActivityLogTab';
 import { AdminReportDetailsModal } from './AdminReportDetailsModal';
 import { AdminMatchVotingTab } from './AdminMatchVotingTab';
 import { AdminRoomLeagueTab } from './AdminRoomLeagueTab';
+import { AdminGameLeaguesTab } from './AdminGameLeaguesTab';
 import { AdminAchievementsTab } from './AdminAchievementsTab';
 import { OwnerEmblem } from './OwnerEmblem';
 import { formatUserCoins, PRIMARY_OWNER_EMAIL } from '../utils/ownerPrivileges';
@@ -81,7 +82,7 @@ interface AdminDashboardViewProps {
   latestActivity?: import('../types').MemberActivityEntry | null;
 }
 
-type AdminTab = 'stats' | 'users' | 'agents' | 'audit' | 'activity' | 'rooms' | 'room_league' | 'gifts' | 'store' | 'achievements' | 'reports' | 'games' | 'match_voting';
+type AdminTab = 'stats' | 'users' | 'agents' | 'audit' | 'activity' | 'rooms' | 'room_league' | 'game_leagues' | 'gifts' | 'store' | 'achievements' | 'reports' | 'games' | 'match_voting';
 type UserFilter = 'all' | 'vip' | 'banned' | 'admins';
 type RoomFilter = 'all' | 'live' | 'ended' | 'featured';
 type GiftFilter = 'all' | 'classic' | 'featured' | 'royal';
@@ -631,6 +632,7 @@ export function AdminDashboardView({
             { id: 'audit', label: 'مصادر الأموال' },
             { id: 'rooms', label: 'الغرف' },
             { id: 'room_league', label: 'دوري الغرف' },
+            { id: 'game_leagues', label: 'دوري الألعاب' },
             { id: 'gifts', label: 'الهدايا' },
             { id: 'store', label: 'المتجر' },
             { id: 'achievements', label: 'مكافآت الإنجازات' },
@@ -1769,6 +1771,12 @@ export function AdminDashboardView({
             setNotice(message);
             onRoomLeagueSynced?.(league);
           }}
+        />
+      ) : tab === 'game_leagues' ? (
+        <AdminGameLeaguesTab
+          actorUid={currentUser.uid}
+          adminToken={adminToken}
+          onNotice={(message) => setNotice(message)}
         />
       ) : tab === 'achievements' ? (
         <AdminAchievementsTab

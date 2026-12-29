@@ -489,7 +489,13 @@ export function ThrowableActionBar({
           {title}
         </p>
       )}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      <div
+        className={
+          THROWABLE_ACTIONS_CATALOG.length <= 8
+            ? 'grid grid-cols-4 gap-1.5'
+            : 'grid grid-flow-col grid-rows-2 auto-cols-[minmax(52px,1fr)] gap-1.5 overflow-x-auto pb-1'
+        }
+      >
         {THROWABLE_ACTIONS_CATALOG.map((item) => (
           <button
             key={item.id}
@@ -497,8 +503,8 @@ export function ThrowableActionBar({
             data-testid={`throw-action-btn-${item.id}`}
             onClick={() => onSelectAction(item.id)}
             title={item.label}
-            className={`flex shrink-0 flex-col items-center justify-center rounded-xl border border-white/12 bg-[#2a1252]/85 transition-transform hover:scale-105 hover:border-amber-300/70 active:scale-90 ${
-              compact ? 'h-10 min-w-[44px] px-1.5' : 'h-12 min-w-[50px] px-1.5'
+            className={`flex flex-col items-center justify-center rounded-xl border border-white/12 bg-[#2a1252]/85 transition-transform hover:scale-105 hover:border-amber-300/70 active:scale-90 ${
+              compact ? 'h-11 px-1.5' : 'h-12 px-1.5'
             }`}
           >
             <span className={compact ? 'text-lg leading-none' : 'text-xl leading-none'}>

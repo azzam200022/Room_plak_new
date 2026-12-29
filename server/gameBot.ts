@@ -10,6 +10,7 @@ import {
   type UnoColor,
   type UnoState,
 } from './gameEngines.ts';
+import { pickShadowThreadsBotAction } from '../games/shadow_threads/engine.ts';
 
 export const PRACTICE_BOT_UID = 'bot_practice_1';
 
@@ -226,5 +227,7 @@ export function pickBotAction(
       return { type: 'roll' };
     case 'uno':
       return pickUnoBotMove(game.state as unknown as UnoState, botUid);
+    case 'shadow_threads':
+      return pickShadowThreadsBotAction(game, botUid);
   }
 }

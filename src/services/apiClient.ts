@@ -28,6 +28,8 @@ import type {
   RoomCategory,
   RoomEventState,
   RoomEventType,
+  GameLeagueHistoryEntry,
+  GameLeagueSnapshot,
   RoomGameState,
   RoomGameType,
   RoomLanguage,
@@ -1728,6 +1730,36 @@ export function distributeAdminRoomLeagueApi(
   adminToken: string
 ): Promise<{ ok: true; roomLeague: RoomLeagueSnapshot; historyEntry?: RoomLeagueHistoryEntry }> {
   return apiFetch('/api/admin/room-league/distribute', uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+  });
+}
+
+export function fetchGameLeaguesApi(
+  uid: string
+): Promise<{ ok: true; gameLeagues: Record<RoomGameType, GameLeagueSnapshot> }> {
+  return apiFetch('/api/game-leagues', uid);
+}
+
+export function updateAdminGameLeagueConfigApi(
+  uid: string,
+  adminToken: string,
+  gameType: RoomGameType,
+  payload: { title?: string; prizesGems?: [number, number, number] }
+): Promise<{ ok: true; gameLeague: GameLeagueSnapshot }> {
+  return apiFetch(`/api/admin/game-leagues/${encodeURIComponent(gameType)}/config`, uid, {
+    method: 'POST',
+    headers: { 'x-admin-token': adminToken },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function distributeAdminGameLeagueApi(
+  uid: string,
+  adminToken: string,
+  gameType: RoomGameType
+): Promise<{ ok: true; gameLeague: GameLeagueSnapshot; historyEntry?: GameLeagueHistoryEntry }> {
+  return apiFetch(`/api/admin/game-leagues/${encodeURIComponent(gameType)}/distribute`, uid, {
     method: 'POST',
     headers: { 'x-admin-token': adminToken },
   });

@@ -7,6 +7,56 @@ export function GameEmblemSvg({
   type: RoomGameType;
   className?: string;
 }) {
+  if (type === 'shadow_threads') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <defs>
+          <radialGradient id="stEmblemBg" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stopColor="#3c1b70" />
+            <stop offset="100%" stopColor="#14072c" />
+          </radialGradient>
+          <radialGradient id="stEmblemGold" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#fff4c4" />
+            <stop offset="55%" stopColor="#e6b84d" />
+            <stop offset="100%" stopColor="#9e6d1c" />
+          </radialGradient>
+        </defs>
+        <rect
+          x="3"
+          y="3"
+          width="58"
+          height="58"
+          rx="16"
+          fill="url(#stEmblemBg)"
+          stroke="rgba(245,198,84,0.65)"
+          strokeWidth="1.6"
+        />
+        <circle cx="32" cy="32" r="22" fill="none" stroke="#d9aa4c" strokeWidth="1.3" opacity="0.85" />
+        <circle cx="32" cy="32" r="15" fill="none" stroke="#f5d273" strokeWidth="1.15" opacity="0.78" />
+        <circle cx="32" cy="32" r="8.5" fill="url(#stEmblemGold)" stroke="#fff4cc" strokeWidth="1.1" />
+        {/* Bridges */}
+        <line x1="32" y1="10" x2="32" y2="23.5" stroke="#fce6a2" strokeWidth="1.4" />
+        <line x1="32" y1="40.5" x2="32" y2="54" stroke="#d9aa4c" strokeWidth="1.2" opacity="0.8" />
+        <line x1="10" y1="32" x2="17" y2="32" stroke="#d9aa4c" strokeWidth="1.2" opacity="0.8" />
+        <line x1="47" y1="32" x2="54" y2="32" stroke="#d9aa4c" strokeWidth="1.2" opacity="0.8" />
+        {/* Corner mini home dots */}
+        <circle cx="13" cy="13" r="4.5" fill="#2f9e4f" stroke="#86efac" strokeWidth="1" />
+        <circle cx="51" cy="13" r="4.5" fill="#2b75b8" stroke="#93c5fd" strokeWidth="1" />
+        <circle cx="13" cy="51" r="4.5" fill="#d49e2a" stroke="#fef08a" strokeWidth="1" />
+        <circle cx="51" cy="51" r="4.5" fill="#c73636" stroke="#fca5a5" strokeWidth="1" />
+        {/* Center eye/cloak sigil */}
+        <path
+          d="M25.5 32 Q32 26.8 38.5 32 Q32 37.2 25.5 32 Z"
+          fill="#240e46"
+          stroke="#fff6d6"
+          strokeWidth="1.1"
+        />
+        <circle cx="32" cy="32" r="2.2" fill="#d8b4fe" />
+        <circle cx="32" cy="32" r="1" fill="#1b0836" />
+      </svg>
+    );
+  }
+
   if (type === 'chess') {
     return (
       <svg viewBox="0 0 64 64" className={className} aria-hidden="true">

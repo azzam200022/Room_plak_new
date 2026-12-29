@@ -80,6 +80,7 @@ function isMeaningfulGiftOverride(seed: GiftItem, candidate: GiftItem): boolean 
     candidate.name !== seed.name ||
     (candidate.subtitle ?? '') !== (seed.subtitle ?? '') ||
     candidate.price !== seed.price ||
+    (candidate.currency ?? 'coins') !== (seed.currency ?? 'coins') ||
     candidate.tier !== seed.tier ||
     (candidate.imageUrl ?? '') !== (seed.imageUrl ?? '') ||
     (candidate.videoUrl ?? '') !== (seed.videoUrl ?? '') ||
@@ -129,6 +130,10 @@ export function mergeGiftCatalogSnapshots(
           name: item.name?.trim() || base.name,
           subtitle: item.subtitle !== undefined ? item.subtitle : base.subtitle,
           price: nextPrice,
+          currency:
+            item.currency === 'gems' || item.currency === 'coins'
+              ? item.currency
+              : base.currency,
           tier: item.tier || base.tier,
           displayMode: item.displayMode || base.displayMode,
           accentHex: item.accentHex || base.accentHex,

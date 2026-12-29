@@ -62,6 +62,7 @@ import type {
   RoomMicLayout,
   RoomPrivacy,
   RoomSeat,
+  RoyalGiftBannerEvent,
   PinnedThrowState,
   SoundboardCategory,
   SoundboardPlayEvent,
@@ -162,6 +163,8 @@ interface VoiceRoomStageProps {
   giftCatalog?: GiftItem[];
   giftPreferences: GiftPreferences;
   isGiftShowcaseActive?: boolean;
+  royalGiftBanner?: RoyalGiftBannerEvent | null;
+  onClickRoyalGiftBanner?: (banner: RoyalGiftBannerEvent) => void;
   onToggleGiftSfx: () => void;
   onToggleAudioChannel: () => void;
   onBackToLobby: () => void;
@@ -403,6 +406,8 @@ export function VoiceRoomStage({
   giftCatalog,
   giftPreferences,
   isGiftShowcaseActive = false,
+  royalGiftBanner = null,
+  onClickRoyalGiftBanner,
   onToggleGiftSfx,
   onToggleAudioChannel,
   onBackToLobby,
@@ -889,12 +894,15 @@ export function VoiceRoomStage({
   };
 
   useEffect(() => {
+    const effectiveVolume = giftPreferences.sfxMuted ? 0 : musicVolume;
     if (musicGainRef.current) {
-      musicGainRef.current.gain.value = musicVolume;
-    } else if (musicAudioRef.current) {
-      musicAudioRef.current.volume = musicVolume;
+      musicGainRef.current.gain.value = effectiveVolume;
     }
-  }, [musicVolume]);
+    if (musicAudioRef.current) {
+      musicAudioRef.current.muted = giftPreferences.sfxMuted;
+      musicAudioRef.current.volume = effectiveVolume;
+    }
+  }, [musicVolume, giftPreferences.sfxMuted]);
 
   // Automatically stop & unpublish music if speaker leaves the mic
   useEffect(() => {
@@ -1508,6 +1516,42 @@ export function VoiceRoomStage({
           </span>
         ))}
       </div>
+
+      {/* Global Royal Gift Announcement Marquee (visible across all rooms) */}
+      {royalGiftBanner && (
+        <button
+          type="button"
+          data-testid="global-royal-gift-banner"
+          onClick={() => onClickRoyalGiftBanner?.(royalGiftBanner)}
+          className="royal-gift-marquee-wrap relative z-[55] flex h-9 w-full shrink-0 items-center overflow-hidden border-b border-amber-300/60 bg-gradient-to-l from-[#3c125e]/95 via-[#7c2d12]/95 to-[#3c125e]/95 px-2 text-right shadow-[0_6px_18px_rgba(0,0,0,0.55)] backdrop-blur-md transition-opacity hover:opacity-95 active:opacity-90"
+        >
+          <span className="pointer-events-none z-10 ml-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-amber-200/70 bg-amber-400/25 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.65)]">
+            <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <div className="royal-gift-marquee-track gap-2 whitespace-nowrap text-[11px] font-black text-amber-50">
+              {royalGiftBanner.giftImageUrl && (
+                <img
+                  src={royalGiftBanner.giftImageUrl}
+                  alt=""
+                  className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-amber-300/70"
+                />
+              )}
+              <span className="text-amber-300">{royalGiftBanner.senderName}</span>
+              <span className="text-amber-50/90">أرسل هدية ملكية</span>
+              <span className="rounded-full bg-amber-400/25 px-1.5 py-0.5 text-[10px] text-amber-200">
+                {royalGiftBanner.giftName}
+                {royalGiftBanner.quantity > 1 ? ` ×${royalGiftBanner.quantity}` : ''}
+              </span>
+              <span className="text-amber-50/90">إلى</span>
+              <span className="text-rose-200">{royalGiftBanner.recipientName}</span>
+              <span className="text-purple-200/90">
+                في غرفة «{royalGiftBanner.roomTitle}» — اضغط للانضمام
+              </span>
+            </div>
+          </div>
+        </button>
+      )}
 
       {/* Fixed Top Room Header (single clean row: Room Image + Name + Level, Invite, Settings, Report, Leave) */}
       <header className="relative z-[40] shrink-0 bg-gradient-to-b from-[#0b0419]/62 via-[#0b0419]/28 to-transparent px-3 py-2">
@@ -2215,6 +2259,7 @@ export function VoiceRoomStage({
                 snakes_ladders: 'الحية والدرج 3D',
                 chess: 'الشطرنج 3D',
                 uno: 'أونو 3D',
+                shadow_threads: 'خيوط الظل',
               };
               const turnPlayer = activeGame.players.find((p) => p.uid === activeGame.currentTurnUid);
               const maxSeats = activeGame.gameType === 'chess' ? 2 : (activeGame.maxPlayers ?? 4);
@@ -2692,8 +2737,8 @@ export function VoiceRoomStage({
             type="button"
             onClick={onToggleGiftSfx}
             data-testid="toggle-gift-sfx-btn"
-            aria-label={giftPreferences.sfxMuted ? 'تفعيل صوت الهدايا' : 'كتم صوت الهدايا'}
-            title={giftPreferences.sfxMuted ? 'تفعيل الصوت' : 'كتم الصوت'}
+            aria-label={giftPreferences.sfxMuted ? 'تفعيل صوت الاستماع' : 'كتم صوت الاستماع'}
+            title={giftPreferences.sfxMuted ? 'تفعيل صوت الاستماع والهدايا' : 'كتم صوت الاستماع والهدايا'}
             className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all active:scale-95 ${
               giftPreferences.sfxMuted
                 ? 'border-rose-400/55 bg-rose-950/90 text-rose-300 hover:bg-rose-900'
@@ -3505,7 +3550,13 @@ export function VoiceRoomStage({
                       }}
                     />
                   )}
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div
+                    className={
+                      ANIMATED_SMILEYS_CATALOG.length <= 8
+                        ? 'grid grid-cols-4 gap-1.5'
+                        : 'grid grid-cols-6 gap-1.5'
+                    }
+                  >
                     {ANIMATED_SMILEYS_CATALOG.map((item) => (
                       <button
                         key={item.id}
@@ -3528,12 +3579,12 @@ export function VoiceRoomStage({
                           setReplyingTo(null);
                           setShowEmojiPicker(false);
                         }}
-                        className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-white/10 bg-[#27104c]/75 py-2 transition-transform hover:border-amber-300/60 active:scale-95"
+                        className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-white/10 bg-[#27104c]/75 py-1.5 transition-transform hover:border-amber-300/60 active:scale-95"
                       >
-                        <span className={`text-2xl leading-none ${item.animClass}`}>
+                        <span className={`text-xl leading-none ${item.animClass}`}>
                           {item.emoji}
                         </span>
-                        <span className="text-[9.5px] font-bold text-purple-100/90">
+                        <span className="max-w-full truncate px-0.5 text-[8.5px] font-bold text-purple-100/90">
                           {item.label}
                         </span>
                       </button>
@@ -3548,7 +3599,13 @@ export function VoiceRoomStage({
                     <span>ملصقات متحركة (تظهر على صورتك 3 ثوانٍ)</span>
                     <span className="text-[9.5px] text-emerald-300">مجانية</span>
                   </p>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div
+                    className={
+                      BUILT_IN_ANIMATED_STICKERS.length <= 8
+                        ? 'grid grid-cols-4 gap-1.5'
+                        : 'grid grid-cols-6 gap-1.5'
+                    }
+                  >
                     {BUILT_IN_ANIMATED_STICKERS.map((stk) => (
                       <button
                         key={stk.id}
@@ -3564,52 +3621,61 @@ export function VoiceRoomStage({
                           setReplyingTo(null);
                           setShowEmojiPicker(false);
                         }}
-                        className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-amber-300/20 bg-[#27104c]/80 p-1.5 transition-transform hover:scale-105 hover:border-amber-300/60 active:scale-95"
+                        className="flex flex-col items-center justify-center gap-0.5 rounded-xl border border-amber-300/20 bg-[#27104c]/80 p-1 transition-transform hover:scale-105 hover:border-amber-300/60 active:scale-95"
                       >
                         <img
                           src={stk.url}
                           alt={stk.label}
                           decoding="async"
-                          className="h-10 w-10 object-contain"
+                          className="h-9 w-9 object-contain"
                         />
-                        <span className="truncate text-[9px] font-bold text-purple-100/85">
+                        <span className="max-w-full truncate text-[8.5px] font-bold text-purple-100/85">
                           {stk.label}
                         </span>
                       </button>
                     ))}
                   </div>
                 </div>
-                {ownedStickerPacks.map((pack) => (
-                  <div key={pack.id}>
-                    <p className="mb-1 text-[10.5px] font-bold text-amber-200">{pack.name}</p>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {(pack.stickers ?? []).map((url) => (
-                        <button
-                          key={url}
-                          type="button"
-                          onClick={() => {
-                            onSendMessage(
-                              'ملصق',
-                              replyingTo ? buildReplyTarget(replyingTo) : undefined,
-                              undefined,
-                              url
-                            );
-                            setReplyingTo(null);
-                            setShowEmojiPicker(false);
-                          }}
-                          className="flex aspect-square items-center justify-center rounded-xl border border-white/10 bg-[#27104c]/75 p-1 transition-transform hover:border-amber-300/50 active:scale-95"
-                        >
-                          <img
-                            src={url}
-                            alt={pack.name}
-                            loading="lazy"
-                            className="h-full w-full object-contain"
-                          />
-                        </button>
-                      ))}
+                {ownedStickerPacks.map((pack) => {
+                  const packStickers = pack.stickers ?? [];
+                  return (
+                    <div key={pack.id}>
+                      <p className="mb-1 text-[10.5px] font-bold text-amber-200">{pack.name}</p>
+                      <div
+                        className={
+                          packStickers.length <= 8
+                            ? 'grid grid-cols-4 gap-1.5'
+                            : 'grid grid-cols-6 gap-1.5'
+                        }
+                      >
+                        {packStickers.map((url) => (
+                          <button
+                            key={url}
+                            type="button"
+                            onClick={() => {
+                              onSendMessage(
+                                'ملصق',
+                                replyingTo ? buildReplyTarget(replyingTo) : undefined,
+                                undefined,
+                                url
+                              );
+                              setReplyingTo(null);
+                              setShowEmojiPicker(false);
+                            }}
+                            className="flex aspect-square items-center justify-center rounded-xl border border-white/10 bg-[#27104c]/75 p-1 transition-transform hover:border-amber-300/50 active:scale-95"
+                          >
+                            <img
+                              src={url}
+                              alt={pack.name}
+                              loading="lazy"
+                              className="h-full w-full object-contain"
+                            />
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -4035,7 +4101,11 @@ export function VoiceRoomStage({
                       }}
                     />
                   )}
-                  <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/25 px-2 py-1.5">
+                  <div
+                    className={`grid gap-1.5 rounded-xl border border-white/10 bg-black/25 p-2 ${
+                      ANIMATED_SMILEYS_CATALOG.length <= 8 ? 'grid-cols-4' : 'grid-cols-6'
+                    }`}
+                  >
                     {ANIMATED_SMILEYS_CATALOG.map((item) => (
                       <button
                         key={item.id}
@@ -4056,7 +4126,7 @@ export function VoiceRoomStage({
                           setSelectedSpeaker(null);
                         }}
                         title={item.label}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#27104c]/80 text-lg transition-transform hover:border-amber-300/60 active:scale-90"
+                        className="flex h-9 w-full items-center justify-center rounded-lg border border-white/10 bg-[#27104c]/80 text-lg transition-transform hover:border-amber-300/60 active:scale-90"
                       >
                         <span className={item.animClass}>{item.emoji}</span>
                       </button>

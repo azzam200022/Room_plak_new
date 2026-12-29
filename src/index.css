@@ -203,6 +203,28 @@
   animation-play-state: paused;
 }
 
+@keyframes royal-gift-marquee {
+  0% {
+    transform: translateX(-10%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.royal-gift-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  align-items: center;
+  animation: royal-gift-marquee 11s linear infinite;
+  will-change: transform;
+}
+
+.royal-gift-marquee-wrap:hover .royal-gift-marquee-track,
+.royal-gift-marquee-wrap:active .royal-gift-marquee-track {
+  animation-play-state: paused;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -265,6 +265,19 @@ export type GiftSoundEffect =
   | 'royal_horn'
   | 'engine_whoosh';
 
+export interface RoyalGiftBannerEvent {
+  id: string;
+  roomId: string;
+  roomTitle: string;
+  senderName: string;
+  senderAvatar?: string;
+  recipientName: string;
+  giftName: string;
+  giftImageUrl?: string;
+  quantity: number;
+  createdAt: number;
+}
+
 export interface GiftItem {
   id: string;
   name: string;
@@ -449,7 +462,8 @@ export type WalletTxKind =
   | 'match_vote_stake'
   | 'match_vote_payout'
   | 'match_vote_refund'
-  | 'room_league_prize';
+  | 'room_league_prize'
+  | 'game_league_prize';
 
 export interface WalletTransaction {
   id: string;
@@ -621,7 +635,7 @@ export interface AuditLogEntry {
   createdAt: number;
 }
 
-export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
 
 export type GameScope = 'room' | 'online';
 
@@ -1276,3 +1290,66 @@ export interface RoomLeagueSnapshot {
   standings: RoomLeagueStandingEntry[];
   history: RoomLeagueHistoryEntry[];
 }
+
+export interface GameLeaguePlayerStats {
+  uid: string;
+  points: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  gamesPlayed: number;
+}
+
+export interface GameLeagueConfig {
+  gameType: RoomGameType;
+  title: string;
+  roundNumber: number;
+  prizesGems: [number, number, number];
+  roundStartedAt: number;
+  roundEndsAt: number;
+  updatedAt: number;
+}
+
+export interface GameLeagueStandingEntry {
+  rank: number;
+  uid: string;
+  displayName: string;
+  avatarUrl?: string;
+  avatarFrame?: string;
+  level: number;
+  points: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  gamesPlayed: number;
+  prizeGems: number;
+}
+
+export interface GameLeagueHistoryWinner {
+  rank: 1 | 2 | 3;
+  uid: string;
+  displayName: string;
+  points: number;
+  wins: number;
+  prizeGems: number;
+}
+
+export interface GameLeagueHistoryEntry {
+  id: string;
+  gameType: RoomGameType;
+  roundNumber: number;
+  title: string;
+  distributedAt: number;
+  distributedByUid: string;
+  distributedByName: string;
+  winners: GameLeagueHistoryWinner[];
+}
+
+export interface GameLeagueSnapshot {
+  gameType: RoomGameType;
+  config: GameLeagueConfig;
+  standings: GameLeagueStandingEntry[];
+  myEntry: GameLeagueStandingEntry | null;
+  history: GameLeagueHistoryEntry[];
+}
+

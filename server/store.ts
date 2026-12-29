@@ -53,6 +53,12 @@ import type {
   RoomGameState,
   RoomGameType,
   RoomLanguage,
+  GameLeagueConfig,
+  GameLeagueHistoryEntry,
+  GameLeagueHistoryWinner,
+  GameLeaguePlayerStats,
+  GameLeagueSnapshot,
+  GameLeagueStandingEntry,
   RoomLeagueConfig,
   RoomLeagueHistoryEntry,
   RoomLeagueHistoryWinner,
@@ -262,6 +268,9 @@ export interface PersistedStore {
   roomLeagueConfig?: RoomLeagueConfig;
   roomLeaguePointsByRoom?: Record<string, number>;
   roomLeagueHistory?: RoomLeagueHistoryEntry[];
+  gameLeagueConfigs?: Partial<Record<RoomGameType, GameLeagueConfig>>;
+  gameLeagueStatsByGame?: Partial<Record<RoomGameType, Record<string, GameLeaguePlayerStats>>>;
+  gameLeagueHistoryByGame?: Partial<Record<RoomGameType, GameLeagueHistoryEntry[]>>;
 }
 
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -528,6 +537,10 @@ class SawtnaStore {
         name: saved.name || regGift.name,
         subtitle: saved.subtitle ?? regGift.subtitle,
         price: typeof saved.price === 'number' && saved.price > 0 ? saved.price : regGift.price,
+        currency:
+          saved.currency === 'gems' || saved.currency === 'coins'
+            ? saved.currency
+            : regGift.currency,
         tier: saved.tier || regGift.tier,
         displayMode: saved.displayMode || regGift.displayMode,
         accentHex: saved.accentHex || regGift.accentHex,
@@ -693,7 +706,7 @@ class SawtnaStore {
     parsed.onlineInvites = parsed.onlineInvites ?? [];
     parsed.gameChatByGameId = parsed.gameChatByGameId ?? {};
 
-    const validGameTypes = new Set<string>(['domino', 'snakes_ladders', 'chess', 'uno']);
+    const validGameTypes = new Set<string>(['domino', 'snakes_ladders', 'chess', 'uno', 'shadow_threads']);
     const cleanedGames: Record<string, RoomGameState> = {};
     for (const [gid, g] of Object.entries(parsed.gamesById ?? {})) {
       if (g && validGameTypes.has(g.gameType)) {
@@ -5183,7 +5196,13 @@ class SawtnaStore {
   /* ==================== GAMES (ROOM & ONLINE ISOLATED) ==================== */
 
   private isValidGameType(gt: unknown): gt is RoomGameType {
-    return gt === 'domino' || gt === 'snakes_ladders' || gt === 'chess' || gt === 'uno';
+    return (
+      gt === 'domino' ||
+      gt === 'snakes_ladders' ||
+      gt === 'chess' ||
+      gt === 'uno' ||
+      gt === 'shadow_threads'
+    );
   }
 
   createGame(
@@ -6061,6 +6080,7 @@ class SawtnaStore {
         matchResult,
       };
       this.recordRecentOpponentsForGame(finalGame, matchResult);
+      this.recordGameLeagueResult(finalGame, matchResult);
     }
 
     this.data.gamesById[gameId] = finalGame;
@@ -9767,6 +9787,8 @@ class SawtnaStore {
         return 'استرجاع تصويت مباراة ملغاة';
       case 'room_league_prize':
         return 'جائزة دوري الغرف (جواهر)';
+      case 'game_league_prize':
+        return 'جائزة دوري الألعاب (جواهر)';
       default:
         return kind || 'حركة أخرى';
     }
@@ -10727,6 +10749,347 @@ class SawtnaStore {
     return {
       ok: true,
       league: this.getRoomLeagueSnapshot(),
+      historyEntry,
+      affectedUids,
+      notifications,
+    };
+  }
+
+  // ==================== Per-Game Weekly Leagues ====================
+
+  static readonly ALL_GAME_TYPES: ReadonlyArray<RoomGameType> = [
+    'uno',
+    'domino',
+    'snakes_ladders',
+    'chess',
+    'shadow_threads',
+  ];
+
+  private getDefaultGameLeagueMeta(gameType: RoomGameType): {
+    title: string;
+    prizesGems: [number, number, number];
+  } {
+    switch (gameType) {
+      case 'uno':
+        return { title: 'دوري أونو الملكي', prizesGems: [3000, 1500, 750] };
+      case 'domino':
+        return { title: 'دوري الدومينو الملكي', prizesGems: [3000, 1500, 750] };
+      case 'snakes_ladders':
+        return { title: 'دوري الحية والدرج', prizesGems: [2500, 1200, 600] };
+      case 'chess':
+        return { title: 'دوري الشطرنج الملكي', prizesGems: [3500, 1750, 850] };
+      case 'shadow_threads':
+        return { title: 'دوري خيوط الظل', prizesGems: [3500, 1750, 850] };
+    }
+  }
+
+  private ensureGameLeagueConfig(gameType: RoomGameType): GameLeagueConfig {
+    const now = Date.now();
+    if (!this.data.gameLeagueConfigs) {
+      this.data.gameLeagueConfigs = {};
+    }
+    const existing = this.data.gameLeagueConfigs[gameType];
+    if (!existing) {
+      const defaults = this.getDefaultGameLeagueMeta(gameType);
+      const created: GameLeagueConfig = {
+        gameType,
+        title: defaults.title,
+        roundNumber: 1,
+        prizesGems: [...defaults.prizesGems] as [number, number, number],
+        roundStartedAt: now,
+        roundEndsAt: this.getNextFridayMidnightMs(now),
+        updatedAt: now,
+      };
+      this.data.gameLeagueConfigs[gameType] = created;
+      return created;
+    }
+    if (!existing.roundEndsAt || !Number.isFinite(existing.roundEndsAt)) {
+      existing.roundEndsAt = this.getNextFridayMidnightMs(now);
+    }
+    return existing;
+  }
+
+  recordGameLeagueResult(game: RoomGameState, matchResult: MatchSummaryResult): boolean {
+    if (!SawtnaStore.ALL_GAME_TYPES.includes(game.gameType)) return false;
+    // Do not award league points for practice/bot matches
+    const hasBot = game.players.some((p) => isPracticeBotUid(p.uid));
+    if (hasBot || game.players.length < 2) return false;
+
+    if (!this.data.gameLeagueStatsByGame) {
+      this.data.gameLeagueStatsByGame = {};
+    }
+    if (!this.data.gameLeagueStatsByGame[game.gameType]) {
+      this.data.gameLeagueStatsByGame[game.gameType] = {};
+    }
+    const statsMap = this.data.gameLeagueStatsByGame[game.gameType]!;
+    let changed = false;
+
+    for (const outcome of matchResult.outcomes) {
+      if (!outcome.uid || isPracticeBotUid(outcome.uid)) continue;
+      if (!this.data.users[outcome.uid]) continue;
+      const prev: GameLeaguePlayerStats = statsMap[outcome.uid] ?? {
+        uid: outcome.uid,
+        points: 0,
+        wins: 0,
+        draws: 0,
+        losses: 0,
+        gamesPlayed: 0,
+      };
+      const deltaPoints =
+        outcome.result === 'winner' ? 30 : outcome.result === 'draw' ? 10 : 5;
+      prev.points = Math.max(0, Math.floor(prev.points + deltaPoints));
+      prev.gamesPlayed += 1;
+      if (outcome.result === 'winner') prev.wins += 1;
+      else if (outcome.result === 'draw') prev.draws += 1;
+      else prev.losses += 1;
+      statsMap[outcome.uid] = prev;
+      changed = true;
+    }
+    return changed;
+  }
+
+  getGameLeagueSnapshot(gameType: RoomGameType, viewerUid?: string): GameLeagueSnapshot {
+    const config = this.ensureGameLeagueConfig(gameType);
+    const statsMap = this.data.gameLeagueStatsByGame?.[gameType] ?? {};
+    const sortedEntries = Object.values(statsMap)
+      .filter((s) => s.points > 0 && Boolean(this.data.users[s.uid]))
+      .sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        return b.gamesPlayed - a.gamesPlayed;
+      });
+
+    const toStanding = (s: GameLeaguePlayerStats, rank: number): GameLeagueStandingEntry => {
+      const u = this.data.users[s.uid];
+      return {
+        rank,
+        uid: s.uid,
+        displayName: u?.displayName || 'لاعب',
+        avatarUrl: u?.avatarUrl,
+        avatarFrame: u?.equippedAvatarFrame,
+        level: u?.level ?? 1,
+        points: s.points,
+        wins: s.wins,
+        draws: s.draws,
+        losses: s.losses,
+        gamesPlayed: s.gamesPlayed,
+        prizeGems: rank >= 1 && rank <= 3 ? Math.max(0, Math.floor(Number(config.prizesGems[rank - 1]) || 0)) : 0,
+      };
+    };
+
+    const standings = sortedEntries.slice(0, 20).map((s, idx) => toStanding(s, idx + 1));
+    let myEntry: GameLeagueStandingEntry | null = null;
+    if (viewerUid) {
+      const myIdx = sortedEntries.findIndex((s) => s.uid === viewerUid);
+      if (myIdx >= 0) {
+        myEntry = toStanding(sortedEntries[myIdx], myIdx + 1);
+      }
+    }
+
+    return {
+      gameType,
+      config: {
+        ...config,
+        prizesGems: [config.prizesGems[0], config.prizesGems[1], config.prizesGems[2]],
+      },
+      standings,
+      myEntry,
+      history: (this.data.gameLeagueHistoryByGame?.[gameType] ?? []).slice(0, 20),
+    };
+  }
+
+  getAllGameLeaguesSnapshot(viewerUid?: string): Record<RoomGameType, GameLeagueSnapshot> {
+    return {
+      uno: this.getGameLeagueSnapshot('uno', viewerUid),
+      domino: this.getGameLeagueSnapshot('domino', viewerUid),
+      snakes_ladders: this.getGameLeagueSnapshot('snakes_ladders', viewerUid),
+      chess: this.getGameLeagueSnapshot('chess', viewerUid),
+      shadow_threads: this.getGameLeagueSnapshot('shadow_threads', viewerUid),
+    };
+  }
+
+  updateGameLeagueConfig(
+    actorUid: string,
+    gameType: RoomGameType,
+    payload: { title?: string; prizesGems?: number[] }
+  ): { ok: boolean; league?: GameLeagueSnapshot; error?: string } {
+    if (!SawtnaStore.ALL_GAME_TYPES.includes(gameType)) {
+      return { ok: false, error: 'نوع اللعبة غير صالح.' };
+    }
+    const config = this.ensureGameLeagueConfig(gameType);
+    if (typeof payload.title === 'string') {
+      const cleanTitle = payload.title.trim().slice(0, 60);
+      if (cleanTitle) config.title = cleanTitle;
+    }
+    if (Array.isArray(payload.prizesGems) && payload.prizesGems.length === 3) {
+      const nextPrizes: [number, number, number] = [0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        const val = Math.floor(Number(payload.prizesGems[i]));
+        if (!Number.isSafeInteger(val) || val < 0 || val > 100_000_000) {
+          return { ok: false, error: 'قيمة جائزة الجواهر غير صالحة.' };
+        }
+        nextPrizes[i] = val;
+      }
+      config.prizesGems = nextPrizes;
+    }
+    config.updatedAt = Date.now();
+    this.pushAudit(
+      actorUid,
+      `تعديل جوائز ${config.title}`,
+      `${config.title}: ${config.prizesGems.join(' / ')} جوهرة`
+    );
+    this.persistNow();
+    return { ok: true, league: this.getGameLeagueSnapshot(gameType) };
+  }
+
+  checkAndAutoRotateGameLeagues(): {
+    rotatedGames: RoomGameType[];
+    affectedUids: string[];
+    notifications: AppNotification[];
+  } {
+    const now = Date.now();
+    const rotatedGames: RoomGameType[] = [];
+    const affectedUids: string[] = [];
+    const notifications: AppNotification[] = [];
+
+    for (const gameType of SawtnaStore.ALL_GAME_TYPES) {
+      const cfg = this.ensureGameLeagueConfig(gameType);
+      const endsAt = cfg.roundEndsAt ?? this.getNextFridayMidnightMs(now);
+      if (now < endsAt) continue;
+      const res = this.distributeGameLeaguePrizesInternal(gameType, null, true);
+      if (res.ok) {
+        rotatedGames.push(gameType);
+        for (const uid of res.affectedUids ?? []) {
+          if (!affectedUids.includes(uid)) affectedUids.push(uid);
+        }
+        notifications.push(...(res.notifications ?? []));
+      }
+    }
+    return { rotatedGames, affectedUids, notifications };
+  }
+
+  distributeGameLeaguePrizes(
+    actorUid: string,
+    gameType: RoomGameType
+  ): {
+    ok: boolean;
+    league?: GameLeagueSnapshot;
+    historyEntry?: GameLeagueHistoryEntry;
+    affectedUids?: string[];
+    notifications?: AppNotification[];
+    error?: string;
+  } {
+    if (!SawtnaStore.ALL_GAME_TYPES.includes(gameType)) {
+      return { ok: false, error: 'نوع اللعبة غير صالح.' };
+    }
+    return this.distributeGameLeaguePrizesInternal(gameType, actorUid, false);
+  }
+
+  private distributeGameLeaguePrizesInternal(
+    gameType: RoomGameType,
+    actorUid: string | null,
+    isAutoWeekly: boolean
+  ): {
+    ok: boolean;
+    league?: GameLeagueSnapshot;
+    historyEntry?: GameLeagueHistoryEntry;
+    affectedUids?: string[];
+    notifications?: AppNotification[];
+    error?: string;
+  } {
+    const snapshot = this.getGameLeagueSnapshot(gameType);
+    const eligible = snapshot.standings.slice(0, 3).filter((s) => s.points > 0 && s.prizeGems > 0);
+    if (!isAutoWeekly && eligible.length === 0) {
+      return {
+        ok: false,
+        error: 'لا يوجد لاعبون بنقاط في الجولة الحالية لهذا الدوري.',
+      };
+    }
+
+    const now = Date.now();
+    const actor = actorUid ? this.data.users[actorUid] : undefined;
+    const affectedUids: string[] = [];
+    const notifications: AppNotification[] = [];
+    const winners: GameLeagueHistoryWinner[] = [];
+
+    for (const entry of eligible) {
+      const player = this.data.users[entry.uid];
+      if (!player) continue;
+      player.gems = Math.max(0, Math.floor((Number(player.gems) || 0) + entry.prizeGems));
+      this.appendWalletTx(player.uid, {
+        currency: 'gems',
+        kind: 'game_league_prize',
+        title: `جائزة المركز ${entry.rank} في ${snapshot.config.title} (الجولة ${snapshot.config.roundNumber})`,
+        amount: entry.prizeGems,
+        balanceAfter: Math.max(0, Math.floor(Number(player.gems) || 0)),
+      });
+      const notif = this.pushNotification(player.uid, {
+        type: 'system',
+        title: `🏆 مبارك! المركز ${entry.rank} في ${snapshot.config.title}`,
+        body: `حققت المركز ${entry.rank} في ${snapshot.config.title} بمجموع ${entry.points.toLocaleString('en-US')} نقطة وفزت بـ ${entry.prizeGems.toLocaleString('en-US')} جوهرة!`,
+      });
+      notifications.push(notif);
+      if (!affectedUids.includes(player.uid)) affectedUids.push(player.uid);
+      winners.push({
+        rank: entry.rank as 1 | 2 | 3,
+        uid: player.uid,
+        displayName: player.displayName,
+        points: entry.points,
+        wins: entry.wins,
+        prizeGems: entry.prizeGems,
+      });
+    }
+
+    let historyEntry: GameLeagueHistoryEntry | undefined;
+    if (winners.length > 0) {
+      historyEntry = {
+        id: `glh_${gameType}_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        gameType,
+        roundNumber: snapshot.config.roundNumber,
+        title: snapshot.config.title,
+        distributedAt: now,
+        distributedByUid: actorUid || 'system',
+        distributedByName: isAutoWeekly
+          ? 'التوزيع الأسبوعي التلقائي (الجمعة 12:00 ص)'
+          : (actor?.displayName || 'الإدارة'),
+        winners,
+      };
+      if (!this.data.gameLeagueHistoryByGame) {
+        this.data.gameLeagueHistoryByGame = {};
+      }
+      this.data.gameLeagueHistoryByGame[gameType] = [
+        historyEntry,
+        ...(this.data.gameLeagueHistoryByGame[gameType] ?? []),
+      ].slice(0, 50);
+    }
+
+    if (!this.data.gameLeagueStatsByGame) {
+      this.data.gameLeagueStatsByGame = {};
+    }
+    this.data.gameLeagueStatsByGame[gameType] = {};
+
+    const cfg = this.ensureGameLeagueConfig(gameType);
+    cfg.roundNumber = (cfg.roundNumber || 1) + 1;
+    cfg.roundStartedAt = now;
+    cfg.roundEndsAt = this.getNextFridayMidnightMs(now);
+    cfg.updatedAt = now;
+
+    if (actorUid) {
+      this.pushAudit(
+        actorUid,
+        `توزيع جوائز ${snapshot.config.title}`,
+        `الجولة ${snapshot.config.roundNumber} · الفائزون: ${winners.map((w) => `#${w.rank} ${w.displayName} (${w.prizeGems} جوهرة)`).join(' | ')}`
+      );
+    } else if (winners.length > 0) {
+      console.log(
+        `[GameLeague:${gameType}] Auto-rotated round #${snapshot.config.roundNumber} -> #${cfg.roundNumber}. Winners: ${winners.length}`
+      );
+    }
+
+    this.persistNow();
+    return {
+      ok: true,
+      league: this.getGameLeagueSnapshot(gameType),
       historyEntry,
       affectedUids,
       notifications,

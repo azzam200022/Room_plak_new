@@ -155,6 +155,20 @@ export function RoomsView({
               />
             )}
           </button>
+
+          {canCreateRoom && (
+            <button
+              type="button"
+              data-testid="open-create-room-btn"
+              onClick={onOpenCreateRoom}
+              aria-label="إنشاء روم"
+              title="إنشاء روم"
+              className="luxe-gold-btn inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-extrabold shadow-[0_6px_16px_rgba(234,179,62,0.35)] transition-transform active:scale-95"
+            >
+              <Plus className="h-4 w-4 stroke-[2.8]" aria-hidden="true" />
+              <span>إنشاء روم</span>
+            </button>
+          )}
         </div>
 
         {/* Collapsible Filter Panel (Shown only when user taps فلترة) */}

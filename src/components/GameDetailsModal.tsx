@@ -38,6 +38,8 @@ interface GameDetailsModalProps {
   game: HubGameMeta | null;
   currentUser: UserProfile;
   busyAction: 'matchmake' | 'practice' | null;
+  preferredPlayers?: 2 | 4;
+  modeLabelHint?: 'solo' | 'multi';
   onClose: () => void;
   onMatchmake: (config: GameLaunchConfig) => Promise<void>;
   onChallengeFriend: (config: GameLaunchConfig) => void;
@@ -72,6 +74,10 @@ export const GAME_MODE_OPTIONS: Record<
     { key: 'classic', label: 'كلاسيكي' },
     { key: 'fast', label: 'سريع' },
   ],
+  shadow_threads: [
+    { key: 'classic', label: 'كلاسيكي' },
+    { key: 'shadow', label: 'تكتيكي' },
+  ],
 };
 
 export function calculateWinnerPrize(entryFee: number, maxPlayers: 2 | 4): number {
@@ -90,6 +96,8 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
   game,
   currentUser,
   busyAction,
+  preferredPlayers,
+  modeLabelHint,
   onClose,
   onMatchmake,
   onChallengeFriend,
@@ -100,10 +108,16 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
   const [stakeCurrency, setStakeCurrency] = useState<CurrencyType>('coins');
   const [entryFee, setEntryFee] = useState<50 | 100 | 500 | 1000>(100);
 
-  // Reset options cleanly whenever the selected game changes
+  // Reset options cleanly whenever the selected game or lobby mode changes
   useEffect(() => {
     if (!game) return;
-    setMaxPlayers(2);
+    if (!game.supportsFour) {
+      setMaxPlayers(2);
+    } else if (preferredPlayers === 4 || preferredPlayers === 2) {
+      setMaxPlayers(preferredPlayers);
+    } else {
+      setMaxPlayers(2);
+    }
     const defaultMode =
       game.type === 'domino'
         ? 'points_101'
@@ -111,7 +125,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
     setModeKey(defaultMode);
     setStakeCurrency('coins');
     setEntryFee(100);
-  }, [game]);
+  }, [game, preferredPlayers]);
 
   const isUnlimited = hasUserUnlimitedCoins(currentUser);
   const currentCoins = Number.isFinite(currentUser.coins) ? currentUser.coins : 0;
@@ -199,12 +213,20 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
               <Users className="h-4 w-4 text-amber-300" aria-hidden="true" />
               <span>عدد اللاعبين المتاح</span>
             </span>
-            {!game.supportsFour && (
+            {!game.supportsFour ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                 <Lock className="h-3 w-3" aria-hidden="true" />
-                <span>مقفل على لاعبين</span>
+                <span>فردي فقط (1 ضد 1)</span>
               </span>
-            )}
+            ) : modeLabelHint === 'solo' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                <span>وضع فردي • 1 ضد 1</span>
+              </span>
+            ) : modeLabelHint === 'multi' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-purple-300/40 bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-100">
+                <span>وضع جماعي • 2 ضد 2</span>
+              </span>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -222,7 +244,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
                   : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
               }`}
             >
-              لاعبان (1v1)
+              1 ضد 1 (لاعبان)
             </button>
 
             <button
@@ -244,7 +266,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
               }`}
             >
               {!game.supportsFour && <Lock className="h-3.5 w-3.5" aria-hidden="true" />}
-              <span>4 لاعبين</span>
+              <span>2 ضد 2 (4 لاعبين)</span>
             </button>
           </div>
         </div>

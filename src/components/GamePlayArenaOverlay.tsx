@@ -54,6 +54,7 @@ import { fetchPublicProfileApi } from '../services/apiClient';
 import { gameSoundFx } from '../three/soundFx';
 import { UnoRoom } from './UnoRoom';
 import { ChessRoom } from './ChessRoom';
+import { ShadowThreadsBoard } from '../../games/shadow_threads/ShadowThreadsBoard';
 import { GameStickerPicker } from './GameStickerPicker';
 import { PinnedThrowBadge, ThrowableActionBar, ThrowableStageOverlay } from './ThrowableStageOverlay';
 import { isEmojiOnlyReaction } from './CosmeticVisuals';
@@ -195,6 +196,7 @@ const GAME_TITLES: Record<RoomGameType, string> = {
   snakes_ladders: 'الحية والدرج 3D',
   chess: 'الشطرنج 3D',
   uno: 'أونو 3D',
+  shadow_threads: 'خيوط الظل',
 };
 
 const UNO_COLOR_STYLES: Record<
@@ -1479,6 +1481,130 @@ export function GamePlayArenaOverlay({
     setSfxMuted(next);
     gameSoundFx.setMuted(next);
   };
+
+  // Render the dedicated 2D Royal Purple & Gold «خيوط الظل» board
+  if (game.gameType === 'shadow_threads' && game.status !== 'waiting') {
+    return (
+      <div className="fixed inset-0 z-[70]">
+        <ShadowThreadsBoard
+          game={game}
+          currentUser={currentUser}
+          isSpectating={spectatorMode}
+          wsReady={wsReady}
+          busy={busy}
+          errorMsg={errorMsg}
+          micActive={Boolean(mySeat && !mySeat.isMuted)}
+          micEnabled={Boolean(onToggleMic)}
+          isDeafened={sfxMuted}
+          canToggleDeafen
+          activeSpeakerUids={activeSpeakerUids}
+          agoraHasActiveSpeaker={agoraHasActiveSpeaker}
+          unreadChatCount={unreadChatCount}
+          hasChatHandler={Boolean(onSendMatchChat)}
+          onPerformAction={onPerformAction}
+          onToggleMic={onToggleMic}
+          onToggleDeafen={handleToggleSfx}
+          onToggleChat={() => setChatOpen((v) => !v)}
+          onSelectPlayer={openPlayerProfile}
+          onPlayAgain={onPlayAgain}
+          onLeaveRoom={handleRequestExitOrForfeit}
+        />
+
+        {/* In-Match Live Chat Drawer for Shadow Threads */}
+        {chatOpen && onSendMatchChat && (
+          <div
+            data-testid="shadow-chat-drawer"
+            dir="rtl"
+            className="pointer-events-auto fixed inset-x-2 bottom-20 z-[82] mx-auto w-full max-w-[380px] rounded-3xl border border-amber-300/40 bg-[#15082e]/97 p-3 shadow-[0_24px_60px_rgba(4,4,16,0.94)] backdrop-blur-md"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <h3 className="font-display text-xs font-extrabold text-white">دردشة خيوط الظل</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                aria-label="إغلاق الدردشة"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-2 max-h-44 space-y-1.5 overflow-y-auto px-0.5">
+              {matchChatMessages.length === 0 ? (
+                <p className="py-4 text-center text-[11px] text-purple-200/70">
+                  لا توجد رسائل بعد. ألقِ التحية على منافسيك!
+                </p>
+              ) : (
+                matchChatMessages.map((msg) => {
+                  const isMine = msg.senderUid === currentUser.uid;
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex items-start gap-2 ${isMine ? 'flex-row-reverse' : ''}`}
+                    >
+                      <Avatar
+                        src={msg.senderAvatar || ''}
+                        name={msg.senderName}
+                        size="xs"
+                      />
+                      <div
+                        className={`max-w-[78%] rounded-2xl px-2.5 py-1.5 text-[11.5px] ${
+                          isMine
+                            ? 'border border-amber-300/30 bg-violet-600/45 text-white'
+                            : 'border border-white/10 bg-white/[0.08] text-slate-100'
+                        }`}
+                      >
+                        {!isMine && (
+                          <p className="mb-0.5 text-[9.5px] font-extrabold text-amber-300">
+                            {msg.senderName}
+                          </p>
+                        )}
+                        {msg.stickerUrl ? (
+                          <img
+                            src={msg.stickerUrl}
+                            alt="ملصق"
+                            loading="lazy"
+                            decoding="async"
+                            className="h-20 w-20 object-contain"
+                          />
+                        ) : (
+                          <p className="break-words leading-snug">{msg.text}</p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSendChatSubmit();
+              }}
+              className="mt-2 flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="اكتب رسالة سريعة..."
+                className="min-h-[38px] flex-1 rounded-xl border border-amber-300/25 bg-white/10 px-3 text-xs text-white placeholder:text-purple-200/50 focus:border-amber-300 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={chatSending || !chatInput.trim()}
+                className="luxe-gold-btn inline-flex min-h-[38px] items-center justify-center rounded-xl px-3.5 text-xs font-extrabold disabled:opacity-45"
+              >
+                إرسال
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   // Render the dedicated Portrait 9:16 «أونو • صوتنا» room for active or finished UNO matches
   if (game.gameType === 'uno' && game.status !== 'waiting') {
