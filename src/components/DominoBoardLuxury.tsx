@@ -347,27 +347,29 @@ export interface SerpentineLayoutResult {
 }
 
 /**
- * Full-bleed serpentine U-turn geometry calculator for placed Domino chains.
- * Uses larger base tiles so pips are crisp and readable across phone and desktop screens.
+ * Vertical-first serpentine U-turn geometry calculator for placed Domino chains.
+ * Starts flowing vertically (Top -> Bottom) then U-turns into alternating columns
+ * so the chain looks natural on portrait screens and never overlaps tiles or slots.
  */
 export function computeSerpentineDominoLayout(
   chain: DominoChainTileData[],
   openEnds: { left?: PipValue | null; right?: PipValue | null },
-  stageWidth: number
+  _stageWidth: number,
+  stageHeight?: number
 ): SerpentineLayoutResult {
-  const H_W = 74;
-  const H_H = 40;
   const V_W = 40;
   const V_H = 74;
-  const GAP = 5;
-  const SLOT_W = 72;
-  const SLOT_H = 40;
-  const ROW_STEP = 88;
+  const H_W = 74;
+  const H_H = 40;
+  const GAP = 6;
+  const SLOT_W = 44;
+  const SLOT_H = 42;
+  const COL_STEP = 96; // max tile width 74 -> guaranteed >=22px clearance between adjacent columns
 
-  // Use almost the entire available stage width before wrapping into a U-turn
-  const rowBudget = Math.max(280, Math.min(620, Math.round(stageWidth - 28)));
-  const minXBound = 0;
-  const maxXBound = rowBudget;
+  // Column height before wrapping into a vertical U-turn
+  const colBudget = Math.max(250, Math.min(520, Math.round((stageHeight ?? 360) - 36)));
+  const minYBound = 0;
+  const maxYBound = colBudget;
 
   const tiles: PlacedSerpentineTile[] = [];
   const dropSlots: DropSlotLayout[] = [];
@@ -377,23 +379,24 @@ export function computeSerpentineDominoLayout(
     return { tiles, dropSlots, connectors, width: 1, height: 1, offsetX: 0, offsetY: 0 };
   }
 
-  let dir: 1 | -1 = 1;
-  let rowBaselineY = 0;
-  let cursorX = 0;
+  let dir: 1 | -1 = 1; // +1 = Top->Bottom, -1 = Bottom->Top
+  let colCenterX = 0;
+  let cursorY = 0;
 
+  // First open end (left/start) sits cleanly ABOVE the very first vertical tile
   if (openEnds.left !== null && openEnds.left !== undefined) {
     dropSlots.push({
       side: 'left',
-      x: -SLOT_W - 7,
-      y: rowBaselineY - SLOT_H / 2,
+      x: colCenterX - SLOT_W / 2,
+      y: -SLOT_H - 8,
       w: SLOT_W,
       h: SLOT_H,
       value: clampPip(openEnds.left),
     });
   }
 
-  let prevAnchorX = 0;
-  let prevAnchorY = rowBaselineY;
+  let prevAnchorX = colCenterX;
+  let prevAnchorY = 0;
 
   for (let idx = 0; idx < chain.length; idx++) {
     const placed = chain[idx];
@@ -403,40 +406,42 @@ export function computeSerpentineDominoLayout(
     const rv = clampPip(placed.rightVal);
 
     if (idx === 0) {
-      const w = isDouble ? V_W : H_W;
-      const h = isDouble ? V_H : H_H;
-      const x = 0;
-      const y = rowBaselineY - h / 2;
+      // Starting piece is vertical (unless double, which sits crosswise horizontally)
+      const w = isDouble ? H_W : V_W;
+      const h = isDouble ? H_H : V_H;
+      const x = colCenterX - w / 2;
+      const y = 0;
       tiles.push({
         id: placed.id,
         x,
         y,
         w,
         h,
-        orientation: isDouble ? 'vertical' : 'horizontal',
+        orientation: isDouble ? 'horizontal' : 'vertical',
         firstPip: lv,
         secondPip: rv,
         highlightNew: isNewest,
       });
-      cursorX = x + w + GAP;
-      prevAnchorX = x + w;
-      prevAnchorY = rowBaselineY;
+      cursorY = y + h + GAP;
+      prevAnchorX = colCenterX;
+      prevAnchorY = y + h;
       continue;
     }
 
-    const tileW = isDouble ? V_W : H_W;
-    const tileH = isDouble ? V_H : H_H;
-    const wouldOverflowRight = dir === 1 && cursorX + tileW > maxXBound;
-    const wouldOverflowLeft = dir === -1 && cursorX - tileW < minXBound;
+    const tileW = isDouble ? H_W : V_W;
+    const tileH = isDouble ? H_H : V_H;
+    const wouldOverflowBottom = dir === 1 && cursorY + tileH > maxYBound;
+    const wouldOverflowTop = dir === -1 && cursorY - tileH < minYBound;
 
-    if (wouldOverflowRight || wouldOverflowLeft) {
-      const cornerW = V_W;
-      const cornerH = V_H;
-      const cornerX = dir === 1 ? prevAnchorX + GAP : prevAnchorX - GAP - cornerW;
-      const cornerCenterY = rowBaselineY + ROW_STEP / 2;
-      const cornerY = cornerCenterY - cornerH / 2;
-      const cornerCenterX = cornerX + cornerW / 2;
-      const nextBaselineY = rowBaselineY + ROW_STEP;
+    if (wouldOverflowBottom || wouldOverflowTop) {
+      // Horizontal U-turn corner bridge placed strictly beyond prevAnchorY (zero Y overlap with either column)
+      const cornerW = H_W;
+      const cornerH = H_H;
+      const cornerCenterX = colCenterX + COL_STEP / 2;
+      const cornerX = cornerCenterX - cornerW / 2;
+      const cornerY = dir === 1 ? prevAnchorY + GAP : prevAnchorY - GAP - cornerH;
+      const cornerCenterY = cornerY + cornerH / 2;
+      const nextColCenterX = colCenterX + COL_STEP;
 
       tiles.push({
         id: placed.id,
@@ -444,35 +449,36 @@ export function computeSerpentineDominoLayout(
         y: cornerY,
         w: cornerW,
         h: cornerH,
-        orientation: 'vertical',
+        orientation: 'horizontal',
         firstPip: lv,
         secondPip: rv,
         highlightNew: isNewest,
       });
 
-      const nextRowEntryX = dir === 1 ? cornerX - GAP : cornerX + cornerW + GAP;
+      const nextColEntryY = dir === 1 ? cornerY - GAP : cornerY + cornerH + GAP;
       connectors.push(
-        `M ${prevAnchorX} ${prevAnchorY} Q ${cornerCenterX} ${prevAnchorY}, ${cornerCenterX} ${cornerCenterY} Q ${cornerCenterX} ${nextBaselineY}, ${nextRowEntryX} ${nextBaselineY}`
+        `M ${prevAnchorX} ${prevAnchorY} Q ${prevAnchorX} ${cornerCenterY}, ${cornerCenterX} ${cornerCenterY} Q ${nextColCenterX} ${cornerCenterY}, ${nextColCenterX} ${nextColEntryY}`
       );
 
-      rowBaselineY = nextBaselineY;
+      colCenterX = nextColCenterX;
       dir = dir === 1 ? -1 : 1;
       if (dir === -1) {
-        cursorX = cornerX - GAP;
-        prevAnchorX = cornerX;
+        cursorY = cornerY - GAP;
+        prevAnchorY = cornerY;
       } else {
-        cursorX = cornerX + cornerW + GAP;
-        prevAnchorX = cornerX + cornerW;
+        cursorY = cornerY + cornerH + GAP;
+        prevAnchorY = cornerY + cornerH;
       }
-      prevAnchorY = rowBaselineY;
+      prevAnchorX = colCenterX;
       continue;
     }
 
-    const x = dir === 1 ? cursorX : cursorX - tileW;
-    const y = rowBaselineY - tileH / 2;
-    const orientation: 'horizontal' | 'vertical' = isDouble ? 'vertical' : 'horizontal';
-    const firstPip = orientation === 'horizontal' && dir === -1 ? rv : lv;
-    const secondPip = orientation === 'horizontal' && dir === -1 ? lv : rv;
+    const x = colCenterX - tileW / 2;
+    const y = dir === 1 ? cursorY : cursorY - tileH;
+    const orientation: 'horizontal' | 'vertical' = isDouble ? 'horizontal' : 'vertical';
+    // Flip vertical tile halves on Bottom->Top columns so connecting pips visually touch
+    const firstPip = orientation === 'vertical' && dir === -1 ? rv : lv;
+    const secondPip = orientation === 'vertical' && dir === -1 ? lv : rv;
 
     tiles.push({
       id: placed.id,
@@ -487,21 +493,22 @@ export function computeSerpentineDominoLayout(
     });
 
     if (dir === 1) {
-      cursorX = x + tileW + GAP;
-      prevAnchorX = x + tileW;
+      cursorY = y + tileH + GAP;
+      prevAnchorY = y + tileH;
     } else {
-      cursorX = x - GAP;
-      prevAnchorX = x;
+      cursorY = y - GAP;
+      prevAnchorY = y;
     }
-    prevAnchorY = rowBaselineY;
+    prevAnchorX = colCenterX;
   }
 
+  // Second open end (right/tail) sits straight past the active vertical end of the chain
   if (openEnds.right !== null && openEnds.right !== undefined) {
-    const slotX = dir === 1 ? prevAnchorX + 7 : prevAnchorX - SLOT_W - 7;
+    const slotY = dir === 1 ? prevAnchorY + 8 : prevAnchorY - SLOT_H - 8;
     dropSlots.push({
       side: 'right',
-      x: slotX,
-      y: rowBaselineY - SLOT_H / 2,
+      x: colCenterX - SLOT_W / 2,
+      y: slotY,
       w: SLOT_W,
       h: SLOT_H,
       value: clampPip(openEnds.right),
@@ -736,15 +743,15 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
   }, []);
 
   const layout = useMemo(
-    () => computeSerpentineDominoLayout(chain, openEnds, stageSize.width),
-    [chain, openEnds, stageSize.width]
+    () => computeSerpentineDominoLayout(chain, openEnds, stageSize.width, stageSize.height),
+    [chain, openEnds, stageSize.width, stageSize.height]
   );
 
   const fitScale = useMemo(() => {
     if (chain.length === 0) return 1;
-    const scaleX = (stageSize.width - 6) / layout.width;
-    const scaleY = (stageSize.height - 6) / layout.height;
-    return Math.max(0.45, Math.min(1.28, Math.min(scaleX, scaleY)));
+    const scaleX = (stageSize.width - 12) / layout.width;
+    const scaleY = (stageSize.height - 12) / layout.height;
+    return Math.max(0.45, Math.min(1.26, Math.min(scaleX, scaleY)));
   }, [chain.length, layout.width, layout.height, stageSize.width, stageSize.height]);
 
   // Larger flipped (face-down) Domino tile racks in front of each opponent (no pips visible)
@@ -921,17 +928,165 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           onResumeManual?.();
         }
       }}
-      className="flex h-[100dvh] w-full flex-col justify-between overflow-hidden bg-[radial-gradient(circle_at_50%_20%,#3c1d73_0%,#190c33_58%,#0c061a_100%)] px-1 pt-[max(0.35rem,env(safe-area-inset-top))] pb-[max(0.4rem,env(safe-area-inset-bottom))] text-[#f8f3e6] select-none touch-manipulation sm:px-2"
+      className="relative h-[100dvh] w-full overflow-hidden bg-[radial-gradient(circle_at_50%_42%,#552e9c_0%,#2d1659_60%,#160930_100%)] text-[#f8f3e6] select-none touch-manipulation"
     >
-      {/* 1. الشريط العلوي المدمج (بدون حصر العرض لتوسيع الطاولة على كامل الشاشة) */}
-      <header className="flex w-full shrink-0 flex-col gap-1 px-1">
+      {/* LAYER 0: طاولة اللعب الكاملة على امتداد الشاشة بالكامل */}
+      <section
+        aria-label="طاولة الدومينو الكاملة"
+        className="absolute inset-0 overflow-hidden shadow-[inset_0_0_48px_rgba(255,222,128,0.18)]"
+      >
+        {/* Subtle full-screen felt inner gold trim & corner L-brackets */}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-1.5 rounded-[18px] border border-[#e2b84a]/45 sm:inset-2" />
+        <span aria-hidden="true" className="pointer-events-none absolute top-2 right-2 h-5 w-5 rounded-tr-xl border-t-2 border-r-2 border-[#ffe28a]/75 sm:top-2.5 sm:right-2.5" />
+        <span aria-hidden="true" className="pointer-events-none absolute top-2 left-2 h-5 w-5 rounded-tl-xl border-t-2 border-l-2 border-[#ffe28a]/75 sm:top-2.5 sm:left-2.5" />
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-2 right-2 h-5 w-5 rounded-br-xl border-b-2 border-r-2 border-[#ffe28a]/75 sm:bottom-2.5 sm:right-2.5" />
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-2 left-2 h-5 w-5 rounded-bl-xl border-b-2 border-l-2 border-[#ffe28a]/75 sm:bottom-2.5 sm:left-2.5" />
+
+        {/* Subtle decorative center glow ring on the felt */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 h-[62%] w-[78%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(245,204,96,0.09)_0%,transparent_72%)]"
+        />
+
+        {/* Padded Safe Measurement Box inside Full-Screen Felt so Vertical Chain sits clearly between overlaid seats */}
+        <div
+          className={`absolute inset-0 flex items-center justify-center ${
+            isOneVsOne
+              ? 'pt-[112px] pb-[166px] px-3 sm:pt-[122px] sm:pb-[180px]'
+              : 'pt-[128px] pb-[166px] px-[86px] sm:pt-[138px] sm:pb-[180px] sm:px-[104px]'
+          }`}
+        >
+          <div
+            ref={stageRef}
+            data-testid="domino-serpentine-stage"
+            className="relative flex h-full w-full items-center justify-center overflow-hidden"
+          >
+            {isBoardEmpty ? (
+              <button
+                type="button"
+                data-testid="domino-drop-center"
+                disabled={!selectedTile || !isMyTurn || busy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDropSide?.('right');
+                }}
+                className={`flex h-36 w-20 flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-2 text-center transition-all ${
+                  selectedTile && isMyTurn
+                    ? 'border-[#ffe28a] bg-[#f3c95b]/25 text-[#fff3cc] shadow-[0_0_26px_rgba(243,201,91,0.58)] animate-pulse cursor-pointer hover:scale-105'
+                    : 'border-[#f3c95b]/55 bg-[#f3c95b]/10 text-[#ffe394]'
+                }`}
+              >
+                {selectedTile && isMyTurn ? (
+                  <span className="flex flex-col items-center font-mono-num text-sm font-black leading-tight">
+                    <span>{selectedTile.left}</span>
+                    <span className="my-0.5 h-px w-6 bg-[#ffe28a]/70" />
+                    <span>{selectedTile.right}</span>
+                  </span>
+                ) : (
+                  <span className="flex flex-col items-center text-xs font-black leading-snug">
+                    <span>أول</span>
+                    <span>قطعة</span>
+                  </span>
+                )}
+              </button>
+            ) : (
+              <div
+                dir="ltr"
+                data-testid="domino-chain-scaled-canvas"
+                style={{
+                  width: `${layout.width}px`,
+                  height: `${layout.height}px`,
+                  transform: `scale(${fitScale})`,
+                  transformOrigin: 'center center',
+                }}
+                className="relative shrink-0 transition-transform duration-300 ease-out"
+              >
+                {layout.connectors.length > 0 && (
+                  <svg
+                    width={layout.width}
+                    height={layout.height}
+                    className="pointer-events-none absolute inset-0 opacity-65"
+                    aria-hidden="true"
+                  >
+                    {layout.connectors.map((d, i) => (
+                      <path
+                        key={i}
+                        d={d}
+                        transform={`translate(${layout.offsetX}, ${layout.offsetY})`}
+                        fill="none"
+                        stroke="#f3c95b"
+                        strokeWidth="2.2"
+                        strokeDasharray="4 4"
+                      />
+                    ))}
+                  </svg>
+                )}
+
+                {layout.tiles.map((pt) => (
+                  <div
+                    key={pt.id}
+                    style={{
+                      left: `${pt.x + layout.offsetX}px`,
+                      top: `${pt.y + layout.offsetY}px`,
+                    }}
+                    className="absolute"
+                  >
+                    <BoardChainTile
+                      firstPip={pt.firstPip}
+                      secondPip={pt.secondPip}
+                      orientation={pt.orientation}
+                      highlightNew={pt.highlightNew}
+                      width={pt.w}
+                      height={pt.h}
+                    />
+                  </div>
+                ))}
+
+                {layout.dropSlots.map((slot) => {
+                  const active =
+                    isMyTurn && (slot.side === 'left' ? canHighlightLeft : canHighlightRight);
+                  return (
+                    <button
+                      key={slot.side}
+                      type="button"
+                      dir="rtl"
+                      disabled={!isMyTurn || busy || !active}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDropSide?.(slot.side);
+                      }}
+                      data-testid={`domino-drop-${slot.side}`}
+                      style={{
+                        left: `${slot.x + layout.offsetX}px`,
+                        top: `${slot.y + layout.offsetY}px`,
+                        width: `${slot.w}px`,
+                        height: `${slot.h}px`,
+                      }}
+                      className={`absolute flex items-center justify-center rounded-xl border-2 border-dashed px-1 text-[12px] font-black transition-all ${
+                        active
+                          ? 'border-[#ffe28a] bg-[#f3c95b]/30 text-[#fff6d6] shadow-[0_0_20px_rgba(243,201,91,0.6)] animate-pulse hover:scale-105 cursor-pointer'
+                          : 'border-[#f3c95b]/50 bg-[#f3c95b]/10 text-[#ffe394]/85'
+                      }`}
+                    >
+                      {slot.value}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* LAYER 1: شريط علوي شفاف + صورة الخصم وقطعه المقلوبة فوق اللوحة مباشرة */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-1.5 px-2.5 pt-[max(0.45rem,env(safe-area-inset-top))] sm:px-3.5">
         {!wsReady && (
-          <div className="mx-auto rounded-xl border border-amber-300/40 bg-[#1B1638]/95 px-3 py-0.5 text-[10.5px] font-bold text-amber-200 shadow-lg">
+          <div className="pointer-events-auto mx-auto rounded-xl border border-amber-300/40 bg-[#1B1638]/95 px-3 py-0.5 text-[10.5px] font-bold text-amber-200 shadow-lg">
             جاري إعادة مزامنة الاتصال اللحظي...
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 pt-0.5">
+        <div className="flex items-center justify-between gap-2">
           {onExit ? (
             <button
               type="button"
@@ -941,7 +1096,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               }}
               data-testid="close-3d-arena-btn"
               aria-label="مغادرة اللعبة"
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[#e3b94b]/65 bg-gradient-to-b from-[#2b1352] to-[#170933] px-2.5 text-[11px] font-extrabold text-amber-100 shadow transition-transform active:scale-95 sm:h-9 sm:px-3"
+              className="pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[#e3b94b]/65 bg-[#1b0a38]/82 px-2.5 text-[11px] font-extrabold text-amber-100 backdrop-blur-sm shadow transition-transform active:scale-95 sm:h-9 sm:px-3"
             >
               <LogOut className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
               <span>{isExitForfeit ? 'مغادرة' : 'إغلاق'}</span>
@@ -950,31 +1105,34 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
             <div className="w-8 shrink-0" />
           )}
 
-          {/* Compact Crown Title + Score */}
-          <div className="relative flex min-w-0 items-center gap-2 rounded-full border border-[#e3b94b]/70 bg-[#241246]/92 px-3 py-0.5 shadow-[0_0_16px_rgba(227,185,75,0.22)]">
+          {/* Compact Crown Title + Score floating over felt */}
+          <div className="pointer-events-none relative flex min-w-0 items-center gap-2 rounded-full border border-[#e3b94b]/65 bg-[#1d0c3b]/78 px-3 py-0.5 backdrop-blur-sm shadow-[0_4px_16px_rgba(0,0,0,0.45)]">
             <SmallCrown />
             <span className="truncate font-display text-[11px] font-black text-[#ffe394] sm:text-xs">
               {roomTitle}
             </span>
             <span
               data-testid="domino-score-box"
-              className="font-mono-num shrink-0 rounded-full border border-[#d6ad46]/40 bg-[#14072b]/85 px-2 py-0.5 text-[10px] font-black text-[#f3c95b]"
+              className="font-mono-num shrink-0 rounded-full border border-[#d6ad46]/40 bg-[#120626]/85 px-2 py-0.5 text-[10px] font-black text-[#f3c95b]"
             >
               {scoreText}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="pointer-events-auto flex shrink-0 items-center gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
             {onTogglePopover && (
               <>
                 <button
                   type="button"
                   onClick={() => onTogglePopover('ranks')}
                   aria-label="الترتيب والنقاط"
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all sm:h-9 sm:w-9 ${
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border backdrop-blur-sm transition-all sm:h-9 sm:w-9 ${
                     activePopover === 'ranks'
                       ? 'border-amber-200 bg-amber-400/25 text-amber-200'
-                      : 'border-[#e3b94b]/65 bg-gradient-to-b from-[#2b1352] to-[#170933] text-amber-300'
+                      : 'border-[#e3b94b]/65 bg-[#1b0a38]/82 text-amber-300'
                   }`}
                 >
                   <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
@@ -983,10 +1141,10 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                   type="button"
                   onClick={() => onTogglePopover('players')}
                   aria-label="قائمة اللاعبين والمشاهدين"
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all sm:h-9 sm:w-9 ${
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border backdrop-blur-sm transition-all sm:h-9 sm:w-9 ${
                     activePopover === 'players'
                       ? 'border-amber-200 bg-amber-400/25 text-amber-200'
-                      : 'border-[#e3b94b]/65 bg-gradient-to-b from-[#2b1352] to-[#170933] text-amber-300'
+                      : 'border-[#e3b94b]/65 bg-[#1b0a38]/82 text-amber-300'
                   }`}
                 >
                   <Users className="h-3.5 w-3.5" aria-hidden="true" />
@@ -995,10 +1153,10 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                   type="button"
                   onClick={() => onTogglePopover('settings')}
                   aria-label="إعدادات الصوت واللعب"
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all sm:h-9 sm:w-9 ${
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border backdrop-blur-sm transition-all sm:h-9 sm:w-9 ${
                     activePopover === 'settings'
                       ? 'border-amber-200 bg-amber-400/25 text-amber-200'
-                      : 'border-[#e3b94b]/65 bg-gradient-to-b from-[#2b1352] to-[#170933] text-amber-300'
+                      : 'border-[#e3b94b]/65 bg-[#1b0a38]/82 text-amber-300'
                   }`}
                 >
                   <Settings className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1012,7 +1170,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
         {activePopover !== 'none' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="mx-auto w-full max-w-lg rounded-2xl border border-[#e3b94b]/45 bg-[#190935]/96 p-3 text-xs shadow-[0_18px_42px_rgba(6,2,16,0.88)]"
+            className="pointer-events-auto mx-auto w-full max-w-lg rounded-2xl border border-[#e3b94b]/45 bg-[#190935]/96 p-3 text-xs shadow-[0_18px_42px_rgba(6,2,16,0.88)]"
           >
             {activePopover === 'ranks' && (
               <div className="space-y-1.5">
@@ -1164,251 +1322,85 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           </div>
         )}
 
-        {/* 2. المنطقة العلوية: صورة الخصم + إطاره + قطع الدومينو المقلوبة الكبيرة أمامه */}
-        {topOpponent && (
-          <div
-            dir="ltr"
-            data-testid={isOneVsOne ? 'domino-seat-top-right' : 'domino-seat-top'}
-            className={`flex w-full items-center gap-2.5 pt-0.5 ${
-              isOneVsOne ? 'flex-row-reverse justify-start pe-1.5' : 'flex-col justify-center gap-1'
-            }`}
-          >
-            <DominoAvatarSeat
-              item={topOpponent}
-              turnProgress={turnProgress}
-              size="md"
-              onClick={() => onPlayerClick?.(topOpponent.player, topOpponent.isSelf)}
-            />
-            {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal')}
-          </div>
-        )}
-      </header>
-
-      {/* 3. رقعة اللعب على كامل الشاشة + مقاعد اليمين واليسار (في 4 لاعبين) مع قطع مقلوبة كبيرة */}
-      <div className="relative my-1 flex w-full flex-1 min-h-0 items-center gap-1">
-        {/* Right Opponent Flank (4-player mode, RTL right side) */}
-        {!isOneVsOne && rightOpponent && (
-          <div
-            data-testid="domino-seat-right"
-            className="flex shrink-0 items-center gap-1.5 pe-0.5"
-          >
-            <DominoAvatarSeat
-              item={rightOpponent}
-              turnProgress={turnProgress}
-              size="sm"
-              onClick={() => onPlayerClick?.(rightOpponent.player, rightOpponent.isSelf)}
-            />
-            {renderFaceDownRack(rightOpponent.tilesLeft, 'vertical')}
-          </div>
-        )}
-
-        <section className="relative flex h-full min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-[22px] border-2 border-[#e2b84a]/85 bg-[radial-gradient(circle_at_50%_45%,#502b92_0%,#2b1554_68%,#1b0c3b_100%)] p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.6),inset_0_0_32px_rgba(255,222,128,0.18)] sm:p-2.5">
-          {/* Ornate Golden Corner L-Brackets */}
-          <span aria-hidden="true" className="pointer-events-none absolute top-1.5 right-1.5 h-3.5 w-3.5 rounded-tr-lg border-t-2 border-r-2 border-[#ffe28a]/75" />
-          <span aria-hidden="true" className="pointer-events-none absolute top-1.5 left-1.5 h-3.5 w-3.5 rounded-tl-lg border-t-2 border-l-2 border-[#ffe28a]/75" />
-          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 right-1.5 h-3.5 w-3.5 rounded-br-lg border-b-2 border-r-2 border-[#ffe28a]/75" />
-          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 left-1.5 h-3.5 w-3.5 rounded-bl-lg border-b-2 border-l-2 border-[#ffe28a]/75" />
-
-          {/* Ultra-compact Floating Corner Indicators: Open Ends & Boneyard Tile Stack Count */}
-          <div className="pointer-events-none z-10 flex shrink-0 items-center justify-between gap-1.5 px-1">
-            <div className="flex items-center gap-1" dir="ltr">
-              <span
-                data-testid="domino-open-end-left"
-                className="rounded-full border border-[#f3c95b]/60 bg-[#1a0d34]/75 px-2 py-0.5 font-mono-num text-[10px] font-black text-[#ffe394]"
-              >
-                {hasLeftEnd ? openEnds.left : '-'}
-              </span>
-              <span className="text-[10px] font-bold text-[#d8c4f6]/75">:</span>
-              <span
-                data-testid="domino-open-end-right"
-                className="rounded-full border border-[#f3c95b]/60 bg-[#1a0d34]/75 px-2 py-0.5 font-mono-num text-[10px] font-black text-[#ffe394]"
-              >
-                {hasRightEnd ? openEnds.right : '-'}
-              </span>
+        {/* Top row overlaid on felt: Open-Ends + Boneyard Counter (left) & Top-Right Opponent + Face-Down Rack */}
+        <div dir="ltr" className="flex w-full items-start justify-between gap-2 px-0.5">
+          {/* Tiny Floating Open-Ends + Boneyard Stack Counter */}
+          <div className="pointer-events-none flex flex-col items-start gap-1 pt-0.5">
+            <div className="flex items-center gap-1 rounded-full border border-[#f3c95b]/55 bg-[#16082e]/78 px-2 py-0.5 font-mono-num text-[10px] font-black text-[#ffe394] backdrop-blur-sm">
+              <span data-testid="domino-open-end-left">{hasLeftEnd ? openEnds.left : '-'}</span>
+              <span className="text-[#d8c4f6]/65">:</span>
+              <span data-testid="domino-open-end-right">{hasRightEnd ? openEnds.right : '-'}</span>
             </div>
-
-            {/* Compact Boneyard Tile Stack Counter (numeric only, no "سحب" text) */}
             <div
               aria-label={`القطع المتبقية في الساحة ${boneyardCount}`}
               data-testid="domino-boneyard-counter"
-              className="flex items-center gap-1 rounded-full border border-[#e3b94b]/55 bg-[#1a0d34]/78 px-2 py-0.5 font-mono-num text-[10px] font-black text-[#ffe394]"
+              className="flex items-center gap-1 rounded-full border border-[#e3b94b]/55 bg-[#16082e]/78 px-2 py-0.5 font-mono-num text-[10px] font-black text-[#ffe394] backdrop-blur-sm"
             >
               <span className="inline-block h-3 w-2 rounded-[2px] border border-[#f0c857] bg-[#3b1c78]" />
               <span>{boneyardCount}</span>
             </div>
           </div>
 
-          {/* Mismatch Alert or Automatic "مرر" Pill */}
-          {errorMsg ? (
+          {/* Floating Opponent Avatar + Face-Down Rack directly over the felt board */}
+          {topOpponent && isOneVsOne && (
             <div
-              data-testid="domino-mismatch-alert"
-              className="pointer-events-none mx-auto mt-0.5 flex shrink-0 items-center gap-1 rounded-full border border-rose-400/75 bg-rose-950/90 px-3 py-0.5 text-center text-[10.5px] font-black text-rose-100 shadow"
+              data-testid="domino-seat-top-right"
+              className="pointer-events-auto flex flex-row-reverse items-center gap-2.5"
             >
-              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
-              <span>{errorMsg}</span>
-            </div>
-          ) : isAutoPassing ? (
-            <div
-              data-testid="domino-auto-pass-pill"
-              className="pointer-events-none mx-auto mt-0.5 shrink-0 animate-pulse rounded-full border border-[#ffe28a]/80 bg-[#321863]/95 px-4 py-0.5 text-center text-xs font-black text-[#ffe394] shadow-lg"
-            >
-              مرر
-            </div>
-          ) : null}
-
-          {/* Placement Buttons when a Tile is Selected */}
-          {selectedTile && !isBoardEmpty && selectedSides.length >= 1 && (
-            <div
-              className="z-20 mt-0.5 flex shrink-0 items-center justify-center gap-2"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {selectedSides.includes('left') && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  data-testid="domino-place-left-btn"
-                  onClick={() => onDropSide?.('left')}
-                  className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
-                >
-                  يسار ({openEnds.left})
-                </button>
-              )}
-              {selectedSides.includes('right') && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  data-testid="domino-place-right-btn"
-                  onClick={() => onDropSide?.('right')}
-                  className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
-                >
-                  يمين ({openEnds.right})
-                </button>
-              )}
+              <DominoAvatarSeat
+                item={topOpponent}
+                turnProgress={turnProgress}
+                size="md"
+                onClick={() => onPlayerClick?.(topOpponent.player, topOpponent.isSelf)}
+              />
+              {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal')}
             </div>
           )}
 
-          {/* Full-Bleed Serpentine U-Turn Domino Stage */}
-          <div
-            ref={stageRef}
-            data-testid="domino-serpentine-stage"
-            className="relative my-auto flex flex-1 min-h-0 w-full items-center justify-center overflow-hidden"
-          >
-            {isBoardEmpty ? (
-              <button
-                type="button"
-                data-testid="domino-drop-center"
-                disabled={!selectedTile || !isMyTurn || busy}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDropSide?.('right');
-                }}
-                className={`flex h-24 w-60 flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed px-4 text-center transition-all ${
-                  selectedTile && isMyTurn
-                    ? 'border-[#ffe28a] bg-[#f3c95b]/25 text-[#fff3cc] shadow-[0_0_24px_rgba(243,201,91,0.55)] animate-pulse cursor-pointer hover:scale-105'
-                    : 'border-[#f3c95b]/55 bg-[#f3c95b]/10 text-[#ffe394]'
-                }`}
-              >
-                <span className="text-sm font-black">
-                  {selectedTile && isMyTurn
-                    ? `[${selectedTile.left} | ${selectedTile.right}]`
-                    : 'إسقاط أول قطعة'}
-                </span>
-              </button>
-            ) : (
-              <div
-                dir="ltr"
-                data-testid="domino-chain-scaled-canvas"
-                style={{
-                  width: `${layout.width}px`,
-                  height: `${layout.height}px`,
-                  transform: `scale(${fitScale})`,
-                  transformOrigin: 'center center',
-                }}
-                className="relative shrink-0 transition-transform duration-300 ease-out"
-              >
-                {layout.connectors.length > 0 && (
-                  <svg
-                    width={layout.width}
-                    height={layout.height}
-                    className="pointer-events-none absolute inset-0 opacity-65"
-                    aria-hidden="true"
-                  >
-                    {layout.connectors.map((d, i) => (
-                      <path
-                        key={i}
-                        d={d}
-                        transform={`translate(${layout.offsetX}, ${layout.offsetY})`}
-                        fill="none"
-                        stroke="#f3c95b"
-                        strokeWidth="2.2"
-                        strokeDasharray="4 4"
-                      />
-                    ))}
-                  </svg>
-                )}
+          {topOpponent && !isOneVsOne && (
+            <div
+              data-testid="domino-seat-top"
+              className="pointer-events-auto flex flex-col items-center gap-1"
+            >
+              <DominoAvatarSeat
+                item={topOpponent}
+                turnProgress={turnProgress}
+                size="md"
+                onClick={() => onPlayerClick?.(topOpponent.player, topOpponent.isSelf)}
+              />
+              {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal')}
+            </div>
+          )}
 
-                {layout.tiles.map((pt) => (
-                  <div
-                    key={pt.id}
-                    style={{
-                      left: `${pt.x + layout.offsetX}px`,
-                      top: `${pt.y + layout.offsetY}px`,
-                    }}
-                    className="absolute"
-                  >
-                    <BoardChainTile
-                      firstPip={pt.firstPip}
-                      secondPip={pt.secondPip}
-                      orientation={pt.orientation}
-                      highlightNew={pt.highlightNew}
-                      width={pt.w}
-                      height={pt.h}
-                    />
-                  </div>
-                ))}
+          {!isOneVsOne && <div className="w-[52px] shrink-0" />}
+        </div>
+      </header>
 
-                {layout.dropSlots.map((slot) => {
-                  const active =
-                    isMyTurn && (slot.side === 'left' ? canHighlightLeft : canHighlightRight);
-                  return (
-                    <button
-                      key={slot.side}
-                      type="button"
-                      dir="rtl"
-                      disabled={!isMyTurn || busy || !active}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDropSide?.(slot.side);
-                      }}
-                      data-testid={`domino-drop-${slot.side}`}
-                      style={{
-                        left: `${slot.x + layout.offsetX}px`,
-                        top: `${slot.y + layout.offsetY}px`,
-                        width: `${slot.w}px`,
-                        height: `${slot.h}px`,
-                      }}
-                      className={`absolute flex items-center justify-center rounded-xl border-2 border-dashed px-1 text-[11px] font-black transition-all ${
-                        active
-                          ? 'border-[#ffe28a] bg-[#f3c95b]/30 text-[#fff6d6] shadow-[0_0_20px_rgba(243,201,91,0.6)] animate-pulse hover:scale-105 cursor-pointer'
-                          : 'border-[#f3c95b]/50 bg-[#f3c95b]/10 text-[#ffe394]/85'
-                      }`}
-                    >
-                      {slot.value}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+      {/* LAYER 2: مقاعد اليمين واليسار في 4 لاعبين تطفو فوق حواف اللوحة */}
+      {!isOneVsOne && rightOpponent && (
+        <div
+          data-testid="domino-seat-right"
+          className="pointer-events-none absolute right-2 top-1/2 z-20 flex -translate-y-1/2 items-center gap-1.5"
+        >
+          <div className="pointer-events-auto">
+            <DominoAvatarSeat
+              item={rightOpponent}
+              turnProgress={turnProgress}
+              size="sm"
+              onClick={() => onPlayerClick?.(rightOpponent.player, rightOpponent.isSelf)}
+            />
           </div>
-        </section>
+          {renderFaceDownRack(rightOpponent.tilesLeft, 'vertical')}
+        </div>
+      )}
 
-        {/* Left Opponent Flank (4-player mode, RTL left side) */}
-        {!isOneVsOne && leftOpponent && (
-          <div
-            data-testid="domino-seat-left"
-            className="flex shrink-0 items-center gap-1.5 ps-0.5"
-          >
-            {renderFaceDownRack(leftOpponent.tilesLeft, 'vertical')}
+      {!isOneVsOne && leftOpponent && (
+        <div
+          data-testid="domino-seat-left"
+          className="pointer-events-none absolute left-2 top-1/2 z-20 flex -translate-y-1/2 items-center gap-1.5"
+        >
+          {renderFaceDownRack(leftOpponent.tilesLeft, 'vertical')}
+          <div className="pointer-events-auto">
             <DominoAvatarSeat
               item={leftOpponent}
               turnProgress={turnProgress}
@@ -1416,16 +1408,66 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               onClick={() => onPlayerClick?.(leftOpponent.player, leftOpponent.isSelf)}
             />
           </div>
+        </div>
+      )}
+
+      {/* LAYER 3: تنبيهات عائمة فوق اللوحة (خطأ، «مرر»، أو أزرار تحديد الطرفين أعلى/أسفل) */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-[162px] z-30 flex flex-col items-center gap-1.5 px-3 sm:bottom-[178px]">
+        {errorMsg ? (
+          <div
+            data-testid="domino-mismatch-alert"
+            className="flex items-center gap-1 rounded-full border border-rose-400/75 bg-rose-950/92 px-3 py-0.5 text-center text-[10.5px] font-black text-rose-100 shadow-lg"
+          >
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
+            <span>{errorMsg}</span>
+          </div>
+        ) : isAutoPassing ? (
+          <div
+            data-testid="domino-auto-pass-pill"
+            className="animate-pulse rounded-full border border-[#ffe28a]/80 bg-[#321863]/95 px-4 py-0.5 text-center text-xs font-black text-[#ffe394] shadow-lg"
+          >
+            مرر
+          </div>
+        ) : null}
+
+        {selectedTile && !isBoardEmpty && selectedSides.length >= 1 && (
+          <div
+            className="pointer-events-auto flex items-center justify-center gap-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {selectedSides.includes('left') && (
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="domino-place-left-btn"
+                onClick={() => onDropSide?.('left')}
+                className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
+              >
+                أعلى ({openEnds.left})
+              </button>
+            )}
+            {selectedSides.includes('right') && (
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="domino-place-right-btn"
+                onClick={() => onDropSide?.('right')}
+                className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
+              >
+                أسفل ({openEnds.right})
+              </button>
+            )}
+          </div>
         )}
       </div>
 
-      {/* 4. الأسفل: صورة اللاعب + إطاره وبجانبها كتم ودردشة وسمايلات + حامل القطع الكبير فقط (بدون سحب/تمرير/هدايا/شريط آخر حركة) */}
-      <footer className="w-full shrink-0 space-y-1.5 px-1">
+      {/* LAYER 4: الأسفل العائم فوق اللوحة (صورة اللاعب + إطاره + كتم ودردشة وسمايلات + قطع الدومينو) */}
+      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 px-2 pb-[max(0.45rem,env(safe-area-inset-bottom))] sm:px-3">
         {/* Floating Reactions Picker Popover */}
         {reactionsOpen && onPickReaction && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="mx-auto flex w-fit items-center gap-1.5 rounded-full border border-[#e3b94b]/55 bg-[#200b44]/95 px-2.5 py-1 shadow-[0_12px_30px_rgba(6,2,18,0.85)]"
+            className="pointer-events-auto mx-auto flex w-fit items-center gap-1.5 rounded-full border border-[#e3b94b]/55 bg-[#200b44]/95 px-2.5 py-1 shadow-[0_12px_30px_rgba(6,2,18,0.85)]"
           >
             {(['😂', '👍', '🔥', '👏', '😮'] as const).map((emoji) => (
               <button
@@ -1441,13 +1483,13 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           </div>
         )}
 
-        {/* Viewer Avatar + Frame + Mute / Chat / Smileys directly beside it */}
+        {/* Viewer Avatar + Frame + Mute / Chat / Smileys directly beside it over the felt */}
         {selfCard && (
           <div
             dir="ltr"
             data-testid={isOneVsOne ? 'domino-seat-bottom-left' : 'domino-seat-bottom'}
-            className={`flex items-center gap-2.5 px-1 ${
-              isOneVsOne ? 'justify-start' : 'justify-center'
+            className={`pointer-events-auto flex w-fit items-center gap-2.5 px-1 ${
+              isOneVsOne ? 'self-start' : 'self-center'
             }`}
           >
             <DominoAvatarSeat
@@ -1460,12 +1502,12 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           </div>
         )}
 
-        {/* حامل القطع الذهبي الكبير */}
+        {/* حامل القطع الذهبي العائم مباشرة فوق طاولة اللعب */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className="rounded-2xl border border-[#dfb449]/70 bg-gradient-to-b from-[#3c216e] to-[#1d0f3a] px-2 py-1.5 shadow-[inset_0_2px_8px_rgba(255,230,150,0.24),0_10px_24px_rgba(0,0,0,0.55)]"
+          className="pointer-events-auto rounded-2xl border border-[#dfb449]/60 bg-[#1e0e3d]/62 px-2 py-1.5 backdrop-blur-[4px] shadow-[inset_0_1px_8px_rgba(255,230,150,0.2),0_10px_24px_rgba(0,0,0,0.48)]"
         >
-          <div className="flex items-end justify-center gap-1.5 overflow-x-auto pb-0.5 pt-1.5 sm:gap-2">
+          <div className="flex items-end justify-center gap-1.5 overflow-x-auto pb-0.5 pt-1 sm:gap-2">
             {hand.map((tile) => (
               <HandIvoryTile
                 key={tile.id}
