@@ -664,7 +664,150 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
   const drawDisabled = busy || !canDraw || boneyardCount <= 0;
   const passHighlighted = isMyTurn && canPass && !busy;
 
-  const renderPlayerCard = (item: DominoPlayerCardData) => {
+  // Render flipped (face-down) Domino tiles in front of each opponent so pips are never visible
+  const renderFaceDownRack = (
+    count: number,
+    orientation: 'horizontal' | 'vertical',
+    compact = false
+  ) => {
+    const safeCount = Math.max(0, Math.floor(count));
+    if (safeCount === 0) return null;
+    const maxVisible = orientation === 'vertical' ? 7 : 9;
+    const visibleCount = Math.min(safeCount, maxVisible);
+    const overflow = safeCount - visibleCount;
+
+    if (orientation === 'vertical') {
+      return (
+        <div
+          aria-label={`${safeCount} قطع دومينو مقلوبة`}
+          className="flex flex-col items-center gap-[3px]"
+        >
+          {Array.from({ length: visibleCount }, (_, i) => (
+            <span
+              key={i}
+              aria-hidden="true"
+              className={`relative flex items-center justify-center rounded-[4px] border border-[#e3b94b]/80 bg-[linear-gradient(160deg,#3d1a75_0%,#240e4a_55%,#14072b_100%)] shadow-[0_2px_0_#0b031a,0_3px_6px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,232,163,0.28)] ${
+                compact ? 'h-[11px] w-[22px]' : 'h-[13px] w-[26px]'
+              }`}
+            >
+              <span className="h-[70%] w-[1px] bg-[#f5c542]/55" />
+              <span className="absolute h-[3px] w-[3px] rotate-45 bg-[#ffe394]/85" />
+            </span>
+          ))}
+          {overflow > 0 && (
+            <span className="rounded bg-[#1a0936]/90 px-1 font-mono-num text-[8px] font-black text-amber-200 border border-[#e3b94b]/45">
+              +{overflow}
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        dir="ltr"
+        aria-label={`${safeCount} قطع دومينو مقلوبة`}
+        className="flex items-center justify-center gap-[3px]"
+      >
+        {Array.from({ length: visibleCount }, (_, i) => (
+          <span
+            key={i}
+            aria-hidden="true"
+            className={`relative flex items-center justify-center rounded-[4px] border border-[#e3b94b]/80 bg-[linear-gradient(160deg,#3d1a75_0%,#240e4a_55%,#14072b_100%)] shadow-[0_2.5px_0_#0b031a,0_4px_7px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,232,163,0.28)] ${
+              compact ? 'h-[22px] w-[12px]' : 'h-[26px] w-[14px]'
+            }`}
+          >
+            <span className="h-[1px] w-[70%] bg-[#f5c542]/55" />
+            <span className="absolute h-[3px] w-[3px] rotate-45 bg-[#ffe394]/85" />
+          </span>
+        ))}
+        {overflow > 0 && (
+          <span className="rounded bg-[#1a0936]/90 px-1 font-mono-num text-[8.5px] font-black text-amber-200 border border-[#e3b94b]/45">
+            +{overflow}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  // Compact vertical seat card for Left/Right opponents in 4-player Domino
+  const renderSideSeatCard = (item: DominoPlayerCardData) => {
+    const { player, level, tilesLeft, isSelf, isTurn, isForfeited } = item;
+    const customFrame = findCosmeticItem(player.avatarFrame);
+    const hasCustomFrame = Boolean(customFrame && customFrame.category === 'avatar_frame');
+    return (
+      <button
+        key={player.uid}
+        type="button"
+        onClick={() => onPlayerClick?.(player, isSelf)}
+        data-testid={isSelf ? `game-player-self-${player.uid}` : `game-player-avatar-${player.uid}`}
+        aria-label={`ملف اللاعب ${player.displayName}`}
+        className={`relative flex w-[50px] shrink-0 flex-col items-center gap-0.5 rounded-2xl border px-1 py-1.5 text-center transition-all active:scale-95 ${
+          isForfeited
+            ? 'border-rose-400/35 bg-rose-950/55 opacity-75'
+            : isTurn
+              ? 'border-amber-300 bg-[#2e125c]/95 ring-1 ring-amber-300/65 shadow-[0_0_16px_rgba(251,191,36,0.52)]'
+              : 'border-[#e3b94b]/45 bg-[#190a36]/92 shadow-[0_4px_12px_rgba(5,2,14,0.68)]'
+        }`}
+      >
+        <div className="relative flex shrink-0 items-center justify-center">
+          {hasCustomFrame ? (
+            <Avatar
+              src={player.avatarUrl}
+              name={player.displayName}
+              size="xs"
+              avatarFrameId={player.avatarFrame}
+            />
+          ) : (
+            <div
+              className={`rounded-full p-[1.5px] ${
+                isTurn
+                  ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600'
+                  : 'bg-gradient-to-b from-amber-300/75 to-amber-700'
+              }`}
+            >
+              <div className="rounded-full bg-[#1a0a38] p-[1px]">
+                <Avatar src={player.avatarUrl} name={player.displayName} size="xs" />
+              </div>
+            </div>
+          )}
+          <span className="font-mono-num absolute -bottom-1 left-1/2 -translate-x-1/2 rounded border border-amber-200/80 bg-[#240d4b] px-1 text-[7.5px] font-black leading-none text-amber-200">
+            {level}
+          </span>
+        </div>
+        <span className="mt-1 w-full truncate text-[8.5px] font-black leading-tight text-white">
+          {player.displayName}
+        </span>
+        <span className="font-mono-num rounded-full border border-sky-400/35 bg-[#1b2266]/90 px-1.5 text-[8px] font-extrabold text-sky-200">
+          {isForfeited ? 'انسحب' : `${tilesLeft}`}
+        </span>
+      </button>
+    );
+  };
+
+  // Relative seat assignments:
+  // - 1v1: Opponent at top-right (أعلى اليمين) with face-down tiles, Self at bottom-left (أقصى يسار الأسفل)
+  // - 3–4p: Self at bottom, opponents at top / right / left, each with face-down domino tiles facing inward
+  const selfCard = players.find((p) => p.isSelf) ?? players[0] ?? null;
+  const opponentsList = players.filter((p) => p !== selfCard);
+  const isOneVsOne = players.length === 2;
+  const topOpponent = isOneVsOne
+    ? opponentsList[0] ?? null
+    : opponentsList.length === 3
+      ? opponentsList[1]
+      : opponentsList[0] ?? null;
+  const rightOpponent = isOneVsOne
+    ? null
+    : opponentsList.length === 3
+      ? opponentsList[0]
+      : opponentsList[1] ?? null;
+  const leftOpponent = isOneVsOne
+    ? null
+    : opponentsList.length === 3
+      ? opponentsList[2]
+      : opponentsList[2] ?? null;
+
+  const renderPlayerCard = (item: DominoPlayerCardData, compact = false) => {
     const { player, level, coinsText, tilesLeft, isSelf, isTurn, isForfeited } = item;
     return (
       <button
@@ -673,7 +816,9 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
         onClick={() => onPlayerClick?.(player, isSelf)}
         data-testid={isSelf ? `game-player-self-${player.uid}` : `game-player-avatar-${player.uid}`}
         aria-label={`ملف اللاعب ${player.displayName}`}
-        className="group relative flex w-full min-w-0 items-center text-right transition-transform active:scale-[0.985]"
+        className={`group relative flex min-w-0 items-center text-right transition-transform active:scale-[0.985] ${
+          compact ? 'w-auto max-w-[162px]' : 'w-full max-w-[186px]'
+        }`}
       >
         <div className="relative z-10 flex shrink-0 items-center justify-center">
           {(() => {
@@ -972,49 +1117,86 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           </div>
         )}
 
-        {/* 2. بطاقات اللاعبين + مؤشر دورك الآن */}
+        {/* 2. المنطقة العلوية: الخصم في أعلى اليمين (1 ضد 1) أو أعلى الوسط (4 لاعبين) مع قطع دومينو مقلوبة أمامه */}
         {players.length > 0 && (
           <div className="pt-0.5">
-            {players.length === 2 ? (
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
-                {renderPlayerCard(players[0])}
-                <div
-                  data-testid="domino-turn-indicator"
-                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-2 px-2.5 py-1 text-[10.5px] font-black shadow-lg ${
-                    isMyTurn
-                      ? 'border-amber-200 bg-gradient-to-b from-[#451a88] via-[#2b0f5c] to-[#1a073a] text-amber-100 shadow-[0_0_20px_rgba(251,191,36,0.65)]'
-                      : 'border-purple-300/50 bg-[#1c093d]/95 text-purple-100 shadow-[0_0_12px_rgba(168,85,247,0.35)]'
-                  }`}
-                >
-                  <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
-                  <span>{currentTurnLabel || (isMyTurn ? 'دورك الآن' : 'بانتظار المنافس')}</span>
-                </div>
-                {renderPlayerCard(players[1])}
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <div className="flex justify-center">
+            {isOneVsOne ? (
+              <div dir="ltr" className="flex items-start justify-between gap-2">
+                {/* Turn indicator opposite top-right opponent */}
+                <div className="flex flex-1 items-center justify-start pt-1.5">
                   <div
                     data-testid="domino-turn-indicator"
-                    className={`inline-flex items-center gap-1 rounded-full border-2 px-3 py-0.5 text-[10.5px] font-black shadow-lg ${
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-2 px-3 py-1 text-[10.5px] font-black shadow-lg ${
                       isMyTurn
                         ? 'border-amber-200 bg-gradient-to-b from-[#451a88] via-[#2b0f5c] to-[#1a073a] text-amber-100 shadow-[0_0_20px_rgba(251,191,36,0.65)]'
-                        : 'border-purple-300/50 bg-[#1c093d]/95 text-purple-100'
+                        : 'border-purple-300/50 bg-[#1c093d]/95 text-purple-100 shadow-[0_0_12px_rgba(168,85,247,0.35)]'
                     }`}
                   >
                     <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
                     <span>{currentTurnLabel || (isMyTurn ? 'دورك الآن' : 'بانتظار المنافس')}</span>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">{players.map((item) => renderPlayerCard(item))}</div>
+
+                {/* Top-Right Opponent + Face-Down Domino Rack right in front of them */}
+                {topOpponent && (
+                  <div
+                    data-testid="domino-seat-top-right"
+                    className="flex flex-col items-end gap-1"
+                  >
+                    {renderPlayerCard(topOpponent, true)}
+                    <div className="pr-1">
+                      {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal', false)}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-1">
+                <div dir="ltr" className="flex w-full items-center justify-between gap-2">
+                  <div className="flex flex-1 justify-start">
+                    <div
+                      data-testid="domino-turn-indicator"
+                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 px-2.5 py-0.5 text-[10px] font-black shadow-lg ${
+                        isMyTurn
+                          ? 'border-amber-200 bg-gradient-to-b from-[#451a88] via-[#2b0f5c] to-[#1a073a] text-amber-100 shadow-[0_0_20px_rgba(251,191,36,0.65)]'
+                          : 'border-purple-300/50 bg-[#1c093d]/95 text-purple-100'
+                      }`}
+                    >
+                      <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                      <span>{currentTurnLabel || (isMyTurn ? 'دورك الآن' : 'بانتظار المنافس')}</span>
+                    </div>
+                  </div>
+                  {topOpponent && (
+                    <div
+                      data-testid="domino-seat-top"
+                      className="flex flex-col items-center gap-0.5"
+                    >
+                      {renderPlayerCard(topOpponent, true)}
+                      {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal', true)}
+                    </div>
+                  )}
+                  <div className="hidden flex-1 sm:block" />
+                </div>
               </div>
             )}
           </div>
         )}
       </header>
 
-      {/* 3. رقعة اللعب الذهبية الوسطى */}
-      <section className="relative mx-auto my-1.5 flex w-full max-w-2xl flex-1 min-h-0 flex-col justify-between overflow-hidden rounded-[24px] border-2 border-[#e2b84a]/85 bg-[radial-gradient(circle_at_50%_45%,#4b2988_0%,#2b1554_70%,#1d0d3d_100%)] p-2.5 shadow-[0_18px_40px_rgba(0,0,0,0.6),inset_0_0_28px_rgba(255,222,128,0.16)] sm:p-3.5">
+      {/* 3. رقعة اللعب الذهبية الوسطى + مقاعد اليمين واليسار في 4 لاعبين مع قطع مقلوبة أمام كل لاعب */}
+      <div className="relative mx-auto my-1.5 flex w-full max-w-2xl flex-1 min-h-0 items-center gap-1">
+        {/* Right Opponent Flank (4-player mode, RTL right side) */}
+        {!isOneVsOne && rightOpponent && (
+          <div
+            data-testid="domino-seat-right"
+            className="flex shrink-0 items-center gap-1"
+          >
+            {renderSideSeatCard(rightOpponent)}
+            {renderFaceDownRack(rightOpponent.tilesLeft, 'vertical', true)}
+          </div>
+        )}
+
+        <section className="relative flex h-full min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-[24px] border-2 border-[#e2b84a]/85 bg-[radial-gradient(circle_at_50%_45%,#4b2988_0%,#2b1554_70%,#1d0d3d_100%)] p-2.5 shadow-[0_18px_40px_rgba(0,0,0,0.6),inset_0_0_28px_rgba(255,222,128,0.16)] sm:p-3.5">
         {/* Ornate Golden Corner L-Brackets */}
         <span aria-hidden="true" className="pointer-events-none absolute top-2 right-2 h-4 w-4 rounded-tr-lg border-t-2 border-r-2 border-[#ffe28a]/70" />
         <span aria-hidden="true" className="pointer-events-none absolute top-2 left-2 h-4 w-4 rounded-tl-lg border-t-2 border-l-2 border-[#ffe28a]/70" />
@@ -1220,8 +1402,30 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
         </div>
       </section>
 
-      {/* 4. حامل القطع + الأزرار + الغرفة الصوتية */}
+        {/* Left Opponent Flank (4-player mode, RTL left side) */}
+        {!isOneVsOne && leftOpponent && (
+          <div
+            data-testid="domino-seat-left"
+            className="flex shrink-0 items-center gap-1"
+          >
+            {renderFaceDownRack(leftOpponent.tilesLeft, 'vertical', true)}
+            {renderSideSeatCard(leftOpponent)}
+          </div>
+        )}
+      </div>
+
+      {/* 4. بطاقة اللاعب (أقصى يسار الأسفل في 1 ضد 1، أو بالأسفل في 4 لاعبين) + حامل القطع + الأزرار */}
       <footer className="mx-auto w-full max-w-2xl shrink-0 space-y-1.5">
+        {selfCard && (
+          <div
+            dir="ltr"
+            data-testid={isOneVsOne ? 'domino-seat-bottom-left' : 'domino-seat-bottom'}
+            className={`flex items-center px-0.5 ${isOneVsOne ? 'justify-start' : 'justify-center'}`}
+          >
+            {renderPlayerCard(selfCard, true)}
+          </div>
+        )}
+
         {/* Floating Reactions Picker Popover */}
         {reactionsOpen && onPickReaction && (
           <div className="mx-auto flex w-fit items-center gap-1.5 rounded-full border border-[#e3b94b]/55 bg-[#200b44]/95 px-2.5 py-1 shadow-[0_12px_30px_rgba(6,2,18,0.85)]">

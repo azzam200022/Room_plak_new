@@ -768,97 +768,54 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
             </div>
           )}
 
-          {/* 3) Players Bar + Centered Green Crowned Turn Badge + Timers */}
-          <div className="relative pt-1 pb-2">
-            <div
-              className="relative flex min-h-[70px] items-center justify-between gap-1 rounded-2xl border border-amber-300/55 bg-gradient-to-b from-[#2f1557]/92 via-[#210d42]/94 to-[#16082e]/96 px-2.5 py-2 shadow-[0_10px_28px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.28)]"
-            >
-              {/* Decorative top/bottom center gold crest flourish */}
+          {/* 3) Top Bar: Turn Badge (left) + Opponent Card & Timer (top-right) */}
+          <div dir="ltr" className="relative flex items-start justify-between gap-2 pt-0.5 pb-1">
+            {/* Left: Green Crowned Turn Badge */}
+            <div className="relative z-10 flex shrink-0 flex-col items-start justify-center">
               <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-2 left-1/2 h-2.5 w-14 -translate-x-1/2 rounded-t-full border-t border-x border-amber-300/55 bg-[#2a124e]"
-              />
-
-              {/* Right Side (RTL start): YOU */}
-              <button
-                type="button"
-                onClick={() => mePlayer && onSelectPlayer?.(mePlayer)}
-                className="flex min-w-0 flex-1 items-center gap-2 text-right"
+                className={`relative flex h-[44px] w-[94px] items-center justify-center sm:h-[48px] sm:w-[104px] ${
+                  turnIsAlert ? 'animate-pulse' : ''
+                }`}
               >
-                <CircularPlayerAvatar
-                  src={mePlayer?.avatarUrl}
-                  name={mePlayer?.displayName ?? currentUser.displayName}
-                  isSpeaking={meSpeaking}
-                  isMicOn={isMyMicOn}
-                  sizeClass="h-10 w-10 sm:h-11 sm:w-11"
-                  throwTargetUid={mePlayer?.uid ?? currentUser.uid}
-                  activeSticker={
-                    mePlayer?.uid ? activeAvatarStickers[mePlayer.uid] ?? null : null
-                  }
-                  pinnedThrow={
-                    pinnedThrowsByUid[mePlayer?.uid ?? currentUser.uid] ?? null
-                  }
-                  avatarFrameId={
-                    mePlayer?.uid === currentUser.uid
-                      ? currentUser.equippedAvatarFrame
-                      : mePlayer?.avatarFrame
-                  }
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-[11.5px] font-extrabold leading-tight text-white sm:text-xs">
-                    {mePlayer?.displayName ?? currentUser.displayName}
-                  </p>
-                  <p className="truncate text-[10px] font-semibold text-amber-200/85">
-                    {myColor === 'w' ? 'الأبيض' : 'أسود'}
-                  </p>
-                </div>
-              </button>
-
-              {/* Center: Green Crowned Turn Badge */}
-              <div className="relative z-10 flex shrink-0 flex-col items-center justify-center px-0.5">
-                <div
-                  className={`relative flex h-[48px] w-[96px] items-center justify-center sm:h-[52px] sm:w-[106px] ${
-                    turnIsAlert ? 'animate-pulse' : ''
+                <img
+                  src={CHESS_UI_ASSETS.badgeTurnGreen}
+                  alt=""
+                  className={`h-full w-full object-contain drop-shadow-[0_4px_12px_rgba(16,185,129,0.55)] ${
+                    turnIsAlert
+                      ? 'hue-rotate-[125deg] saturate-150'
+                      : !isMyTurn && game.status === 'playing'
+                        ? 'saturate-50 brightness-90'
+                        : ''
                   }`}
-                >
-                  <img
-                    src={CHESS_UI_ASSETS.badgeTurnGreen}
-                    alt=""
-                    className={`h-full w-full object-contain drop-shadow-[0_4px_12px_rgba(16,185,129,0.55)] ${
-                      turnIsAlert
-                        ? 'hue-rotate-[125deg] saturate-150'
-                        : !isMyTurn && game.status === 'playing'
-                          ? 'saturate-50 brightness-90'
-                          : ''
-                    }`}
-                    draggable={false}
-                  />
-                  <span className="pointer-events-none absolute inset-x-1 top-[53%] -translate-y-1/2 text-center font-display text-[10.5px] font-black leading-none text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[11px]">
-                    {turnBadgeText}
-                  </span>
-                </div>
+                  draggable={false}
+                />
+                <span className="pointer-events-none absolute inset-x-1 top-[53%] -translate-y-1/2 text-center font-display text-[10px] font-black leading-none text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[11px]">
+                  {turnBadgeText}
+                </span>
               </div>
+            </div>
 
-              {/* Left Side (RTL end): OPPONENT */}
+            {/* Top-Right: OPPONENT Card + Timer Pill */}
+            <div
+              data-testid="chess-seat-top-right"
+              className="relative flex min-w-0 max-w-[66%] flex-col items-end pb-2.5"
+            >
               <button
                 type="button"
                 onClick={() => opponentPlayer && onSelectPlayer?.(opponentPlayer)}
-                className="flex min-w-0 flex-1 items-center justify-end gap-2 text-left"
+                dir="rtl"
+                className={`relative flex min-h-[54px] w-full items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-right shadow-[0_8px_22px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.28)] transition-all ${
+                  turnColor === oppColor && game.status === 'playing'
+                    ? 'border-amber-300 bg-gradient-to-b from-[#3b1a6e]/95 via-[#28104f]/95 to-[#190935]/96 ring-2 ring-amber-400/50'
+                    : 'border-amber-300/55 bg-gradient-to-b from-[#2f1557]/92 via-[#210d42]/94 to-[#16082e]/96'
+                }`}
               >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-[11.5px] font-extrabold leading-tight text-white sm:text-xs">
-                    {opponentPlayer?.displayName ?? 'بانتظار منافس'}
-                  </p>
-                  <p className="truncate text-[10px] font-semibold text-purple-200/80">
-                    {oppColor === 'w' ? 'الأبيض' : 'أسود'}
-                  </p>
-                </div>
                 <CircularPlayerAvatar
                   src={opponentPlayer?.avatarUrl}
                   name={opponentPlayer?.displayName ?? 'منافس'}
                   isSpeaking={oppSpeaking}
                   isMicOn={false}
-                  sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+                  sizeClass="h-9 w-9 sm:h-10 sm:w-10"
                   throwTargetUid={opponentPlayer?.uid}
                   activeSticker={
                     opponentPlayer?.uid ? activeAvatarStickers[opponentPlayer.uid] ?? null : null
@@ -870,37 +827,18 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                   }
                   avatarFrameId={opponentPlayer?.avatarFrame}
                 />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-display text-[11.5px] font-extrabold leading-tight text-white sm:text-xs">
+                    {opponentPlayer?.displayName ?? 'بانتظار منافس'}
+                  </p>
+                  <p className="truncate text-[10px] font-semibold text-purple-200/80">
+                    {oppColor === 'w' ? 'الأبيض' : 'أسود'}
+                  </p>
+                </div>
               </button>
-            </div>
 
-            {/* Timer Pills anchored cleanly under player frames */}
-            <div className="pointer-events-none absolute inset-x-3 -bottom-1 flex items-center justify-between">
-              {/* Right Timer (YOU) */}
-              <div className="relative flex h-[24px] w-[72px] items-center justify-center sm:w-[78px]">
-                <img
-                  src={
-                    turnColor === myColor && game.status === 'playing'
-                      ? CHESS_UI_ASSETS.pillTimerGold
-                      : CHESS_UI_ASSETS.pillTimerDark
-                  }
-                  alt=""
-                  className="h-full w-full object-fill drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
-                  draggable={false}
-                />
-                <span
-                  data-testid="chess-my-timer"
-                  className={`relative z-10 font-mono-num text-[11px] font-black tracking-wider ${
-                    turnColor === myColor && game.status === 'playing'
-                      ? 'text-amber-100'
-                      : 'text-slate-200'
-                  }`}
-                >
-                  {myTimeStr}
-                </span>
-              </div>
-
-              {/* Left Timer (OPPONENT) */}
-              <div className="relative flex h-[24px] w-[72px] items-center justify-center sm:w-[78px]">
+              {/* Opponent Timer Pill */}
+              <div className="pointer-events-none relative -mt-2 mr-2 flex h-[22px] w-[70px] items-center justify-center sm:w-[76px]">
                 <img
                   src={
                     turnColor === oppColor && game.status === 'playing'
@@ -913,7 +851,7 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
                 />
                 <span
                   data-testid="chess-opp-timer"
-                  className={`relative z-10 font-mono-num text-[11px] font-black tracking-wider ${
+                  className={`relative z-10 font-mono-num text-[10.5px] font-black tracking-wider ${
                     turnColor === oppColor && game.status === 'playing'
                       ? 'text-amber-100'
                       : 'text-slate-200'
@@ -1259,8 +1197,79 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
           )}
         </main>
 
-        {/* ===================== BOTTOM HINT & DOCK SECTION ===================== */}
+        {/* ===================== BOTTOM PLAYER (LEFT) + HINT & DOCK SECTION ===================== */}
         <footer className="relative z-20 flex flex-col gap-1.5 px-2.5">
+          {/* Bottom-Left: YOU Card + Timer Pill (diagonally opposite opponent at top-right) */}
+          <div dir="ltr" className="flex w-full items-end justify-start">
+            <div
+              data-testid="chess-seat-bottom-left"
+              className="relative flex min-w-0 max-w-[68%] flex-col items-start"
+            >
+              {/* Viewer Timer Pill */}
+              <div className="pointer-events-none relative -mb-2 ml-2 z-10 flex h-[22px] w-[70px] items-center justify-center sm:w-[76px]">
+                <img
+                  src={
+                    turnColor === myColor && game.status === 'playing'
+                      ? CHESS_UI_ASSETS.pillTimerGold
+                      : CHESS_UI_ASSETS.pillTimerDark
+                  }
+                  alt=""
+                  className="h-full w-full object-fill drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
+                  draggable={false}
+                />
+                <span
+                  data-testid="chess-my-timer"
+                  className={`relative z-10 font-mono-num text-[10.5px] font-black tracking-wider ${
+                    turnColor === myColor && game.status === 'playing'
+                      ? 'text-amber-100'
+                      : 'text-slate-200'
+                  }`}
+                >
+                  {myTimeStr}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => mePlayer && onSelectPlayer?.(mePlayer)}
+                dir="rtl"
+                className={`relative flex min-h-[54px] w-full items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-right shadow-[0_8px_22px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.28)] transition-all ${
+                  turnColor === myColor && game.status === 'playing'
+                    ? 'border-amber-300 bg-gradient-to-b from-[#3b1a6e]/95 via-[#28104f]/95 to-[#190935]/96 ring-2 ring-amber-400/50'
+                    : 'border-amber-300/55 bg-gradient-to-b from-[#2f1557]/92 via-[#210d42]/94 to-[#16082e]/96'
+                }`}
+              >
+                <CircularPlayerAvatar
+                  src={mePlayer?.avatarUrl}
+                  name={mePlayer?.displayName ?? currentUser.displayName}
+                  isSpeaking={meSpeaking}
+                  isMicOn={isMyMicOn}
+                  sizeClass="h-9 w-9 sm:h-10 sm:w-10"
+                  throwTargetUid={mePlayer?.uid ?? currentUser.uid}
+                  activeSticker={
+                    mePlayer?.uid ? activeAvatarStickers[mePlayer.uid] ?? null : null
+                  }
+                  pinnedThrow={
+                    pinnedThrowsByUid[mePlayer?.uid ?? currentUser.uid] ?? null
+                  }
+                  avatarFrameId={
+                    mePlayer?.uid === currentUser.uid
+                      ? currentUser.equippedAvatarFrame
+                      : mePlayer?.avatarFrame
+                  }
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-display text-[11.5px] font-extrabold leading-tight text-white sm:text-xs">
+                    {mePlayer?.displayName ?? currentUser.displayName}
+                  </p>
+                  <p className="truncate text-[10px] font-semibold text-amber-200/85">
+                    {myColor === 'w' ? 'الأبيض' : 'أسود'}
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+
           {/* Instruction Hint Card (matching target mockup) */}
           <div
             className={`relative flex items-center justify-between gap-2 rounded-2xl border border-amber-300/45 bg-gradient-to-b from-[#2f1557]/88 via-[#1e0c3b]/92 to-[#14072b]/95 px-3 shadow-[0_8px_22px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.2)] backdrop-blur-md transition-all ${

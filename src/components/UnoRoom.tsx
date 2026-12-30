@@ -1628,20 +1628,30 @@ export function UnoRoom({
               aria-label="الخصوم على الطاولة"
               data-testid="uno-opponents-arc"
               dir="ltr"
-              className="relative z-20 flex w-full shrink-0 items-start justify-around gap-1 px-1 pt-0.5"
+              className={`relative z-20 flex w-full shrink-0 items-start gap-1 px-1 pt-0.5 ${
+                opponentsList.length === 1
+                  ? 'justify-end pe-1.5'
+                  : 'justify-around'
+              }`}
             >
               {(['left', 'top', 'right'] as const).map((slot, slotIndex) => {
                 const entry = opponentsList.find((o) => o.slot === slot);
                 if (!entry) return null;
                 const { player } = entry;
                 const count = getPlayerCount(player.uid);
+                const isOneVsOne = opponentsList.length === 1;
                 return (
                   <div
                     key={player.uid}
+                    data-testid={isOneVsOne ? 'uno-seat-top-right' : `uno-seat-${slot}`}
                     ref={(el) => {
                       podiumRefs.current[slot] = el;
                     }}
-                    className="flex flex-1 justify-center"
+                    className={
+                      isOneVsOne
+                        ? 'flex shrink-0 justify-end'
+                        : 'flex flex-1 justify-center'
+                    }
                   >
                     <OpponentPortrait
                       player={player}
