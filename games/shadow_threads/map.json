@@ -1,5 +1,5 @@
 {
-  "id": "shadow_threads_v2",
+  "id": "shadow_threads_v3",
   "title": "خيوط الظل",
   "viewBox": {
     "width": 440,
@@ -8,18 +8,17 @@
     "centerY": 220
   },
   "ringRadii": {
-    "0": 192,
-    "1": 155,
-    "2": 120,
-    "3": 86,
-    "4": 54
+    "1": 186,
+    "2": 141,
+    "3": 99,
+    "4": 60
   },
   "centerNodeId": "CENTER_GOLD",
   "piecesPerPlayer": 3,
   "cloakRolls": 3,
-  "defaultCloakNodeCount": 5,
+  "defaultCloakNodeCount": 2,
+  "cloakRotateEveryRolls": 8,
   "bridgeCounts": {
-    "0_to_1": 5,
     "1_to_2": 4,
     "2_to_3": 3,
     "3_to_4": 2,
@@ -30,23 +29,23 @@
       "color": "green",
       "label": "البيت الأخضر",
       "corner": "top-left",
-      "entryNodeId": "R0_10",
+      "entryNodeId": "R1_12",
       "x": 52,
-      "y": 52
-    },
-    "blue": {
-      "color": "blue",
-      "label": "البيت الأزرق",
-      "corner": "top-right",
-      "entryNodeId": "R0_14",
-      "x": 388,
       "y": 52
     },
     "red": {
       "color": "red",
       "label": "البيت الأحمر",
+      "corner": "top-right",
+      "entryNodeId": "R1_8",
+      "x": 388,
+      "y": 52
+    },
+    "blue": {
+      "color": "blue",
+      "label": "البيت الأزرق",
       "corner": "bottom-right",
-      "entryNodeId": "R0_2",
+      "entryNodeId": "R1_4",
       "x": 388,
       "y": 388
     },
@@ -54,104 +53,434 @@
       "color": "yellow",
       "label": "البيت الذهبي",
       "corner": "bottom-left",
-      "entryNodeId": "R0_6",
+      "entryNodeId": "R1_0",
       "x": 52,
       "y": 388
     }
   },
   "bridges": [
     {
-      "from": "R0_0",
-      "to": "R1_0",
-      "fromRing": 0,
-      "toRing": 1
-    },
-    {
-      "from": "R0_1",
-      "to": "R1_1",
-      "fromRing": 0,
-      "toRing": 1
-    },
-    {
-      "from": "R0_4",
-      "to": "R1_3",
-      "fromRing": 0,
-      "toRing": 1
-    },
-    {
-      "from": "R0_8",
-      "to": "R1_6",
-      "fromRing": 0,
-      "toRing": 1
-    },
-    {
-      "from": "R0_12",
-      "to": "R1_9",
-      "fromRing": 0,
-      "toRing": 1
-    },
-    {
-      "from": "R1_0",
-      "to": "R2_0",
-      "fromRing": 1,
-      "toRing": 2
-    },
-    {
-      "from": "R1_4",
-      "to": "R2_3",
+      "from": "R1_2",
+      "to": "R2_1",
       "fromRing": 1,
       "toRing": 2
     },
     {
       "from": "R1_6",
-      "to": "R2_5",
+      "to": "R2_4",
       "fromRing": 1,
       "toRing": 2
     },
     {
-      "from": "R1_11",
-      "to": "R2_9",
+      "from": "R1_10",
+      "to": "R2_7",
       "fromRing": 1,
       "toRing": 2
     },
     {
-      "from": "R2_1",
+      "from": "R1_14",
+      "to": "R2_10",
+      "fromRing": 1,
+      "toRing": 2
+    },
+    {
+      "from": "R2_2",
       "to": "R3_1",
       "fromRing": 2,
       "toRing": 3
     },
     {
-      "from": "R2_5",
+      "from": "R2_6",
       "to": "R3_4",
       "fromRing": 2,
       "toRing": 3
     },
     {
-      "from": "R2_9",
+      "from": "R2_10",
       "to": "R3_7",
       "fromRing": 2,
       "toRing": 3
     },
     {
-      "from": "R3_2",
-      "to": "R4_1",
+      "from": "R3_1",
+      "to": "R4_0",
       "fromRing": 3,
       "toRing": 4
     },
     {
-      "from": "R3_6",
-      "to": "R4_3",
+      "from": "R3_5",
+      "to": "R4_2",
       "fromRing": 3,
       "toRing": 4
     },
     {
-      "from": "R4_3",
+      "from": "R4_0",
       "to": "CENTER_GOLD",
       "fromRing": 4,
       "toRing": 5
     }
   ],
   "nodes": [
+    {
+      "id": "R1_0",
+      "ring": 1,
+      "index": 0,
+      "angle": 135,
+      "x": 88.5,
+      "y": 351.5,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_1",
+      "ring": 1,
+      "index": 1,
+      "angle": 112.5,
+      "x": 148.8,
+      "y": 391.8,
+      "cloakEligible": true
+    },
+    {
+      "id": "R1_2",
+      "ring": 1,
+      "index": 2,
+      "angle": 90,
+      "x": 220,
+      "y": 406,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_3",
+      "ring": 1,
+      "index": 3,
+      "angle": 67.5,
+      "x": 291.2,
+      "y": 391.8,
+      "cloakEligible": true
+    },
+    {
+      "id": "R1_4",
+      "ring": 1,
+      "index": 4,
+      "angle": 45,
+      "x": 351.5,
+      "y": 351.5,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_5",
+      "ring": 1,
+      "index": 5,
+      "angle": 22.5,
+      "x": 391.8,
+      "y": 291.2,
+      "cloakEligible": true
+    },
+    {
+      "id": "R1_6",
+      "ring": 1,
+      "index": 6,
+      "angle": 0,
+      "x": 406,
+      "y": 220,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_7",
+      "ring": 1,
+      "index": 7,
+      "angle": 337.5,
+      "x": 391.8,
+      "y": 148.8,
+      "cloakEligible": true
+    },
+    {
+      "id": "R1_8",
+      "ring": 1,
+      "index": 8,
+      "angle": 315,
+      "x": 351.5,
+      "y": 88.5,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_9",
+      "ring": 1,
+      "index": 9,
+      "angle": 292.5,
+      "x": 291.2,
+      "y": 48.2,
+      "cloakEligible": true
+    },
+    {
+      "id": "R1_10",
+      "ring": 1,
+      "index": 10,
+      "angle": 270,
+      "x": 220,
+      "y": 34,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_11",
+      "ring": 1,
+      "index": 11,
+      "angle": 247.5,
+      "x": 148.8,
+      "y": 48.2,
+      "cloakEligible": true
+    },
+    {
+      "id": "R1_12",
+      "ring": 1,
+      "index": 12,
+      "angle": 225,
+      "x": 88.5,
+      "y": 88.5,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_13",
+      "ring": 1,
+      "index": 13,
+      "angle": 202.5,
+      "x": 48.2,
+      "y": 148.8,
+      "cloakEligible": true
+    },
+    {
+      "id": "R1_14",
+      "ring": 1,
+      "index": 14,
+      "angle": 180,
+      "x": 34,
+      "y": 220,
+      "cloakEligible": false
+    },
+    {
+      "id": "R1_15",
+      "ring": 1,
+      "index": 15,
+      "angle": 157.5,
+      "x": 48.2,
+      "y": 291.2,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_0",
+      "ring": 2,
+      "index": 0,
+      "angle": 120,
+      "x": 149.5,
+      "y": 342.1,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_1",
+      "ring": 2,
+      "index": 1,
+      "angle": 90,
+      "x": 220,
+      "y": 361,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_2",
+      "ring": 2,
+      "index": 2,
+      "angle": 60,
+      "x": 290.5,
+      "y": 342.1,
+      "cloakEligible": false
+    },
+    {
+      "id": "R2_3",
+      "ring": 2,
+      "index": 3,
+      "angle": 30,
+      "x": 342.1,
+      "y": 290.5,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_4",
+      "ring": 2,
+      "index": 4,
+      "angle": 0,
+      "x": 361,
+      "y": 220,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_5",
+      "ring": 2,
+      "index": 5,
+      "angle": 330,
+      "x": 342.1,
+      "y": 149.5,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_6",
+      "ring": 2,
+      "index": 6,
+      "angle": 300,
+      "x": 290.5,
+      "y": 97.9,
+      "cloakEligible": false
+    },
+    {
+      "id": "R2_7",
+      "ring": 2,
+      "index": 7,
+      "angle": 270,
+      "x": 220,
+      "y": 79,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_8",
+      "ring": 2,
+      "index": 8,
+      "angle": 240,
+      "x": 149.5,
+      "y": 97.9,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_9",
+      "ring": 2,
+      "index": 9,
+      "angle": 210,
+      "x": 97.9,
+      "y": 149.5,
+      "cloakEligible": true
+    },
+    {
+      "id": "R2_10",
+      "ring": 2,
+      "index": 10,
+      "angle": 180,
+      "x": 79,
+      "y": 220,
+      "cloakEligible": false
+    },
+    {
+      "id": "R2_11",
+      "ring": 2,
+      "index": 11,
+      "angle": 150,
+      "x": 97.9,
+      "y": 290.5,
+      "cloakEligible": true
+    },
+    {
+      "id": "R3_0",
+      "ring": 3,
+      "index": 0,
+      "angle": 120,
+      "x": 170.5,
+      "y": 305.7,
+      "cloakEligible": true
+    },
+    {
+      "id": "R3_1",
+      "ring": 3,
+      "index": 1,
+      "angle": 75,
+      "x": 245.6,
+      "y": 315.6,
+      "cloakEligible": false
+    },
+    {
+      "id": "R3_2",
+      "ring": 3,
+      "index": 2,
+      "angle": 30,
+      "x": 305.7,
+      "y": 269.5,
+      "cloakEligible": true
+    },
+    {
+      "id": "R3_3",
+      "ring": 3,
+      "index": 3,
+      "angle": 345,
+      "x": 315.6,
+      "y": 194.4,
+      "cloakEligible": true
+    },
+    {
+      "id": "R3_4",
+      "ring": 3,
+      "index": 4,
+      "angle": 300,
+      "x": 269.5,
+      "y": 134.3,
+      "cloakEligible": true
+    },
+    {
+      "id": "R3_5",
+      "ring": 3,
+      "index": 5,
+      "angle": 255,
+      "x": 194.4,
+      "y": 124.4,
+      "cloakEligible": false
+    },
+    {
+      "id": "R3_6",
+      "ring": 3,
+      "index": 6,
+      "angle": 210,
+      "x": 134.3,
+      "y": 170.5,
+      "cloakEligible": true
+    },
+    {
+      "id": "R3_7",
+      "ring": 3,
+      "index": 7,
+      "angle": 165,
+      "x": 124.4,
+      "y": 245.6,
+      "cloakEligible": true
+    },
+    {
+      "id": "R4_0",
+      "ring": 4,
+      "index": 0,
+      "angle": 75,
+      "x": 235.5,
+      "y": 278,
+      "cloakEligible": false
+    },
+    {
+      "id": "R4_1",
+      "ring": 4,
+      "index": 1,
+      "angle": 345,
+      "x": 278,
+      "y": 204.5,
+      "cloakEligible": false
+    },
+    {
+      "id": "R4_2",
+      "ring": 4,
+      "index": 2,
+      "angle": 255,
+      "x": 204.5,
+      "y": 162,
+      "cloakEligible": false
+    },
+    {
+      "id": "R4_3",
+      "ring": 4,
+      "index": 3,
+      "angle": 165,
+      "x": 162,
+      "y": 235.5,
+      "cloakEligible": false
+    },
     {
       "id": "CENTER_GOLD",
       "ring": 5,
@@ -160,781 +489,256 @@
       "y": 220,
       "isCenter": true,
       "cloakEligible": false
-    },
-    {
-      "id": "R0_0",
-      "ring": 0,
-      "index": 0,
-      "angle": 0,
-      "x": 412,
-      "y": 220,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_1",
-      "ring": 0,
-      "index": 1,
-      "angle": 22.5,
-      "x": 397.4,
-      "y": 293.5,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_2",
-      "ring": 0,
-      "index": 2,
-      "angle": 45,
-      "x": 355.8,
-      "y": 355.8,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_3",
-      "ring": 0,
-      "index": 3,
-      "angle": 67.5,
-      "x": 293.5,
-      "y": 397.4,
-      "cloakEligible": true
-    },
-    {
-      "id": "R0_4",
-      "ring": 0,
-      "index": 4,
-      "angle": 90,
-      "x": 220,
-      "y": 412,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_5",
-      "ring": 0,
-      "index": 5,
-      "angle": 112.5,
-      "x": 146.5,
-      "y": 397.4,
-      "cloakEligible": true
-    },
-    {
-      "id": "R0_6",
-      "ring": 0,
-      "index": 6,
-      "angle": 135,
-      "x": 84.2,
-      "y": 355.8,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_7",
-      "ring": 0,
-      "index": 7,
-      "angle": 157.5,
-      "x": 42.6,
-      "y": 293.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R0_8",
-      "ring": 0,
-      "index": 8,
-      "angle": 180,
-      "x": 28,
-      "y": 220,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_9",
-      "ring": 0,
-      "index": 9,
-      "angle": 202.5,
-      "x": 42.6,
-      "y": 146.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R0_10",
-      "ring": 0,
-      "index": 10,
-      "angle": 225,
-      "x": 84.2,
-      "y": 84.2,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_11",
-      "ring": 0,
-      "index": 11,
-      "angle": 247.5,
-      "x": 146.5,
-      "y": 42.6,
-      "cloakEligible": true
-    },
-    {
-      "id": "R0_12",
-      "ring": 0,
-      "index": 12,
-      "angle": 270,
-      "x": 220,
-      "y": 28,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_13",
-      "ring": 0,
-      "index": 13,
-      "angle": 292.5,
-      "x": 293.5,
-      "y": 42.6,
-      "cloakEligible": true
-    },
-    {
-      "id": "R0_14",
-      "ring": 0,
-      "index": 14,
-      "angle": 315,
-      "x": 355.8,
-      "y": 84.2,
-      "cloakEligible": false
-    },
-    {
-      "id": "R0_15",
-      "ring": 0,
-      "index": 15,
-      "angle": 337.5,
-      "x": 397.4,
-      "y": 146.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_0",
-      "ring": 1,
-      "index": 0,
-      "angle": 0,
-      "x": 375,
-      "y": 220,
-      "cloakEligible": false
-    },
-    {
-      "id": "R1_1",
-      "ring": 1,
-      "index": 1,
-      "angle": 30,
-      "x": 354.2,
-      "y": 297.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_2",
-      "ring": 1,
-      "index": 2,
-      "angle": 60,
-      "x": 297.5,
-      "y": 354.2,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_3",
-      "ring": 1,
-      "index": 3,
-      "angle": 90,
-      "x": 220,
-      "y": 375,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_4",
-      "ring": 1,
-      "index": 4,
-      "angle": 120,
-      "x": 142.5,
-      "y": 354.2,
-      "cloakEligible": false
-    },
-    {
-      "id": "R1_5",
-      "ring": 1,
-      "index": 5,
-      "angle": 150,
-      "x": 85.8,
-      "y": 297.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_6",
-      "ring": 1,
-      "index": 6,
-      "angle": 180,
-      "x": 65,
-      "y": 220,
-      "cloakEligible": false
-    },
-    {
-      "id": "R1_7",
-      "ring": 1,
-      "index": 7,
-      "angle": 210,
-      "x": 85.8,
-      "y": 142.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_8",
-      "ring": 1,
-      "index": 8,
-      "angle": 240,
-      "x": 142.5,
-      "y": 85.8,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_9",
-      "ring": 1,
-      "index": 9,
-      "angle": 270,
-      "x": 220,
-      "y": 65,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_10",
-      "ring": 1,
-      "index": 10,
-      "angle": 300,
-      "x": 297.5,
-      "y": 85.8,
-      "cloakEligible": true
-    },
-    {
-      "id": "R1_11",
-      "ring": 1,
-      "index": 11,
-      "angle": 330,
-      "x": 354.2,
-      "y": 142.5,
-      "cloakEligible": false
-    },
-    {
-      "id": "R2_0",
-      "ring": 2,
-      "index": 0,
-      "angle": 0,
-      "x": 340,
-      "y": 220,
-      "cloakEligible": true
-    },
-    {
-      "id": "R2_1",
-      "ring": 2,
-      "index": 1,
-      "angle": 36,
-      "x": 317.1,
-      "y": 290.5,
-      "cloakEligible": false
-    },
-    {
-      "id": "R2_2",
-      "ring": 2,
-      "index": 2,
-      "angle": 72,
-      "x": 257.1,
-      "y": 334.1,
-      "cloakEligible": true
-    },
-    {
-      "id": "R2_3",
-      "ring": 2,
-      "index": 3,
-      "angle": 108,
-      "x": 182.9,
-      "y": 334.1,
-      "cloakEligible": true
-    },
-    {
-      "id": "R2_4",
-      "ring": 2,
-      "index": 4,
-      "angle": 144,
-      "x": 122.9,
-      "y": 290.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R2_5",
-      "ring": 2,
-      "index": 5,
-      "angle": 180,
-      "x": 100,
-      "y": 220,
-      "cloakEligible": false
-    },
-    {
-      "id": "R2_6",
-      "ring": 2,
-      "index": 6,
-      "angle": 216,
-      "x": 122.9,
-      "y": 149.5,
-      "cloakEligible": true
-    },
-    {
-      "id": "R2_7",
-      "ring": 2,
-      "index": 7,
-      "angle": 252,
-      "x": 182.9,
-      "y": 105.9,
-      "cloakEligible": true
-    },
-    {
-      "id": "R2_8",
-      "ring": 2,
-      "index": 8,
-      "angle": 288,
-      "x": 257.1,
-      "y": 105.9,
-      "cloakEligible": true
-    },
-    {
-      "id": "R2_9",
-      "ring": 2,
-      "index": 9,
-      "angle": 324,
-      "x": 317.1,
-      "y": 149.5,
-      "cloakEligible": false
-    },
-    {
-      "id": "R3_0",
-      "ring": 3,
-      "index": 0,
-      "angle": 0,
-      "x": 306,
-      "y": 220,
-      "cloakEligible": true
-    },
-    {
-      "id": "R3_1",
-      "ring": 3,
-      "index": 1,
-      "angle": 45,
-      "x": 280.8,
-      "y": 280.8,
-      "cloakEligible": true
-    },
-    {
-      "id": "R3_2",
-      "ring": 3,
-      "index": 2,
-      "angle": 90,
-      "x": 220,
-      "y": 306,
-      "cloakEligible": false
-    },
-    {
-      "id": "R3_3",
-      "ring": 3,
-      "index": 3,
-      "angle": 135,
-      "x": 159.2,
-      "y": 280.8,
-      "cloakEligible": true
-    },
-    {
-      "id": "R3_4",
-      "ring": 3,
-      "index": 4,
-      "angle": 180,
-      "x": 134,
-      "y": 220,
-      "cloakEligible": true
-    },
-    {
-      "id": "R3_5",
-      "ring": 3,
-      "index": 5,
-      "angle": 225,
-      "x": 159.2,
-      "y": 159.2,
-      "cloakEligible": true
-    },
-    {
-      "id": "R3_6",
-      "ring": 3,
-      "index": 6,
-      "angle": 270,
-      "x": 220,
-      "y": 134,
-      "cloakEligible": false
-    },
-    {
-      "id": "R3_7",
-      "ring": 3,
-      "index": 7,
-      "angle": 315,
-      "x": 280.8,
-      "y": 159.2,
-      "cloakEligible": true
-    },
-    {
-      "id": "R4_0",
-      "ring": 4,
-      "index": 0,
-      "angle": 0,
-      "x": 274,
-      "y": 220,
-      "cloakEligible": false
-    },
-    {
-      "id": "R4_1",
-      "ring": 4,
-      "index": 1,
-      "angle": 90,
-      "x": 220,
-      "y": 274,
-      "cloakEligible": false
-    },
-    {
-      "id": "R4_2",
-      "ring": 4,
-      "index": 2,
-      "angle": 180,
-      "x": 166,
-      "y": 220,
-      "cloakEligible": false
-    },
-    {
-      "id": "R4_3",
-      "ring": 4,
-      "index": 3,
-      "angle": 270,
-      "x": 220,
-      "y": 166,
-      "cloakEligible": false
     }
   ],
   "edges": [
     {
-      "from": "R0_0",
-      "to": "R0_15",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_1",
-      "to": "R0_0",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_2",
-      "to": "R0_1",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_3",
-      "to": "R0_2",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_4",
-      "to": "R0_3",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_5",
-      "to": "R0_4",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_6",
-      "to": "R0_5",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_7",
-      "to": "R0_6",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_8",
-      "to": "R0_7",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_9",
-      "to": "R0_8",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_10",
-      "to": "R0_9",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_11",
-      "to": "R0_10",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_12",
-      "to": "R0_11",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_13",
-      "to": "R0_12",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_14",
-      "to": "R0_13",
-      "kind": "ring"
-    },
-    {
-      "from": "R0_15",
-      "to": "R0_14",
-      "kind": "ring"
-    },
-    {
       "from": "R1_0",
-      "to": "R1_11",
+      "to": "R1_1",
       "kind": "ring"
     },
     {
       "from": "R1_1",
-      "to": "R1_0",
-      "kind": "ring"
-    },
-    {
-      "from": "R1_2",
-      "to": "R1_1",
-      "kind": "ring"
-    },
-    {
-      "from": "R1_3",
       "to": "R1_2",
       "kind": "ring"
     },
     {
-      "from": "R1_4",
+      "from": "R1_2",
       "to": "R1_3",
       "kind": "ring"
     },
     {
-      "from": "R1_5",
+      "from": "R1_3",
       "to": "R1_4",
       "kind": "ring"
     },
     {
-      "from": "R1_6",
+      "from": "R1_4",
       "to": "R1_5",
       "kind": "ring"
     },
     {
-      "from": "R1_7",
+      "from": "R1_5",
       "to": "R1_6",
       "kind": "ring"
     },
     {
-      "from": "R1_8",
+      "from": "R1_6",
       "to": "R1_7",
       "kind": "ring"
     },
     {
-      "from": "R1_9",
+      "from": "R1_7",
       "to": "R1_8",
       "kind": "ring"
     },
     {
-      "from": "R1_10",
+      "from": "R1_8",
       "to": "R1_9",
       "kind": "ring"
     },
     {
-      "from": "R1_11",
+      "from": "R1_9",
       "to": "R1_10",
       "kind": "ring"
     },
     {
+      "from": "R1_10",
+      "to": "R1_11",
+      "kind": "ring"
+    },
+    {
+      "from": "R1_11",
+      "to": "R1_12",
+      "kind": "ring"
+    },
+    {
+      "from": "R1_12",
+      "to": "R1_13",
+      "kind": "ring"
+    },
+    {
+      "from": "R1_13",
+      "to": "R1_14",
+      "kind": "ring"
+    },
+    {
+      "from": "R1_14",
+      "to": "R1_15",
+      "kind": "ring"
+    },
+    {
+      "from": "R1_15",
+      "to": "R1_0",
+      "kind": "ring"
+    },
+    {
       "from": "R2_0",
-      "to": "R2_9",
-      "kind": "ring"
-    },
-    {
-      "from": "R2_1",
-      "to": "R2_0",
-      "kind": "ring"
-    },
-    {
-      "from": "R2_2",
       "to": "R2_1",
       "kind": "ring"
     },
     {
-      "from": "R2_3",
+      "from": "R2_1",
       "to": "R2_2",
       "kind": "ring"
     },
     {
-      "from": "R2_4",
+      "from": "R2_2",
       "to": "R2_3",
       "kind": "ring"
     },
     {
-      "from": "R2_5",
+      "from": "R2_3",
       "to": "R2_4",
       "kind": "ring"
     },
     {
-      "from": "R2_6",
+      "from": "R2_4",
       "to": "R2_5",
       "kind": "ring"
     },
     {
-      "from": "R2_7",
+      "from": "R2_5",
       "to": "R2_6",
       "kind": "ring"
     },
     {
-      "from": "R2_8",
+      "from": "R2_6",
       "to": "R2_7",
       "kind": "ring"
     },
     {
-      "from": "R2_9",
+      "from": "R2_7",
       "to": "R2_8",
       "kind": "ring"
     },
     {
+      "from": "R2_8",
+      "to": "R2_9",
+      "kind": "ring"
+    },
+    {
+      "from": "R2_9",
+      "to": "R2_10",
+      "kind": "ring"
+    },
+    {
+      "from": "R2_10",
+      "to": "R2_11",
+      "kind": "ring"
+    },
+    {
+      "from": "R2_11",
+      "to": "R2_0",
+      "kind": "ring"
+    },
+    {
       "from": "R3_0",
-      "to": "R3_7",
+      "to": "R3_1",
       "kind": "ring"
     },
     {
       "from": "R3_1",
-      "to": "R3_0",
-      "kind": "ring"
-    },
-    {
-      "from": "R3_2",
-      "to": "R3_1",
-      "kind": "ring"
-    },
-    {
-      "from": "R3_3",
       "to": "R3_2",
       "kind": "ring"
     },
     {
-      "from": "R3_4",
+      "from": "R3_2",
       "to": "R3_3",
       "kind": "ring"
     },
     {
-      "from": "R3_5",
+      "from": "R3_3",
       "to": "R3_4",
       "kind": "ring"
     },
     {
-      "from": "R3_6",
+      "from": "R3_4",
       "to": "R3_5",
       "kind": "ring"
     },
     {
-      "from": "R3_7",
+      "from": "R3_5",
       "to": "R3_6",
       "kind": "ring"
     },
     {
+      "from": "R3_6",
+      "to": "R3_7",
+      "kind": "ring"
+    },
+    {
+      "from": "R3_7",
+      "to": "R3_0",
+      "kind": "ring"
+    },
+    {
       "from": "R4_0",
-      "to": "R4_3",
+      "to": "R4_1",
       "kind": "ring"
     },
     {
       "from": "R4_1",
-      "to": "R4_0",
-      "kind": "ring"
-    },
-    {
-      "from": "R4_2",
-      "to": "R4_1",
-      "kind": "ring"
-    },
-    {
-      "from": "R4_3",
       "to": "R4_2",
       "kind": "ring"
     },
     {
-      "from": "R0_0",
-      "to": "R1_0",
-      "kind": "bridge"
+      "from": "R4_2",
+      "to": "R4_3",
+      "kind": "ring"
     },
     {
-      "from": "R0_1",
-      "to": "R1_1",
-      "kind": "bridge"
+      "from": "R4_3",
+      "to": "R4_0",
+      "kind": "ring"
     },
     {
-      "from": "R0_4",
-      "to": "R1_3",
-      "kind": "bridge"
-    },
-    {
-      "from": "R0_8",
-      "to": "R1_6",
-      "kind": "bridge"
-    },
-    {
-      "from": "R0_12",
-      "to": "R1_9",
-      "kind": "bridge"
-    },
-    {
-      "from": "R1_0",
-      "to": "R2_0",
-      "kind": "bridge"
-    },
-    {
-      "from": "R1_4",
-      "to": "R2_3",
+      "from": "R1_2",
+      "to": "R2_1",
       "kind": "bridge"
     },
     {
       "from": "R1_6",
-      "to": "R2_5",
+      "to": "R2_4",
       "kind": "bridge"
     },
     {
-      "from": "R1_11",
-      "to": "R2_9",
+      "from": "R1_10",
+      "to": "R2_7",
       "kind": "bridge"
     },
     {
-      "from": "R2_1",
+      "from": "R1_14",
+      "to": "R2_10",
+      "kind": "bridge"
+    },
+    {
+      "from": "R2_2",
       "to": "R3_1",
       "kind": "bridge"
     },
     {
-      "from": "R2_5",
+      "from": "R2_6",
       "to": "R3_4",
       "kind": "bridge"
     },
     {
-      "from": "R2_9",
+      "from": "R2_10",
       "to": "R3_7",
       "kind": "bridge"
     },
     {
-      "from": "R3_2",
-      "to": "R4_1",
+      "from": "R3_1",
+      "to": "R4_0",
       "kind": "bridge"
     },
     {
-      "from": "R3_6",
-      "to": "R4_3",
+      "from": "R3_5",
+      "to": "R4_2",
       "kind": "bridge"
     },
     {
-      "from": "R4_3",
+      "from": "R4_0",
       "to": "CENTER_GOLD",
       "kind": "bridge"
     }

@@ -205,26 +205,94 @@ function getDiePips(val: number): Array<[number, number]> {
   }
 }
 
-function CuteGhostSvg({ className = 'w-6 h-7' }: { className?: string }) {
+function ColoredGhostSvg({
+  color,
+  cloaked = false,
+  className = 'w-6 h-7',
+  uidSuffix = 'home',
+}: {
+  color: ShadowColor;
+  cloaked?: boolean;
+  className?: string;
+  uidSuffix?: string;
+}) {
+  const palette: Record<
+    ShadowColor,
+    { top: string; mid: string; bot: string; stroke: string; eye: string; glow: string }
+  > = {
+    green: {
+      top: '#dcfce7',
+      mid: '#4ade80',
+      bot: '#15803d',
+      stroke: '#bbf7d0',
+      eye: '#052e16',
+      glow: 'rgba(74,222,128,0.85)',
+    },
+    blue: {
+      top: '#e0f2fe',
+      mid: '#38bdf8',
+      bot: '#1d4ed8',
+      stroke: '#bae6fd',
+      eye: '#082f49',
+      glow: 'rgba(56,189,248,0.85)',
+    },
+    red: {
+      top: '#ffe4e6',
+      mid: '#f87171',
+      bot: '#b91c1c',
+      stroke: '#fecaca',
+      eye: '#450a0a',
+      glow: 'rgba(248,113,113,0.88)',
+    },
+    yellow: {
+      top: '#fef9c3',
+      mid: '#facc15',
+      bot: '#b45309',
+      stroke: '#fef08a',
+      eye: '#422006',
+      glow: 'rgba(250,204,21,0.9)',
+    },
+  };
+  const p = palette[color];
+  const gradId = `stGhost_${color}_${cloaked ? 'c' : 'v'}_${uidSuffix}`;
+
   return (
-    <svg viewBox="0 0 36 42" className={className} aria-hidden="true">
+    <svg
+      viewBox="0 0 36 42"
+      className={className}
+      style={{
+        filter: cloaked
+          ? 'drop-shadow(0 0 6px rgba(192,132,252,0.9))'
+          : `drop-shadow(0 0 5px ${p.glow})`,
+        opacity: cloaked ? 0.72 : 1,
+      }}
+      aria-hidden="true"
+    >
       <defs>
-        <linearGradient id="stGhostBody" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="rgba(255,250,235,0.92)" />
-          <stop offset="65%" stopColor="rgba(244,225,180,0.72)" />
-          <stop offset="100%" stopColor="rgba(218,184,112,0.38)" />
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={cloaked ? 'rgba(243,232,255,0.92)' : p.top} />
+          <stop offset="55%" stopColor={cloaked ? 'rgba(192,132,252,0.68)' : p.mid} />
+          <stop offset="100%" stopColor={cloaked ? 'rgba(88,28,135,0.45)' : p.bot} />
         </linearGradient>
       </defs>
       <path
-        d="M18 3C10.5 3 5 9 5 17.5V35.5C5 37.5 7 38.6 8.6 37.3L11.8 34.8C12.8 34 14.2 34.1 15 35.1L16.7 37.1C17.4 37.9 18.6 37.9 19.3 37.1L21 35.1C21.8 34.1 23.2 34 24.2 34.8L27.4 37.3C29 38.6 31 37.5 31 35.5V17.5C31 9 25.5 3 18 3Z"
-        fill="url(#stGhostBody)"
-        stroke="rgba(255,248,225,0.85)"
-        strokeWidth="1.4"
+        d="M18 2.8C10.4 2.8 5 8.8 5 17.5V35.2C5 37.3 7.1 38.5 8.7 37.2L11.8 34.7C12.8 33.9 14.2 34 15 35L16.7 37C17.4 37.8 18.6 37.8 19.3 37L21 35C21.8 34 23.2 33.9 24.2 34.7L27.3 37.2C28.9 38.5 31 37.3 31 35.2V17.5C31 8.8 25.6 2.8 18 2.8Z"
+        fill={`url(#${gradId})`}
+        stroke={cloaked ? 'rgba(243,232,255,0.9)' : p.stroke}
+        strokeWidth="1.6"
       />
-      <ellipse cx="13.5" cy="17.5" rx="2" ry="2.7" fill="#5e4312" opacity="0.88" />
-      <ellipse cx="22.5" cy="17.5" rx="2" ry="2.7" fill="#5e4312" opacity="0.88" />
-      <circle cx="14.1" cy="16.6" r="0.65" fill="#fffdf5" />
-      <circle cx="23.1" cy="16.6" r="0.65" fill="#fffdf5" />
+      {/* Highlight crescent */}
+      <path
+        d="M11 13.5C11.8 9.2 14.6 6.8 17.8 6.4"
+        fill="none"
+        stroke="rgba(255,255,255,0.72)"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <ellipse cx="13.5" cy="17.8" rx="2.1" ry="2.8" fill={cloaked ? '#2e1065' : p.eye} />
+      <ellipse cx="22.5" cy="17.8" rx="2.1" ry="2.8" fill={cloaked ? '#2e1065' : p.eye} />
+      <circle cx="14.1" cy="16.8" r="0.75" fill="#ffffff" />
+      <circle cx="23.1" cy="16.8" r="0.75" fill="#ffffff" />
     </svg>
   );
 }
@@ -232,69 +300,99 @@ function CuteGhostSvg({ className = 'w-6 h-7' }: { className?: string }) {
 function EyeSigilSvg({ x, y, r = 7.5 }: { x: number; y: number; r?: number }) {
   return (
     <g transform={`translate(${x}, ${y})`}>
-      <circle r={r + 6} fill="url(#stCloakAura)" opacity="0.85" />
+      <circle r={r + 8} fill="url(#stCloakAura)" opacity="0.9" className="animate-pulse" />
       <circle
-        r={r + 1.5}
-        fill="#22103f"
+        r={r + 2}
+        fill="#1e0c3b"
         stroke="#c084fc"
-        strokeWidth="1.2"
-        opacity="0.96"
+        strokeWidth="1.35"
+        opacity="0.98"
       />
       <path
-        d="M -7.5 0 Q 0 -5.6 7.5 0 Q 0 5.6 -7.5 0 Z"
+        d="M -7.8 0 Q 0 -5.8 7.8 0 Q 0 5.8 -7.8 0 Z"
         fill="#2d1554"
         stroke="#e9d5ff"
-        strokeWidth="1.15"
+        strokeWidth="1.2"
       />
-      <circle r="2.7" fill="#d8b4fe" />
-      <circle r="1.25" fill="#1e0b3a" />
-      <circle cx="-0.9" cy="-0.8" r="0.55" fill="#ffffff" />
+      <circle r="2.8" fill="#d8b4fe" />
+      <circle r="1.25" fill="#1a0933" />
+      <circle cx="-0.9" cy="-0.8" r="0.6" fill="#ffffff" />
     </g>
   );
 }
 
-function RoyalDieSvg({
+const DICE_SPRITE_POSITIONS: Array<[string, string]> = [
+  ['0%', '0%'],
+  ['50%', '0%'],
+  ['100%', '0%'],
+  ['0%', '50%'],
+  ['50%', '50%'],
+  ['100%', '50%'],
+  ['0%', '100%'],
+  ['50%', '100%'],
+  ['100%', '100%'],
+];
+
+function RoyalDieSprite({
   value,
   rolling,
+  spriteFrame,
   canRoll,
 }: {
   value: number;
   rolling: boolean;
+  spriteFrame: number;
   canRoll: boolean;
 }) {
   const pips = getDiePips(value);
+
+  // While tumbling, cycle rapidly through all 9 real 3D golden/purple frames of the attached 3x3 sprite sheet
+  if (rolling) {
+    const [posX, posY] = DICE_SPRITE_POSITIONS[spriteFrame % DICE_SPRITE_POSITIONS.length];
+    return (
+      <div
+        aria-hidden="true"
+        className="h-[54px] w-[54px] sm:h-[62px] sm:w-[62px] rounded-xl transition-transform duration-75 scale-110"
+        style={{
+          backgroundImage: 'url(/assets/shadow-threads/dice_sprite.webp)',
+          backgroundSize: '300% 300%',
+          backgroundPosition: `${posX} ${posY}`,
+          backgroundRepeat: 'no-repeat',
+          filter: 'drop-shadow(0 0 10px rgba(245,197,66,0.72))',
+        }}
+      />
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 112 112"
-      className={`h-12 w-12 sm:h-[58px] sm:w-[58px] drop-shadow-[0_6px_14px_rgba(0,0,0,0.62)] transition-all duration-300 ${
-        rolling
-          ? 'scale-110 rotate-[24deg]'
-          : canRoll
-            ? 'group-hover:scale-105 group-hover:-rotate-3'
-            : ''
+      className={`h-[50px] w-[50px] sm:h-[58px] sm:w-[58px] drop-shadow-[0_6px_14px_rgba(0,0,0,0.68)] transition-all duration-300 ${
+        canRoll ? 'group-hover:scale-105 group-hover:-rotate-3' : ''
       }`}
       aria-hidden="true"
     >
       <defs>
         <linearGradient id="stDieSide" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#c28e2b" />
-          <stop offset="55%" stopColor="#8d5e14" />
-          <stop offset="100%" stopColor="#593807" />
+          <stop offset="0%" stopColor="#d4a135" />
+          <stop offset="55%" stopColor="#946214" />
+          <stop offset="100%" stopColor="#5c3906" />
         </linearGradient>
         <linearGradient id="stDieFace" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#fff8d6" />
-          <stop offset="35%" stopColor="#f8d87b" />
-          <stop offset="78%" stopColor="#d99f33" />
-          <stop offset="100%" stopColor="#a76e17" />
+          <stop offset="0%" stopColor="#fff7d1" />
+          <stop offset="35%" stopColor="#f5c542" />
+          <stop offset="78%" stopColor="#d49628" />
+          <stop offset="100%" stopColor="#a06814" />
         </linearGradient>
         <radialGradient id="stDieSpecular" cx="28%" cy="22%" r="60%">
-          <stop offset="0%" stopColor="rgba(255,255,255,0.75)" />
+          <stop offset="0%" stopColor="rgba(255,255,255,0.78)" />
           <stop offset="100%" stopColor="rgba(255,255,255,0)" />
         </radialGradient>
-        <radialGradient id="stPipGrad" cx="35%" cy="32%" r="68%">
-          <stop offset="0%" stopColor="#5c3510" />
-          <stop offset="65%" stopColor="#2c1605" />
-          <stop offset="100%" stopColor="#140902" />
+        <radialGradient id="stPipPurple" cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stopColor="#f3e8ff" />
+          <stop offset="38%" stopColor="#c084fc" />
+          <stop offset="82%" stopColor="#7e22ce" />
+          <stop offset="100%" stopColor="#3b0764" />
         </radialGradient>
       </defs>
       {/* 3D bottom extruded thickness */}
@@ -308,7 +406,7 @@ function RoyalDieSvg({
         stroke="#633f09"
         strokeWidth="2"
       />
-      {/* Main beveled top face */}
+      {/* Main beveled golden face */}
       <rect
         x="10"
         y="8"
@@ -319,7 +417,6 @@ function RoyalDieSvg({
         stroke="#fff6cf"
         strokeWidth="3"
       />
-      {/* Inner soft recessed frame */}
       <rect
         x="16"
         y="14"
@@ -327,10 +424,9 @@ function RoyalDieSvg({
         height="76"
         rx="15"
         fill="none"
-        stroke="rgba(255,252,235,0.55)"
+        stroke="rgba(255,252,235,0.58)"
         strokeWidth="1.2"
       />
-      {/* Glossy top-left sheen */}
       <rect
         x="14"
         y="12"
@@ -339,15 +435,15 @@ function RoyalDieSvg({
         rx="16"
         fill="url(#stDieSpecular)"
       />
-      {/* Deep recessed royal pips */}
+      {/* Glowing purple crystal pips matching the attached 3x3 sprite sheet */}
       {pips.map(([px, py], i) => {
         const cx = 10 + (px / 100) * 92;
         const cy = 8 + (py / 100) * 88;
         return (
           <g key={i}>
-            <circle cx={cx} cy={cy + 1.2} r="8.4" fill="rgba(255,244,196,0.65)" />
-            <circle cx={cx} cy={cy} r="7.8" fill="url(#stPipGrad)" />
-            <circle cx={cx - 2.2} cy={cy - 2.2} r="2" fill="rgba(255,232,175,0.35)" />
+            <circle cx={cx} cy={cy + 1} r="9" fill="rgba(88,28,135,0.55)" />
+            <circle cx={cx} cy={cy} r="8" fill="url(#stPipPurple)" stroke="#581c87" strokeWidth="1" />
+            <circle cx={cx - 2.3} cy={cy - 2.3} r="2.1" fill="rgba(255,255,255,0.75)" />
           </g>
         );
       })}
@@ -477,6 +573,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
   const [selectedPieceId, setSelectedPieceId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rollingVisual, setRollingVisual] = useState(false);
+  const [spriteFrame, setSpriteFrame] = useState(0);
   const [displayDieValue, setDisplayDieValue] = useState<number>(st.lastRoll ?? 3);
   const [actionBusy, setActionBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(15);
@@ -567,7 +664,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
     return () => window.clearTimeout(timer);
   }, [st.lastCloakEvent]);
 
-  // Trigger brief die tumble & face-cycling animation when a new roll happens
+  // Trigger 3x3 sprite-sheet golden die tumble animation when a new roll happens
   useEffect(() => {
     if (st.lastRoll == null) {
       setDisplayDieValue(3);
@@ -577,13 +674,14 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
     let step = 0;
     const cycleId = window.setInterval(() => {
       step += 1;
+      setSpriteFrame((prev) => (prev + 1) % 9);
       setDisplayDieValue(((st.lastRoll! + step * 2) % 6) + 1);
-    }, 65);
+    }, 55);
     const stopId = window.setTimeout(() => {
       window.clearInterval(cycleId);
       setDisplayDieValue(st.lastRoll!);
       setRollingVisual(false);
-    }, 360);
+    }, 495);
     return () => {
       window.clearInterval(cycleId);
       window.clearTimeout(stopId);
@@ -704,11 +802,26 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
       return currentTurnPlayer ? `دور ${currentTurnPlayer.displayName} (مشاهدة مباشرة)` : 'مشاهدة مباشرة';
     }
     if (isMyTurn) {
+      const myPiecesList = st.piecesByUid?.[myUid] ?? [];
+      const hasHomeMovable = legalMoves.some((m) =>
+        myPiecesList.some((p) => p.id === m.pieceId && p.location === 'inHome')
+      );
+      const allRemainingInHome =
+        myPiecesList.length > 0 &&
+        myPiecesList.some((p) => p.location === 'inHome') &&
+        !myPiecesList.some((p) => p.location === 'onBoard');
+
       if (st.phase === 'awaiting_move') {
-        return `دورك - اختر قطعة للتحرك (${st.lastRoll ?? ''})`;
+        if (st.lastRoll === 6 && hasHomeMovable) {
+          return 'دورك (6) - اختر إخراج شبح من البيت أو تحريك شبح';
+        }
+        return `دورك (${st.lastRoll ?? ''}) - اختر الشبح الذي تريد تحريكه`;
       }
       if (myCloakRolls > 0) {
         return `دورك (مختفي ×${myCloakRolls}) - تقدم بحذر`;
+      }
+      if (allRemainingInHome) {
+        return 'دورك - ارمِ 6 للخروج من البيت';
       }
       return 'دورك - تقدم بحذر';
     }
@@ -720,7 +833,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
       return `دور ${currentTurnPlayer.displayName} - انتظر`;
     }
     return 'بانتظار اللاعبين';
-  }, [game.status, winnerPlayer, isSpectating, isMyTurn, st.phase, st.lastRoll, myCloakRolls, currentTurnPlayer, playersMeta]);
+  }, [game.status, winnerPlayer, isSpectating, isMyTurn, st.phase, st.lastRoll, st.piecesByUid, legalMoves, myUid, myCloakRolls, currentTurnPlayer, playersMeta]);
 
   const badgeNumber = useMemo(() => {
     if (myCloakRolls > 0) return myCloakRolls;
@@ -782,10 +895,12 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
           type="button"
           onClick={() => {
             if (movableHomePiece) {
-              setSelectedPieceId(movableHomePiece.id);
-              const moves = legalMoves.filter((m) => m.pieceId === movableHomePiece.id);
-              if (moves.length === 1) {
-                handleChooseMove(moves[0]);
+              // First tap selects the home exit & highlights the entry node; second tap confirms exiting!
+              if (selectedPieceId === movableHomePiece.id) {
+                const move = legalMoves.find((m) => m.pieceId === movableHomePiece.id);
+                if (move) handleChooseMove(move);
+              } else {
+                setSelectedPieceId(movableHomePiece.id);
               }
             } else if (player && onSelectPlayer) {
               onSelectPlayer(player);
@@ -823,34 +938,60 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
             }}
           />
 
-          {isCloaked ? (
-            <div className="relative z-10 flex flex-col items-center justify-center">
-              <div className="flex items-center justify-center -mb-1.5">
-                <CuteGhostSvg className="h-[26px] w-[22px] sm:h-[30px] sm:w-[25px] drop-shadow-[0_2px_5px_rgba(0,0,0,0.35)]" />
+          {(() => {
+            const visibleCount = Math.min(3, Math.max(0, player ? inHomeCount : 3));
+            if (visibleCount === 0 && player) {
+              return (
+                <div className="relative z-10 flex flex-col items-center justify-center">
+                  <span className="text-[10px] font-black text-white/90 drop-shadow">
+                    {finishedCount === 3 ? '★ 3/3' : 'بالرقعة'}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div className="relative z-10 flex flex-col items-center justify-center">
+                {visibleCount === 3 ? (
+                  <>
+                    <div className="flex items-center justify-center -mb-2">
+                      <ColoredGhostSvg
+                        color={color}
+                        cloaked={isCloaked}
+                        uidSuffix={`${color}_t`}
+                        className="h-[25px] w-[21px] sm:h-[29px] sm:w-[24px]"
+                      />
+                    </div>
+                    <div className="flex items-center justify-center -space-x-1">
+                      <ColoredGhostSvg
+                        color={color}
+                        cloaked={isCloaked}
+                        uidSuffix={`${color}_l`}
+                        className="h-[23px] w-[19px] sm:h-[27px] sm:w-[22px]"
+                      />
+                      <ColoredGhostSvg
+                        color={color}
+                        cloaked={isCloaked}
+                        uidSuffix={`${color}_r`}
+                        className="h-[23px] w-[19px] sm:h-[27px] sm:w-[22px]"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-center gap-0.5">
+                    {Array.from({ length: visibleCount }, (_, i) => (
+                      <ColoredGhostSvg
+                        key={i}
+                        color={color}
+                        cloaked={isCloaked}
+                        uidSuffix={`${color}_${i}`}
+                        className="h-[27px] w-[23px] sm:h-[31px] sm:w-[26px]"
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
-              <div className="flex items-center justify-center gap-0.5">
-                <CuteGhostSvg className="h-[24px] w-[20px] sm:h-[28px] sm:w-[23px] drop-shadow-[0_2px_5px_rgba(0,0,0,0.35)]" />
-                <CuteGhostSvg className="h-[24px] w-[20px] sm:h-[28px] sm:w-[23px] drop-shadow-[0_2px_5px_rgba(0,0,0,0.35)]" />
-              </div>
-            </div>
-          ) : (
-            <div className="relative z-10 flex flex-wrap items-center justify-center gap-1 p-1.5">
-              {Array.from({ length: Math.min(3, Math.max(0, player ? inHomeCount : 3)) }, (_, i) => (
-                <span
-                  key={i}
-                  className="h-[14px] w-[14px] sm:h-[17px] sm:w-[17px] rounded-full border border-white/60 shadow-[inset_0_2px_4px_rgba(255,255,255,0.45),0_2px_4px_rgba(0,0,0,0.45)]"
-                  style={{
-                    background: `radial-gradient(circle at 35% 30%, ${theme.light}, ${theme.primary} 62%, ${theme.dark} 100%)`,
-                  }}
-                />
-              ))}
-              {player && inHomeCount === 0 && (
-                <span className="text-[10px] font-black text-white/85 drop-shadow">
-                  {finishedCount === 3 ? '★ 3/3' : 'بالرقعة'}
-                </span>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {/* Cloak countdown badge (like "3" on the golden home in the mockup) */}
           {isCloaked && (
@@ -880,7 +1021,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
       className="relative flex h-[100dvh] w-full flex-col overflow-hidden select-none text-amber-100"
       style={{
         background:
-          'radial-gradient(circle at 50% 42%, #2c1456 0%, #1d0c3a 42%, #130628 76%, #0b031a 100%)',
+          'radial-gradient(circle at 50% 42%, #291252 0%, #1a0a36 42%, #120826 76%, #090316 100%)',
       }}
     >
       {/* Subtle Cosmic Constellation Background SVG */}
@@ -1021,19 +1162,19 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
           )}
         </div>
 
-        {/* Center Board Zone with 4 Corner Homes framing the enlarged 5-ring chain board */}
+        {/* Center Board Zone with 4 Corner Homes aligned to Ring 1 entry nodes */}
         <div className="relative flex w-full flex-1 min-h-0 flex-col items-center justify-center">
           <div className="relative flex w-full max-w-[440px] aspect-[1/1.02] flex-col items-center justify-center">
-            {/* Top Row Corner Homes: GREEN top-left, BLUE top-right */}
+            {/* Top Row Corner Homes: GREEN top-left (R1_12), RED top-right (R1_8) */}
             <div
               dir="ltr"
               className="pointer-events-none absolute inset-x-0 -top-1 z-20 flex items-start justify-between px-0.5"
             >
               <div className="pointer-events-auto">{renderHomeMedallion('green')}</div>
-              <div className="pointer-events-auto">{renderHomeMedallion('blue')}</div>
+              <div className="pointer-events-auto">{renderHomeMedallion('red')}</div>
             </div>
 
-            {/* SVG Circular 5-Ring Labyrinth Board (enlarged golden chains) */}
+            {/* SVG Circular 4-Ring Labyrinth Board (40 nodes + 10 golden bridges) */}
             <svg
               viewBox="0 0 440 440"
               className="relative z-10 h-[97%] w-[97%] max-h-[428px] max-w-[428px] overflow-visible drop-shadow-[0_14px_38px_rgba(0,0,0,0.72)]"
@@ -1108,11 +1249,11 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                 </filter>
               </defs>
 
-              {/* Outer Board Disc Plate (5 rings, enlarged) */}
+              {/* Outer Board Disc Plate (4 rings, 40 nodes) */}
               <circle cx="220" cy="220" r="213" fill="url(#stBoardPlate)" />
               {/* Outer double gold bezel with cardinal diamonds */}
               <circle cx="220" cy="220" r="212" fill="none" stroke="url(#stGoldLine)" strokeWidth="3.6" />
-              <circle cx="220" cy="220" r="205.5" fill="none" stroke="#c99b44" strokeWidth="1.2" opacity="0.62" />
+              <circle cx="220" cy="220" r="205.5" fill="none" stroke="#F5C542" strokeWidth="1.2" opacity="0.62" />
               {[
                 [220, 8],
                 [220, 432],
@@ -1127,7 +1268,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                   height="9"
                   transform={`rotate(45 ${dx} ${dy})`}
                   fill="#241046"
-                  stroke="#f3cf7a"
+                  stroke="#F5C542"
                   strokeWidth="1.4"
                 />
               ))}
@@ -1143,11 +1284,11 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                 opacity="0.72"
               />
 
-              {/* Enlarged Golden Double-Strand Ring Chains (5 Concentric Chains) */}
+              {/* Golden Double-Strand Ring Chains (4 Concentric Rings) */}
               {RING_SEGMENTS.map((seg) => (
                 <g key={seg.key}>
-                  <path d={seg.d} fill="none" stroke="#7d5616" strokeWidth="7.4" opacity="0.48" />
-                  <path d={seg.d} fill="none" stroke="url(#stGoldLine)" strokeWidth="3.2" opacity="0.96" />
+                  <path d={seg.d} fill="none" stroke="#7d5616" strokeWidth="7.8" opacity="0.52" />
+                  <path d={seg.d} fill="none" stroke="url(#stGoldLine)" strokeWidth="3.4" opacity="0.96" />
                   <path
                     d={seg.d}
                     fill="none"
@@ -1159,7 +1300,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                 </g>
               ))}
 
-              {/* Bottleneck Gold Bridges (5 -> 4 -> 3 -> 2 -> 1) with midpoint gold diamond */}
+              {/* Bottleneck Gold Bridges (4 -> 3 -> 2 -> 1) with midpoint gold diamond */}
               {MAP.bridges.map((br: ShadowMapBridge) => {
                 const a = NODE_MAP.get(br.from);
                 const b = NODE_MAP.get(br.to);
@@ -1273,7 +1414,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                     legalMoves.find((m) => m.targetNodeId === node.id);
                   const nodePieces = piecesByNode.get(node.id) ?? [];
                   const isEatFlash = eatBanner?.nodeId === node.id;
-                  const nodeRadius = node.ring === 4 ? 11.2 : node.ring === 3 ? 11.8 : 12.6;
+                  const nodeRadius = node.ring === 4 ? 12.2 : node.ring === 3 ? 12.8 : 13.4;
                   const isBridgeSource = MAP.bridges.some((br) => br.from === node.id);
 
                   return (
@@ -1383,7 +1524,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                         </>
                       )}
 
-                      {/* Active pieces occupying this node */}
+                      {/* Active glowing ghost pieces occupying this node */}
                       {nodePieces.slice(0, 1).map((pc) => {
                         const theme = COLOR_THEME[pc.color];
                         const isMine = pc.ownerUid === myUid;
@@ -1393,8 +1534,9 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                           playersMeta[pc.ownerUid]?.cloakRollsRemaining ??
                           st.playerCloakRollsRemaining?.[pc.ownerUid] ??
                           0;
-                        const renderAsGhost = ownerCloak > 0 && game.status !== 'finished';
-                        const pieceR = nodeRadius - 1.2;
+                        const renderAsCloaked = ownerCloak > 0 && game.status !== 'finished';
+                        const pieceR = nodeRadius - 1;
+                        const ghostScale = node.ring === 4 ? 0.62 : 0.68;
 
                         return (
                           <g key={pc.id}>
@@ -1402,42 +1544,59 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                               <circle
                                 cx={node.x}
                                 cy={node.y}
-                                r={pieceR + 4.8}
+                                r={pieceR + 5.2}
                                 fill="none"
                                 stroke={isSelected ? '#fef08a' : theme.light}
-                                strokeWidth={isSelected ? 2.6 : 1.7}
-                                opacity={isSelected ? 0.98 : 0.72}
+                                strokeWidth={isSelected ? 2.6 : 1.8}
+                                opacity={isSelected ? 0.98 : 0.78}
                                 filter={isSelected ? 'url(#stPathGlow)' : undefined}
                               />
                             )}
+                            {/* Subtle glowing base halo under ghost */}
                             <circle
                               cx={node.x}
                               cy={node.y}
                               r={pieceR}
-                              fill={renderAsGhost ? 'url(#stDiscGhost)' : theme.discFill}
-                              stroke={renderAsGhost ? '#e9d5ff' : theme.discStroke}
-                              strokeWidth="1.8"
-                              opacity={renderAsGhost ? 0.85 : 1}
+                              fill={renderAsCloaked ? 'rgba(192,132,252,0.28)' : theme.glow}
+                              opacity={renderAsCloaked ? 0.65 : 0.45}
                             />
-                            <ellipse
-                              cx={node.x - 2.6}
-                              cy={node.y - 3.6}
-                              rx={pieceR * 0.36}
-                              ry={pieceR * 0.22}
-                              fill="#ffffff"
-                              opacity="0.52"
-                            />
-                            {renderAsGhost && (
-                              <text
-                                x={node.x}
-                                y={node.y + 3.2}
-                                textAnchor="middle"
-                                fontSize="8.5"
-                                fontWeight="900"
-                                fill="#2e1065"
-                              >
-                                {ownerCloak}
-                              </text>
+                            {/* Glowing colored ghost icon */}
+                            <g
+                              transform={`translate(${node.x - 18 * ghostScale}, ${node.y - 22 * ghostScale}) scale(${ghostScale})`}
+                              opacity={renderAsCloaked ? 0.72 : 1}
+                            >
+                              <path
+                                d="M18 2.8C10.4 2.8 5 8.8 5 17.5V35.2C5 37.3 7.1 38.5 8.7 37.2L11.8 34.7C12.8 33.9 14.2 34 15 35L16.7 37C17.4 37.8 18.6 37.8 19.3 37L21 35C21.8 34 23.2 33.9 24.2 34.7L27.3 37.2C28.9 38.5 31 37.3 31 35.2V17.5C31 8.8 25.6 2.8 18 2.8Z"
+                                fill={renderAsCloaked ? '#c084fc' : theme.primary}
+                                stroke={renderAsCloaked ? '#f3e8ff' : theme.light}
+                                strokeWidth="2.4"
+                              />
+                              <ellipse cx="13.5" cy="17.5" rx="2.3" ry="3" fill={renderAsCloaked ? '#2e1065' : '#ffffff'} opacity={renderAsCloaked ? 0.92 : 0.9} />
+                              <ellipse cx="22.5" cy="17.5" rx="2.3" ry="3" fill={renderAsCloaked ? '#2e1065' : '#ffffff'} opacity={renderAsCloaked ? 0.92 : 0.9} />
+                              <circle cx="13.8" cy="16.9" r="1" fill={renderAsCloaked ? '#f3e8ff' : theme.dark} />
+                              <circle cx="22.8" cy="16.9" r="1" fill={renderAsCloaked ? '#f3e8ff' : theme.dark} />
+                            </g>
+                            {renderAsCloaked && (
+                              <g>
+                                <circle
+                                  cx={node.x + pieceR - 1}
+                                  cy={node.y + pieceR - 2}
+                                  r="6.2"
+                                  fill="#1e0a3c"
+                                  stroke="#e9d5ff"
+                                  strokeWidth="1.2"
+                                />
+                                <text
+                                  x={node.x + pieceR - 1}
+                                  y={node.y + pieceR + 1}
+                                  textAnchor="middle"
+                                  fontSize="8"
+                                  fontWeight="900"
+                                  fill="#f3e8ff"
+                                >
+                                  {ownerCloak}
+                                </text>
+                              </g>
                             )}
                           </g>
                         );
@@ -1471,47 +1630,84 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                 })}
             </svg>
 
-            {/* Bottom Row Corner Homes: Yellow/Gold (bottom-left) & Red (bottom-right) */}
+            {/* Bottom Row Corner Homes: Yellow/Gold (bottom-left R1_0) & Blue (bottom-right R1_4) */}
             <div
               dir="ltr"
               className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between px-0.5"
             >
               <div className="pointer-events-auto">{renderHomeMedallion('yellow')}</div>
-              <div className="pointer-events-auto">{renderHomeMedallion('red')}</div>
+              <div className="pointer-events-auto">{renderHomeMedallion('blue')}</div>
             </div>
           </div>
 
-          {/* Movable Pieces Quick Selector Strip (helpful on mobile when multiple pieces can move) */}
-          {isMyTurn && st.phase === 'awaiting_move' && legalMoves.length > 0 && (
-            <div className="mt-1 flex max-w-full flex-wrap items-center justify-center gap-1.5 px-2">
-              {Array.from(new Set(legalMoves.map((m) => m.pieceId))).map((pid, idx) => {
-                const isSel = selectedPieceId === pid;
-                const firstMove = legalMoves.find((m) => m.pieceId === pid)!;
-                const pc = (st.piecesByUid?.[myUid] ?? []).find((p) => p.id === pid);
-                const locLabel = pc?.location === 'inHome' ? 'من البيت' : `قطعة ${idx + 1}`;
-                const movesCount = legalMoves.filter((m) => m.pieceId === pid).length;
-                return (
+          {/* Movable Pieces Selector & Confirm Strip (lets the player choose ANY piece after rolling) */}
+          {isMyTurn && st.phase === 'awaiting_move' && legalMoves.length > 0 && (() => {
+            const myPiecesList = st.piecesByUid?.[myUid] ?? [];
+            const distinctPieceIds = Array.from(new Set(legalMoves.map((m) => m.pieceId)));
+            const homePieceId = distinctPieceIds.find((pid) =>
+              myPiecesList.some((p) => p.id === pid && p.location === 'inHome')
+            );
+            const boardPieceIds = distinctPieceIds.filter((pid) =>
+              myPiecesList.some((p) => p.id === pid && p.location === 'onBoard')
+            );
+            const options: Array<{ pid: string; label: string; isHome: boolean }> = [];
+            if (homePieceId) {
+              options.push({ pid: homePieceId, label: 'إخراج من البيت', isHome: true });
+            }
+            boardPieceIds.forEach((pid, idx) => {
+              const pc = myPiecesList.find((p) => p.id === pid);
+              const ringNum = pc?.nodeId ? NODE_MAP.get(pc.nodeId)?.ring : null;
+              options.push({
+                pid,
+                label: ringNum ? `شبح ${idx + 1} (ح${ringNum})` : `شبح ${idx + 1}`,
+                isHome: false,
+              });
+            });
+            const selectedMove = selectedPieceId
+              ? legalMoves.find((m) => m.pieceId === selectedPieceId) ?? null
+              : null;
+            const selectedIsHome = Boolean(
+              selectedPieceId &&
+                myPiecesList.some((p) => p.id === selectedPieceId && p.location === 'inHome')
+            );
+
+            return (
+              <div
+                data-testid="shadow-piece-selector"
+                className="mt-1 flex max-w-full flex-wrap items-center justify-center gap-1.5 px-2"
+              >
+                {options.map((opt) => {
+                  const isSel = selectedPieceId === opt.pid;
+                  return (
+                    <button
+                      key={opt.pid}
+                      type="button"
+                      data-testid={opt.isHome ? 'shadow-select-home-exit' : `shadow-select-piece-${opt.pid}`}
+                      onClick={() => setSelectedPieceId(opt.pid)}
+                      className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition-all active:scale-95 ${
+                        isSel
+                          ? 'border-amber-200 bg-amber-400/30 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                          : 'border-amber-300/35 bg-[#261047]/85 text-purple-100/90 hover:border-amber-300/75'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                {selectedMove && (
                   <button
-                    key={pid}
                     type="button"
-                    onClick={() => {
-                      setSelectedPieceId(pid);
-                      if (movesCount === 1) {
-                        handleChooseMove(firstMove);
-                      }
-                    }}
-                    className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition-all active:scale-95 ${
-                      isSel
-                        ? 'border-amber-200 bg-amber-400/25 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
-                        : 'border-amber-300/35 bg-[#261047]/85 text-purple-100/85 hover:border-amber-300/70'
-                    }`}
+                    data-testid="shadow-confirm-move-btn"
+                    disabled={busy || actionBusy || !wsReady}
+                    onClick={() => handleChooseMove(selectedMove)}
+                    className="luxe-gold-btn rounded-full px-3.5 py-1 text-[11px] font-black shadow-[0_0_14px_rgba(245,197,66,0.48)] transition-transform active:scale-95 disabled:opacity-50"
                   >
-                    {movesCount === 1 ? `حرّك ${locLabel}` : `اختر ${locLabel}`}
+                    {selectedIsHome ? 'أخرج للرقعة' : 'تحريك الشبح'}
                   </button>
-                );
-              })}
-            </div>
-          )}
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Central Ornate Golden Dice Medallion */}
@@ -1554,10 +1750,11 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
                 className="pointer-events-none absolute inset-[5px] rounded-full border border-amber-200/65"
               />
 
-              {/* Upgraded 3D Beveled Royal Golden Die */}
-              <RoyalDieSvg
+              {/* 3D Golden Die with purple pips + 3x3 sprite-sheet tumble animation */}
+              <RoyalDieSprite
                 value={displayDieValue}
                 rolling={rollingVisual}
+                spriteFrame={spriteFrame}
                 canRoll={canRollNow}
               />
 
@@ -1830,11 +2027,12 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
               </button>
             </div>
             <ul className="mt-3 space-y-2 text-xs leading-relaxed text-purple-100/90">
-              <li>• 5 حلقات ذهبية مترابطة بجسور تتقلص تدريجياً (5 ← 4 ← 3 ← 2 ← بوابة واحدة للمركز).</li>
-              <li>• تبدأ كل قطعة من أمام بيتها وتتحرك عكس عقارب الساعة بمقدار رقم النرد (1–6).</li>
-              <li>• إذا وقفت القطعة على عقدة جسر، تعبر تلقائياً إلى السلسلة التالية.</li>
-              <li>• إذا وقفت على قطعة خصم (ظاهرة أو مخفية بالتخمين) تعود فوراً إلى بيته ويُنكسر اختفاؤه.</li>
-              <li>• الفوز لأول لاعب يُدخل قطعه الثلاث (3/3) إلى «الملاذ الأخير».</li>
+              <li>• يلزم الحصول على رقم <strong>6</strong> لإخراج شبح من البيت إلى نقطة انطلاقه على الحلقة الأولى.</li>
+              <li>• بعد رمي النرد، يمكنك اختيار أي شبح متاح للتحرك (إخراج من البيت عند 6 أو تحريك شبح بالرقعة).</li>
+              <li>• 4 حلقات ذهبية (40 عقدة) مترابطة بجسور تتقلص تدريجياً: 4 ← 3 ← 2 ← بوابة واحدة للمركز.</li>
+              <li>• عقدتا اختفاء نشطتان (أيقونة العين) في الحلقات 1–3 تتجدد مواقعهما دورياً، وتخفي قطعك الثلاث لـ 3 رميات.</li>
+              <li>• إذا وقفت على شبح خصم (ظاهر أو مخفي بالتخمين) يعود فوراً لبيته ويُنكسر اختفاء جميع قطعه.</li>
+              <li>• الفوز لأول لاعب يُدخل أشباحه الثلاثة (3/3) إلى «الملاذ الأخير».</li>
             </ul>
             <button
               type="button"

@@ -682,5 +682,36 @@ service cloud.firestore {
         allow delete: if isValidId(mediaId) && isValidId(chunkId) && isAdmin();
       }
     }
+
+    // Shadow Threads («خيوط الظل») — strictly separated publicState vs privatePositions/{uid}
+    match /shadowThreads/{gameId} {
+      // Public match state contains NO cloaked opponent coordinates (nodeId is stripped server-side)
+      allow get: if isValidId(gameId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.status in ['waiting', 'playing', 'finished'];
+      // State mutations are server-authoritative only (Admin SDK / backend)
+      allow create, update, delete: if false;
+
+      // Private ghost positions readable ONLY by their owner
+      match /privatePositions/{playerUid} {
+        allow get: if isValidId(gameId) && isSignedIn() && request.auth.uid == playerUid;
+        allow list: if false;
+        allow create, update, delete: if false;
+      }
+
+      // Append-only action queue enforcing unique actionId (anti-replay) and sender uid authenticity
+      match /actions/{actionId} {
+        allow get: if isValidId(gameId) && isValidId(actionId) && isSignedIn() && resource.data.uid == request.auth.uid;
+        allow list: if false;
+        allow create: if isValidId(gameId)
+          && isValidId(actionId)
+          && isSignedIn()
+          && incoming().uid == request.auth.uid
+          && incoming().actionId == actionId
+          && incoming().type in ['roll', 'move', 'timeout']
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/shadowThreads/$(gameId));
+        allow update, delete: if false;
+      }
+    }
   }
 }

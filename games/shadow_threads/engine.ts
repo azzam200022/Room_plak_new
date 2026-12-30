@@ -50,6 +50,7 @@ export interface ShadowMapDefinition {
   piecesPerPlayer: number;
   cloakRolls: number;
   defaultCloakNodeCount: number;
+  cloakRotateEveryRolls?: number;
   bridgeCounts: Record<string, number>;
   homes: Record<ShadowColor, ShadowMapHome>;
   bridges: ShadowMapBridge[];
@@ -137,6 +138,8 @@ export const SHADOW_COLORS_BY_SEAT: ShadowColor[] = ['green', 'blue', 'red', 'ye
 export const SHADOW_TURN_TIMEOUT_MS = 15_000;
 export const SHADOW_BOT_ACTION_DELAY_MS = 750;
 export const SHADOW_CLOAK_ROLLS = SHADOW_THREADS_MAP.cloakRolls || 3;
+export const SHADOW_CLOAK_NODE_COUNT = SHADOW_THREADS_MAP.defaultCloakNodeCount || 2;
+export const SHADOW_CLOAK_ROTATE_EVERY_ROLLS = SHADOW_THREADS_MAP.cloakRotateEveryRolls || 8;
 export const SHADOW_PIECES_PER_PLAYER = SHADOW_THREADS_MAP.piecesPerPlayer || 3;
 export const SHADOW_CENTER_NODE_ID = SHADOW_THREADS_MAP.centerNodeId || 'CENTER_GOLD';
 
@@ -201,22 +204,29 @@ function shuffleWithCrypto<T>(items: T[]): T[] {
   return arr;
 }
 
-export function pickRandomCloakNodes(count = SHADOW_THREADS_MAP.defaultCloakNodeCount || 4): string[] {
-  const candidates = SHADOW_THREADS_MAP.nodes
-    .filter((n) => Boolean(n.cloakEligible) && !n.isCenter)
+export function pickRandomCloakNodes(
+  count = SHADOW_CLOAK_NODE_COUNT,
+  avoidOccupied?: Set<string>
+): string[] {
+  const allEligible = SHADOW_THREADS_MAP.nodes
+    .filter((n) => Boolean(n.cloakEligible) && !n.isCenter && n.ring >= 1 && n.ring <= 3)
     .map((n) => n.id);
+  const unoccupied = avoidOccupied
+    ? allEligible.filter((id) => !avoidOccupied.has(id))
+    : allEligible;
+  const candidates = unoccupied.length >= count ? unoccupied : allEligible;
 
-  // Ensure cloak nodes are nicely spread across rings (at least one on ring 0, ring 1, ring 2 if possible)
+  // Spread stealth nodes across distinct rings (Rings 1, 2, 3)
   const byRing = new Map<number, string[]>();
   for (const id of shuffleWithCrypto(candidates)) {
-    const r = nodeById.get(id)?.ring ?? 0;
+    const r = nodeById.get(id)?.ring ?? 1;
     const group = byRing.get(r) ?? [];
     group.push(id);
     byRing.set(r, group);
   }
 
   const chosen: string[] = [];
-  for (const ring of [0, 1, 2, 3]) {
+  for (const ring of shuffleWithCrypto([1, 2, 3])) {
     const pool = byRing.get(ring) ?? [];
     if (pool.length > 0 && chosen.length < count) {
       chosen.push(pool.shift()!);
@@ -229,6 +239,37 @@ export function pickRandomCloakNodes(count = SHADOW_THREADS_MAP.defaultCloakNode
     chosen.push(leftovers.shift()!);
   }
   return chosen;
+}
+
+function getOccupiedNodeIds(piecesByUid: Record<string, ShadowPiece[]>): Set<string> {
+  const occupied = new Set<string>();
+  for (const pieces of Object.values(piecesByUid ?? {})) {
+    for (const pc of pieces) {
+      if (pc.location === 'onBoard' && pc.nodeId) {
+        occupied.add(pc.nodeId);
+      }
+    }
+  }
+  return occupied;
+}
+
+function chooseBestAutoMove(
+  moves: ShadowLegalMove[],
+  state: ShadowThreadsState,
+  uid: string
+): ShadowLegalMove {
+  const scored = moves.map((m) => {
+    let score = 0;
+    if (m.willFinish) score += 500;
+    if (m.willCaptureExposed) score += 260;
+    if (m.willTriggerCloak && (state.playerCloakRollsRemaining[uid] ?? 0) === 0) score += 140;
+    if (m.willCrossBridge) score += 90;
+    const targetRing = nodeById.get(m.targetNodeId)?.ring ?? 1;
+    score += targetRing * 45;
+    return { move: m, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0].move;
 }
 
 export function createInitialPiecesForPlayer(uid: string, color: ShadowColor): ShadowPiece[] {
@@ -439,9 +480,10 @@ export function computeLegalMovesForPlayer(
     if (piece.location === 'finished') continue;
 
     if (piece.location === 'inHome') {
-      // Leaving home places the piece directly in front of its own home (roll=1)
-      // and advances (roll - 1) steps counter-clockwise along R0.
-      const paths = computePathsFromNode(home.entryNodeId, diceValue - 1);
+      // Exiting home strictly requires rolling a 6.
+      if (diceValue !== 6) continue;
+      // Places the piece directly on its Ring 1 entry node.
+      const paths = computePathsFromNode(home.entryNodeId, 0);
       for (const p of paths) {
         const hasExposedOpponent =
           p.targetNodeId !== SHADOW_CENTER_NODE_ID &&
@@ -572,6 +614,23 @@ export function applyShadowThreadsAction(
     if (game.currentTurnUid !== actorUid) {
       return { ok: false, error: 'ليس دور هذا اللاعب.' };
     }
+    // If awaiting move with a legal move, execute the best safe legal move automatically
+    if (st.phase === 'awaiting_move' && (st.legalMoves?.length ?? 0) > 0) {
+      const autoMove = chooseBestAutoMove(st.legalMoves, st, actorUid);
+      return applyShadowThreadsAction(
+        game,
+        actorUid,
+        {
+          type: 'move',
+          actionId: cleanActionId || undefined,
+          pieceId: autoMove.pieceId,
+          targetNodeId: autoMove.targetNodeId,
+          isAuto: true,
+        },
+        options
+      );
+    }
+
     const nextUid = getNextActiveShadowUid(game, actorUid);
     const nextName = game.players.find((p) => p.uid === nextUid)?.displayName ?? 'اللاعب التالي';
     const nextCloaks =
@@ -631,6 +690,14 @@ export function applyShadowThreadsAction(
       const nextUid = getNextActiveShadowUid(game, actorUid);
       const nextName = game.players.find((p) => p.uid === nextUid)?.displayName ?? 'اللاعب التالي';
       const nextCloaks = decrementAllCloaksByOne(st.playerCloakRollsRemaining);
+      const actorPieces = st.piecesByUid[actorUid] ?? [];
+      const onlyInHome =
+        roll !== 6 &&
+        actorPieces.some((pc) => pc.location === 'inHome') &&
+        !actorPieces.some((pc) => pc.location === 'onBoard');
+      const noMoveMsg = onlyInHome
+        ? `رمى ${actor.displayName} النرد (${roll}) — يحتاج رقم 6 للخروج من البيت، مرّر الدور إلى ${nextName}`
+        : `رمى ${actor.displayName} النرد (${roll}) — لا توجد حركة قانونية، مرّر الدور إلى ${nextName}`;
       const nextState: ShadowThreadsState = {
         ...st,
         phase: 'awaiting_roll',
@@ -643,7 +710,7 @@ export function applyShadowThreadsAction(
         playerCloakRollsRemaining: nextCloaks,
         processedActionIds: appendActionId(st.processedActionIds, cleanActionId),
         ...makeTiming(now, nextUid),
-        lastEvent: `رمى ${actor.displayName} النرد (${roll}) — لا توجد حركة قانونية، مرّر الدور إلى ${nextName}`,
+        lastEvent: noMoveMsg,
       };
       nextState.playersMeta = buildPlayersMeta(nextState, game.players);
 
@@ -660,6 +727,14 @@ export function applyShadowThreadsAction(
     }
 
     const defaultSelected = legalMoves[0]?.pieceId ?? null;
+    const canExitHomeNow =
+      roll === 6 &&
+      legalMoves.some((m) =>
+        (st.piecesByUid[actorUid] ?? []).some((pc) => pc.id === m.pieceId && pc.location === 'inHome')
+      );
+    const rollMsg = canExitHomeNow
+      ? `رمى ${actor.displayName} النرد وحصل على (6) — يمكنه إخراج شبح من البيت أو تحريك شبح بالرقعة`
+      : `رمى ${actor.displayName} النرد وحصل على (${roll}) — اختر الشبح الذي تريد تحريكه`;
     const nextState: ShadowThreadsState = {
       ...st,
       phase: 'awaiting_move',
@@ -670,7 +745,7 @@ export function applyShadowThreadsAction(
       selectedPieceId: defaultSelected,
       processedActionIds: appendActionId(st.processedActionIds, cleanActionId),
       ...makeTiming(now, actorUid),
-      lastEvent: `رمى ${actor.displayName} النرد وحصل على (${roll}) — اختر قطعة لتحريكها بالكامل`,
+      lastEvent: rollMsg,
     };
     nextState.playersMeta = buildPlayersMeta(nextState, game.players);
 
@@ -714,6 +789,7 @@ export function applyShadowThreadsAction(
       return { ok: false, error: 'القطعة غير موجودة.' };
     }
 
+    const wasInHome = movingPiece.location === 'inHome';
     const landedCenter = targetNodeId === SHADOW_CENTER_NODE_ID;
     movingPiece.location = landedCenter ? 'finished' : 'onBoard';
     movingPiece.nodeId = landedCenter ? SHADOW_CENTER_NODE_ID : targetNodeId;
@@ -785,6 +861,8 @@ export function applyShadowThreadsAction(
     const statusBits: string[] = [];
     if (landedCenter) {
       statusBits.push(`أدخل ${actor.displayName} قطعة إلى الملاذ الأخير (${finishedCount}/${SHADOW_PIECES_PER_PLAYER})`);
+    } else if (wasInHome) {
+      statusBits.push(`أخرج ${actor.displayName} شبحاً من البيت بعد حصوله على (6)`);
     } else if (chosenMove.willCrossBridge) {
       statusBits.push(`حرّك ${actor.displayName} قطعة ${st.lastRoll} خطوات وعبرت الجسر للسلسلة التالية`);
     } else {
@@ -837,10 +915,21 @@ export function applyShadowThreadsAction(
 
     const nextUid = getNextActiveShadowUid(game, actorUid);
     const nextName = game.players.find((p) => p.uid === nextUid)?.displayName ?? 'اللاعب التالي';
+    // Periodically rotate the 2 active stealth nodes across Rings 1–3
+    const shouldRotateCloaks =
+      SHADOW_CLOAK_ROTATE_EVERY_ROLLS > 0 &&
+      (st.roundRollCount || 0) > 0 &&
+      (st.roundRollCount || 0) % SHADOW_CLOAK_ROTATE_EVERY_ROLLS === 0;
+    const nextCloakNodeIds = shouldRotateCloaks
+      ? pickRandomCloakNodes(SHADOW_CLOAK_NODE_COUNT, getOccupiedNodeIds(nextPiecesByUid))
+      : st.cloakNodeIds;
+    const rotateNotice = shouldRotateCloaks ? ' • تجددت مواقع عقدتي الاختفاء' : '';
+
     const nextState: ShadowThreadsState = {
       ...st,
       phase: 'awaiting_roll',
       turnNumber: (st.turnNumber || 1) + 1,
+      cloakNodeIds: nextCloakNodeIds,
       piecesByUid: nextPiecesByUid,
       playerCloakRollsRemaining: nextCloaks,
       legalMoves: [],
@@ -851,7 +940,7 @@ export function applyShadowThreadsAction(
       lastCloakEvent,
       processedActionIds: appendActionId(st.processedActionIds, cleanActionId),
       ...makeTiming(now, nextUid),
-      lastEvent: `${statusBits.join(' ')} — دور ${nextName}`,
+      lastEvent: `${statusBits.join(' ')}${rotateNotice} — دور ${nextName}`,
     };
     nextState.playersMeta = buildPlayersMeta(nextState, game.players);
 
@@ -932,6 +1021,110 @@ export function sanitizeShadowThreadsForViewer(
   };
 }
 
+export interface ShadowThreadsPublicDoc {
+  gameId: string;
+  roomId?: string;
+  status: RoomGameState['status'];
+  mapId: string;
+  currentTurnUid: string;
+  winnerUid?: string;
+  winnerName?: string;
+  phase: ShadowThreadsState['phase'];
+  turnNumber: number;
+  roundRollCount: number;
+  lastRoll: number | null;
+  lastRollerUid: string | null;
+  cloakNodeIds: string[];
+  playerCloakRollsRemaining: Record<string, number>;
+  playerColors: Record<string, ShadowColor>;
+  playersMeta: Record<string, ShadowPlayerMeta>;
+  visiblePiecesByUid: Record<string, ShadowPiece[]>;
+  lastEatEvent: ShadowEatEvent | null;
+  lastCloakEvent: ShadowThreadsState['lastCloakEvent'];
+  lastEvent: string;
+  turnStartsAt: number;
+  turnDurationMs: number;
+  turnDeadlineAt: number;
+  updatedAt: number;
+}
+
+export interface ShadowThreadsPrivatePositionsDoc {
+  uid: string;
+  gameId: string;
+  pieces: ShadowPiece[];
+  legalMoves: ShadowLegalMove[];
+  cloakRollsRemaining: number;
+  updatedAt: number;
+}
+
+/**
+ * Splits authoritative game state into:
+ * 1) `publicState`: readable by all room members (cloaked opponents' `nodeId` strictly stripped to `null`).
+ * 2) `privatePositionsByUid`: one document per player readable ONLY by `request.auth.uid == uid`.
+ */
+export function buildFirebaseSplitStates(game: RoomGameState): {
+  publicState: ShadowThreadsPublicDoc;
+  privatePositionsByUid: Record<string, ShadowThreadsPrivatePositionsDoc>;
+} {
+  const st = game.state as unknown as ShadowThreadsState;
+  const playersMeta = buildPlayersMeta(st, game.players);
+  const visiblePiecesByUid: Record<string, ShadowPiece[]> = {};
+  const privatePositionsByUid: Record<string, ShadowThreadsPrivatePositionsDoc> = {};
+
+  for (const [uid, pieces] of Object.entries(st.piecesByUid ?? {})) {
+    const cloak = playersMeta[uid]?.cloakRollsRemaining ?? 0;
+    const hideInPublic = game.status !== 'finished' && cloak > 0;
+
+    visiblePiecesByUid[uid] = pieces.map((pc) => ({
+      ...pc,
+      nodeId: hideInPublic && pc.location === 'onBoard' ? null : pc.nodeId,
+      isHidden: cloak > 0 && pc.location === 'onBoard',
+    }));
+
+    privatePositionsByUid[uid] = {
+      uid,
+      gameId: game.id,
+      pieces: pieces.map((pc) => ({
+        ...pc,
+        isHidden: cloak > 0 && pc.location === 'onBoard',
+      })),
+      legalMoves: game.currentTurnUid === uid ? (st.legalMoves ?? []) : [],
+      cloakRollsRemaining: cloak,
+      updatedAt: game.updatedAt,
+    };
+  }
+
+  return {
+    publicState: {
+      gameId: game.id,
+      roomId: game.roomId,
+      status: game.status,
+      mapId: st.mapId,
+      currentTurnUid: game.currentTurnUid,
+      winnerUid: game.winnerUid,
+      winnerName: game.winnerName,
+      phase: st.phase,
+      turnNumber: st.turnNumber,
+      roundRollCount: st.roundRollCount,
+      lastRoll: st.lastRoll,
+      lastRollerUid: st.lastRollerUid,
+      cloakNodeIds: [...(st.cloakNodeIds ?? [])],
+      playerCloakRollsRemaining: { ...(st.playerCloakRollsRemaining ?? {}) },
+      playerColors: { ...(st.playerColors ?? {}) },
+      playersMeta,
+      visiblePiecesByUid,
+      lastEatEvent: st.lastEatEvent ?? null,
+      lastCloakEvent: st.lastCloakEvent ?? null,
+      lastEvent: st.lastEvent,
+      turnStartsAt: st.turnStartsAt,
+      turnDurationMs: st.turnDurationMs,
+      turnDeadlineAt: st.turnDeadlineAt,
+      updatedAt: game.updatedAt,
+    },
+    privatePositionsByUid,
+  };
+}
+
 export function scoreShadowPlayerProgress(game: RoomGameState, uid: string): number {
   const st = game.state as unknown as ShadowThreadsState;
   const pieces = st.piecesByUid?.[uid] ?? [];
@@ -940,8 +1133,8 @@ export function scoreShadowPlayerProgress(game: RoomGameState, uid: string): num
     if (pc.location === 'finished') {
       score += 1000;
     } else if (pc.location === 'onBoard' && pc.nodeId) {
-      const ring = nodeById.get(pc.nodeId)?.ring ?? 0;
-      score += (ring + 1) * 100;
+      const ring = nodeById.get(pc.nodeId)?.ring ?? 1;
+      score += ring * 100;
     }
   }
   return score;
@@ -964,7 +1157,8 @@ export function pickShadowThreadsBotAction(
       if (m.willFinish) score += 500;
       if (m.willCaptureExposed) score += 260;
       if (m.willTriggerCloak && (st.playerCloakRollsRemaining[botUid] ?? 0) === 0) score += 140;
-      const targetRing = nodeById.get(m.targetNodeId)?.ring ?? 0;
+      if (m.willCrossBridge) score += 85;
+      const targetRing = nodeById.get(m.targetNodeId)?.ring ?? 1;
       score += targetRing * 45;
       return { move: m, score };
     });
