@@ -1008,6 +1008,13 @@ export function GamePlayArenaOverlay({
   const [snlSecondsLeft, setSnlSecondsLeft] = useState<number | null>(null);
   const [snlTimerProgress, setSnlTimerProgress] = useState<number>(1);
   const [snlRollByUid, setSnlRollByUid] = useState<Record<string, number>>({});
+  const [dominoTurnProgress, setDominoTurnProgress] = useState<number>(1);
+  const [dominoNewlyDrawnTileId, setDominoNewlyDrawnTileId] = useState<string | null>(null);
+  const [dominoAutoPassing, setDominoAutoPassing] = useState<boolean>(false);
+  const [dominoPassBannerUid, setDominoPassBannerUid] = useState<string | null>(null);
+  const prevDominoHandIdsRef = useRef<Set<string> | null>(null);
+  const prevDominoGameIdRef = useRef<string | null>(null);
+  const prevDominoLastPassedAtRef = useRef<number>(0);
 
   const snlLastMove = (
     game.state as {
@@ -1243,6 +1250,11 @@ export function GamePlayArenaOverlay({
     phase?: 'playing' | 'round_summary';
     roundSummaryEndsAt?: number;
     pendingRoundWinnerUid?: string;
+    turnStartsAt?: number;
+    turnDurationMs?: number;
+    turnDeadlineAt?: number;
+    lastPassedUid?: string;
+    lastPassedAt?: number;
   };
   const myDominoHand = dominoSt.hands?.[currentUser.uid] ?? [];
   const isMyDominoAuto = Boolean(dominoSt.autoPlayByUid?.[currentUser.uid]);
@@ -1253,8 +1265,6 @@ export function GamePlayArenaOverlay({
     }
     return map;
   }, [dominoSt.chain]);
-  const primaryDominoOpponent =
-    game.players.find((p) => p.uid !== currentUser.uid) ?? null;
 
   const selectedDominoSides = useMemo(() => {
     if (!selectedDominoTile) return [];
@@ -1274,6 +1284,129 @@ export function GamePlayArenaOverlay({
       ),
     [myDominoHand, dominoSt.leftEnd, dominoSt.rightEnd]
   );
+
+  // Smooth 30-second green circular timer progress for active Domino player
+  useEffect(() => {
+    if (
+      game.gameType !== 'domino' ||
+      game.status !== 'playing' ||
+      dominoSt.phase === 'round_summary'
+    ) {
+      setDominoTurnProgress(1);
+      return;
+    }
+    const deadline = dominoSt.turnDeadlineAt;
+    const duration = dominoSt.turnDurationMs ?? 30_000;
+    if (!deadline || duration <= 0) {
+      setDominoTurnProgress(1);
+      return;
+    }
+    const tick = () => {
+      const remaining = Math.max(0, deadline - Date.now());
+      setDominoTurnProgress(Math.max(0, Math.min(1, remaining / duration)));
+    };
+    tick();
+    const id = window.setInterval(tick, 100);
+    return () => window.clearInterval(id);
+  }, [
+    game.gameType,
+    game.status,
+    dominoSt.phase,
+    dominoSt.turnDeadlineAt,
+    dominoSt.turnDurationMs,
+    game.currentTurnUid,
+  ]);
+
+  // Highlight newly drawn Domino tiles visually one by one
+  useEffect(() => {
+    if (game.gameType !== 'domino' || game.status !== 'playing') {
+      prevDominoHandIdsRef.current = null;
+      setDominoNewlyDrawnTileId(null);
+      return;
+    }
+    const currentIds = new Set(myDominoHand.map((t) => t.id));
+    if (prevDominoGameIdRef.current !== game.id || !prevDominoHandIdsRef.current) {
+      prevDominoGameIdRef.current = game.id;
+      prevDominoHandIdsRef.current = currentIds;
+      return;
+    }
+    const prevIds = prevDominoHandIdsRef.current;
+    prevDominoHandIdsRef.current = currentIds;
+    if (currentIds.size > prevIds.size) {
+      const added = myDominoHand.find((t) => !prevIds.has(t.id));
+      if (added) {
+        setDominoNewlyDrawnTileId(added.id);
+        const t = window.setTimeout(() => {
+          setDominoNewlyDrawnTileId((cur) => (cur === added.id ? null : cur));
+        }, 900);
+        return () => window.clearTimeout(t);
+      }
+    }
+  }, [game.gameType, game.status, game.id, myDominoHand]);
+
+  // Briefly display "مرر" badge when any player auto-passes
+  useEffect(() => {
+    if (game.gameType !== 'domino') return;
+    const passedAt = dominoSt.lastPassedAt ?? 0;
+    const passedUid = dominoSt.lastPassedUid ?? null;
+    if (passedAt > 0 && passedUid && passedAt !== prevDominoLastPassedAtRef.current) {
+      prevDominoLastPassedAtRef.current = passedAt;
+      setDominoPassBannerUid(passedUid);
+      const t = window.setTimeout(() => {
+        setDominoPassBannerUid(null);
+      }, 1500);
+      return () => window.clearTimeout(t);
+    }
+  }, [game.gameType, dominoSt.lastPassedAt, dominoSt.lastPassedUid]);
+
+  // Automatic sequential draw (one tile at a time) & automatic pass when no playable tile exists
+  useEffect(() => {
+    if (
+      game.gameType !== 'domino' ||
+      game.status !== 'playing' ||
+      dominoSt.phase === 'round_summary' ||
+      !isMyTurn ||
+      !amInGame ||
+      isViewerForfeited ||
+      isMyDominoAuto ||
+      busy ||
+      hasAnyPlayableDomino
+    ) {
+      setDominoAutoPassing(false);
+      return;
+    }
+
+    const boneyardLeft = dominoSt.boneyardCount ?? 0;
+    if (boneyardLeft > 0) {
+      setDominoAutoPassing(false);
+      const timer = window.setTimeout(() => {
+        if (!inFlightRef.current) {
+          void runAction({ type: 'draw' });
+        }
+      }, 620);
+      return () => window.clearTimeout(timer);
+    }
+
+    setDominoAutoPassing(true);
+    const timer = window.setTimeout(() => {
+      if (!inFlightRef.current) {
+        void runAction({ type: 'pass' });
+      }
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [
+    game.gameType,
+    game.status,
+    dominoSt.phase,
+    dominoSt.boneyardCount,
+    myDominoHand.length,
+    isMyTurn,
+    amInGame,
+    isViewerForfeited,
+    isMyDominoAuto,
+    busy,
+    hasAnyPlayableDomino,
+  ]);
 
   // UNO derived values
   const unoSt = game.state as {
@@ -2791,6 +2924,7 @@ export function GamePlayArenaOverlay({
             const isTurn = !pForfeited && p.uid === game.currentTurnUid && game.status === 'playing';
             const isSelf = p.uid === currentUser.uid;
             const isBot = p.uid.startsWith('bot_practice_');
+            const isAuto = isBot || Boolean(dominoSt.autoPlayByUid?.[p.uid]);
             const matchedProfile = isSelf
               ? currentUser
               : communityUsers.find((u) => u.uid === p.uid) ??
@@ -2813,7 +2947,9 @@ export function GamePlayArenaOverlay({
               playedPoints: roundScoresMap[p.uid] ?? dominoPlayedPipsByUid[p.uid] ?? 0,
               isSelf,
               isTurn,
+              isAuto,
               isForfeited: pForfeited,
+              justPassed: dominoPassBannerUid === p.uid,
             };
           });
 
@@ -2921,24 +3057,16 @@ export function GamePlayArenaOverlay({
               targetScore={activeTargetPoints}
               scoreText={scoreSummaryText}
               isMyTurn={isMyTurn && !isRoundSummary}
-              currentTurnLabel={
-                isRoundSummary
-                  ? `نهاية الجولة ${activeRoundNumber}`
-                  : game.status === 'playing'
-                    ? isMyTurn
-                      ? 'دورك الآن'
-                      : `دور ${currentTurnPlayer?.displayName ?? 'المنافس'}`
-                    : 'بانتظار البدء'
-              }
+              turnProgress={dominoTurnProgress}
               hand={handTiles}
+              newlyDrawnTileId={dominoNewlyDrawnTileId}
               chain={chainData}
               openEnds={{
                 left: (dominoSt.leftEnd ?? null) as PipValue | null,
                 right: (dominoSt.rightEnd ?? null) as PipValue | null,
               }}
               boneyardCount={dominoSt.boneyardCount ?? 0}
-              canDraw={!isRoundSummary && isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) > 0}
-              canPass={!isRoundSummary && isMyTurn && !hasAnyPlayableDomino && (dominoSt.boneyardCount ?? 0) === 0}
+              isAutoPassing={dominoAutoPassing || Boolean(dominoPassBannerUid)}
               busy={busy}
               amInGame={amInGame}
               isViewerForfeited={isViewerForfeited}
@@ -2953,7 +3081,6 @@ export function GamePlayArenaOverlay({
               spectatorCount={spectatorCount}
               sfxMuted={sfxMuted}
               isAutoPlay={isMyDominoAuto}
-              lastEventText={dominoSt.lastEvent ?? ''}
               reactionsOpen={snlReactionsOpen}
               chatOpen={chatOpen}
               unreadChatCount={unreadChatCount}
@@ -2961,7 +3088,6 @@ export function GamePlayArenaOverlay({
               hasChatHandler={Boolean(onSendMatchChat)}
               micActive={Boolean(mySeat && !mySeat.isMuted)}
               micEnabled={Boolean(onToggleMic)}
-              canGift={Boolean(primaryDominoOpponent && onSendMatchGift && enabledGifts.length > 0)}
               onPlayTile={(tileId) => {
                 const found = myDominoHand.find((item) => item.id === tileId);
                 if (found) handleDominoTileTap(found);
@@ -2975,8 +3101,6 @@ export function GamePlayArenaOverlay({
                 });
                 setSelectedDominoTile(null);
               }}
-              onDrawTile={() => void runAction({ type: 'draw' })}
-              onPassTurn={() => void runAction({ type: 'pass' })}
               onExit={handleRequestExitOrForfeit}
               onTogglePopover={(tab) => setSnlPopover((p) => (p === tab ? 'none' : tab))}
               onClosePopover={() => setSnlPopover('none')}
@@ -2989,6 +3113,11 @@ export function GamePlayArenaOverlay({
               }}
               onToggleSfx={handleToggleSfx}
               onToggleAuto={() => void runAction({ type: 'toggle_auto' })}
+              onResumeManual={() => {
+                if (isMyDominoAuto && !busy) {
+                  void runAction({ type: 'toggle_auto', enabled: false });
+                }
+              }}
               onForfeit={handleRequestExitOrForfeit}
               onToggleReactions={() => setSnlReactionsOpen((v) => !v)}
               onPickReaction={(emoji) => {
@@ -2997,11 +3126,6 @@ export function GamePlayArenaOverlay({
               }}
               onToggleChat={() => setChatOpen((v) => !v)}
               onToggleMic={() => onToggleMic?.()}
-              onOpenGift={() => {
-                if (primaryDominoOpponent) {
-                  openPlayerGiftPicker(primaryDominoOpponent);
-                }
-              }}
               roundSummary={dominoRoundSummary}
               onNextRound={() => void runAction({ type: 'next_round' })}
             />

@@ -22,6 +22,7 @@ import { BUILT_IN_THROWABLE_IDS } from './src/data/throwableActions.ts';
 import { sawtnaStore } from './server/store.ts';
 import { fetchUpcomingRealMatches } from './server/matchSync.ts';
 import {
+  DOMINO_TURN_TIMEOUT_MS,
   SNAKES_TURN_TIMEOUT_MS,
   sanitizeGameForViewer,
 } from './server/gameEngines.ts';
@@ -264,6 +265,7 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
       roundSummaryEndsAt?: number;
       roundNumber?: number;
       autoPlayByUid?: Record<string, boolean>;
+      turnDeadlineAt?: number;
     };
     if (dst.phase === 'round_summary') {
       const now = Date.now();
@@ -283,6 +285,38 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
         const actor = latest.currentTurnUid || latest.players[0]?.uid;
         if (!actor) return;
         const res = sawtnaStore.performGameAction(gameId, actor, { type: 'next_round' });
+        if (res.ok && res.game) {
+          broadcastGameUpdate(gameId);
+        }
+      }, waitMs);
+      botTimersByGameId.set(gameId, timer);
+      return;
+    }
+
+    const isAutoOrBot =
+      isPracticeBotUid(raw.currentTurnUid) ||
+      Boolean(dst.autoPlayByUid?.[raw.currentTurnUid]);
+
+    if (!isAutoOrBot) {
+      const now = Date.now();
+      const deadline = dst.turnDeadlineAt ?? now + DOMINO_TURN_TIMEOUT_MS;
+      const waitMs = Math.max(250, deadline - now);
+      const scheduledUpdatedAt = raw.updatedAt;
+      const scheduledTurnUid = raw.currentTurnUid;
+      const timer = setTimeout(() => {
+        botTimersByGameId.delete(gameId);
+        const latest = sawtnaStore.getRawGame(gameId);
+        if (
+          !latest ||
+          latest.status !== 'playing' ||
+          latest.currentTurnUid !== scheduledTurnUid ||
+          latest.updatedAt !== scheduledUpdatedAt
+        ) {
+          return;
+        }
+        const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, {
+          type: 'timeout',
+        });
         if (res.ok && res.game) {
           broadcastGameUpdate(gameId);
         }

@@ -80,6 +80,20 @@ export interface DominoPlacedTile {
   ownerUid: string;
 }
 
+export const DOMINO_TURN_TIMEOUT_MS = 30_000;
+
+export function makeDominoTurnTiming(now: number): {
+  turnStartsAt: number;
+  turnDurationMs: number;
+  turnDeadlineAt: number;
+} {
+  return {
+    turnStartsAt: now,
+    turnDurationMs: DOMINO_TURN_TIMEOUT_MS,
+    turnDeadlineAt: now + DOMINO_TURN_TIMEOUT_MS,
+  };
+}
+
 export interface DominoState {
   hands: Record<string, DominoTile[]>;
   handCounts?: Record<string, number>;
@@ -100,6 +114,11 @@ export interface DominoState {
   phase?: 'playing' | 'round_summary';
   roundSummaryEndsAt?: number;
   pendingRoundWinnerUid?: string;
+  turnStartsAt?: number;
+  turnDurationMs?: number;
+  turnDeadlineAt?: number;
+  lastPassedUid?: string;
+  lastPassedAt?: number;
 }
 
 export function normalizeDominoMatchConfig(
@@ -258,6 +277,9 @@ export function applyDominoAction(
     const nextEnabled =
       typeof action.enabled === 'boolean' ? action.enabled : !Boolean(prevAuto[actorUid]);
     const nextAutoPlay = { ...prevAuto, [actorUid]: nextEnabled };
+    const now = Date.now();
+    const refreshTurnTiming =
+      !nextEnabled && game.currentTurnUid === actorUid && st.phase !== 'round_summary';
     const eventText = nextEnabled
       ? `فعّل ${actor.displayName} اللعب التلقائي`
       : `عاد ${actor.displayName} للعب اليدوي`;
@@ -266,11 +288,33 @@ export function applyDominoAction(
       state: {
         ...st,
         autoPlayByUid: nextAutoPlay,
+        ...(refreshTurnTiming ? makeDominoTurnTiming(now) : {}),
         lastEvent: eventText,
       } satisfies DominoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated, eventText };
+  }
+
+  if (action.type === 'timeout') {
+    if (st.phase === 'round_summary') {
+      return { ok: true, game };
+    }
+    if (game.currentTurnUid !== actorUid) {
+      return { ok: true, game };
+    }
+    const now = Date.now();
+    const nextAutoPlay = { ...(st.autoPlayByUid ?? {}), [actorUid]: true };
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        autoPlayByUid: nextAutoPlay,
+        lastEvent: '',
+      } satisfies DominoState as unknown as Record<string, unknown>,
+      updatedAt: now,
+    };
+    return { ok: true, game: updated, eventText: '' };
   }
 
   if (action.type === 'next_round') {
@@ -285,6 +329,7 @@ export function applyDominoAction(
       roundParticipants.find((p) => p.uid === dealt.starterUid)?.displayName ?? actor.displayName;
     const eventText = `بدأت الجولة ${nextRoundNum} — يبدأ ${starterName}`;
 
+    const now = Date.now();
     const updated: RoomGameState = {
       ...game,
       status: 'playing',
@@ -303,9 +348,12 @@ export function applyDominoAction(
         phase: 'playing',
         roundSummaryEndsAt: undefined,
         pendingRoundWinnerUid: undefined,
+        lastPassedUid: undefined,
+        lastPassedAt: undefined,
+        ...makeDominoTurnTiming(now),
         lastEvent: eventText,
       } satisfies DominoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated, eventText };
   }
@@ -523,6 +571,7 @@ export function applyDominoAction(
 
     const eventText = `${actor.displayName} لعب [${tile.a}|${tile.b}]`;
 
+    const now = Date.now();
     const updated: RoomGameState = {
       ...game,
       status: 'playing',
@@ -536,8 +585,11 @@ export function applyDominoAction(
         consecutivePasses: 0,
         lastEvent: eventText,
         pipTotals: undefined,
+        lastPassedUid: undefined,
+        lastPassedAt: undefined,
+        ...makeDominoTurnTiming(now),
       } satisfies DominoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated, eventText };
   }
@@ -553,6 +605,7 @@ export function applyDominoAction(
       return { ok: false, error: 'الساحة فارغة — اضغط تمرير الدور.' };
     }
 
+    const now = Date.now();
     const nextBoneyard = [...st.boneyard];
     const drawn = nextBoneyard.shift()!;
     const nextHands = { ...st.hands, [actorUid]: [...myHand, drawn] };
@@ -567,8 +620,10 @@ export function applyDominoAction(
         boneyardCount: nextBoneyard.length,
         consecutivePasses: 0,
         lastEvent: eventText,
+        // Keep enough time so drawing multiple unplayable tiles sequentially never triggers a false timeout
+        turnDeadlineAt: Math.max(st.turnDeadlineAt ?? 0, now + 6000),
       } satisfies DominoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated, eventText };
   }
@@ -617,6 +672,7 @@ export function applyDominoAction(
       );
     }
 
+    const now = Date.now();
     const eventText = `${actor.displayName} مرّر الدور`;
     const updated: RoomGameState = {
       ...game,
@@ -624,9 +680,12 @@ export function applyDominoAction(
       state: {
         ...st,
         consecutivePasses: passes,
+        lastPassedUid: actorUid,
+        lastPassedAt: now,
+        ...makeDominoTurnTiming(now),
         lastEvent: eventText,
       } satisfies DominoState as unknown as Record<string, unknown>,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     return { ok: true, game: updated, eventText };
   }
@@ -2061,6 +2120,7 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
     const roundScores: Record<string, number> = {};
     for (const p of game.players) roundScores[p.uid] = st.roundScores?.[p.uid] ?? 0;
     const cfg = normalizeDominoMatchConfig(st.matchMode ?? game.matchMode, st.targetPoints ?? game.targetPoints);
+    const startNow = Date.now();
     nextState = {
       ...st,
       hands: dealt.hands,
@@ -2075,6 +2135,7 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
       targetPoints: cfg.targetPoints,
       roundScores,
       roundsHistory: st.roundsHistory ?? [],
+      ...makeDominoTurnTiming(startNow),
       lastEvent: `بدأت الدومينو! يبدأ ${starterName}`,
     } as unknown as Record<string, unknown>;
   } else if (game.gameType === 'snakes_ladders') {
@@ -2217,6 +2278,11 @@ export function applyForfeitAction(
       nextState.turnStartsAt = now;
       nextState.turnDurationMs = SHADOW_TURN_TIMEOUT_MS;
       nextState.turnDeadlineAt = now + SHADOW_TURN_TIMEOUT_MS;
+    } else if (game.gameType === 'domino') {
+      const timing = makeDominoTurnTiming(now);
+      nextState.turnStartsAt = timing.turnStartsAt;
+      nextState.turnDurationMs = timing.turnDurationMs;
+      nextState.turnDeadlineAt = timing.turnDeadlineAt;
     }
   }
 
