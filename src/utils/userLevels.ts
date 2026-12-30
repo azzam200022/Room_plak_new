@@ -15,8 +15,8 @@ export interface UserLevelProgress {
 export function getXpForUserLevel(level: number): number {
   const clamped = Math.max(MIN_USER_LEVEL, Math.min(MAX_USER_LEVEL, Math.floor(level)));
   if (clamped <= 1) return 0;
-  // Steep progressive curve up to level 100
-  return Math.round(500 * Math.pow(clamped - 1, 2.45));
+  // Smooth progressive curve up to level 100
+  return Math.round(420 * Math.pow(clamped - 1, 2.38));
 }
 
 export function resolveUserRank(level: number): { title: string; badgeColor: string } {

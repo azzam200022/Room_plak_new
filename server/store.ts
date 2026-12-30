@@ -3820,9 +3820,6 @@ class SawtnaStore {
     this.recordUserActivity(sender.uid, 'gift_sent', 1);
     if (room) room.giftCoinsTotal += totalCost;
 
-    const ownerUser = room ? this.data.users[room.hostId] : undefined;
-    const isRoomOwnerPresent = room ? isUserPresentInRoom(room, room.hostId, ownerUser?.currentRoomId) : false;
-    const appAdminUid = this.resolveAppAdminUid();
     const now = Date.now();
     const expiresAt = now + TEMP_GIFT_FRAME_DURATION_MS;
     const effectiveGameId = game?.id || (room ? this.data.activeGameIdByRoom[room.id] : undefined);
@@ -3845,11 +3842,6 @@ class SawtnaStore {
     const notifications: AppNotification[] = [];
     const creditedUidSet = new Set<string>();
     const recipientUsers: UserProfile[] = [];
-    const ROLE_LABEL_MAP = {
-      recipient: 'مستلم',
-      room_owner: 'صاحب الغرفة',
-      app_admin: 'مدير التطبيق',
-    } as const;
 
     for (const target of targets) {
       const recUser = this.data.users[target.uid];
@@ -3858,14 +3850,6 @@ class SawtnaStore {
         recUser.tempAvatarFrameExpiresAt = expiresAt;
         recipientUsers.push(this.decorateUser(recUser));
       }
-
-      const split = calculateGiftSplit({
-        totalAmount: framePrice,
-        recipientUid: target.uid,
-        roomOwnerUid: room ? room.hostId : appAdminUid,
-        isRoomOwnerPresent,
-        appAdminUid,
-      });
 
       const ev: GiftEvent = {
         id: `fgift_${now}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3884,40 +3868,14 @@ class SawtnaStore {
       createdEvents.push(ev);
       this.data.giftEvents.unshift(ev);
 
-      for (const credit of Object.values(split.creditsByUid)) {
-        const creditUser = this.data.users[credit.uid];
-        if (creditUser) {
-          creditUser.coins = Math.max(0, Math.floor(creditUser.coins + credit.totalCoins));
-          creditUser.totalGiftsReceived += credit.totalCoins;
-          creditedUidSet.add(credit.uid);
-        }
-        const roleLabel = credit.roles.map((r) => ROLE_LABEL_MAP[r]).join(' + ');
-        const tx = this.appendWalletTx(credit.uid, {
-          kind: 'gift_received',
-          title: `حصة من إهداء إطار ${frame.name} (${roleLabel})`,
-          amount: credit.totalCoins,
-          balanceAfter: creditUser?.coins,
-          counterpartyName: sender.displayName,
-        });
-        if (credit.uid === sender.uid) senderTxs.push(tx);
-      }
-
       if (room) {
         room.seats = room.seats.map((s) => {
-          if (!s.occupiedByUid) return s;
-          const seatCredit = split.creditsByUid[s.occupiedByUid];
-          const isTarget = s.occupiedByUid === target.uid;
-          if (!seatCredit && !isTarget) return s;
+          if (s.occupiedByUid !== target.uid) return s;
           return {
             ...s,
-            charmCoins: (s.charmCoins ?? 0) + (seatCredit?.totalCoins ?? 0),
-            ...(isTarget
-              ? {
-                  avatarFrame: frame.id,
-                  tempAvatarFrameId: frame.id,
-                  tempAvatarFrameExpiresAt: expiresAt,
-                }
-              : {}),
+            avatarFrame: frame.id,
+            tempAvatarFrameId: frame.id,
+            tempAvatarFrameExpiresAt: expiresAt,
           };
         });
 
@@ -4277,7 +4235,7 @@ class SawtnaStore {
           senderUid: sender.uid,
           senderName: sender.displayName,
           senderAvatar: sender.avatarUrl,
-          text: `أرسل هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} ذهب) إلى ${target.name} · ${gameSplitText} 🎁`,
+          text: `أرسل هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${perRecipientCost.toLocaleString('en-US')} ${currencyUnit}) إلى ${target.name} · ${gameSplitText} 🎁`,
           type: 'gift',
           createdAt: Date.now(),
         };
@@ -4289,12 +4247,13 @@ class SawtnaStore {
 
       senderTxs.push(
         this.appendWalletTx(sender.uid, {
+          currency: giftCurrency,
           kind: 'gift_sent',
           title: isUnlimitedSender
-            ? `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (رصيد المالك بلا حدود)`
-            : `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''}`,
+            ? `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${currencyUnit} · رصيد المالك بلا حدود)`
+            : `إرسال هدية ${gift.name}${qty > 1 ? ` ×${qty}` : ''} (${currencyUnit})`,
           amount: isUnlimitedSender ? 0 : -perRecipientCost,
-          balanceAfter: sender.coins,
+          balanceAfter: giftCurrency === 'gems' ? sender.gems : sender.coins,
           counterpartyName: target.name,
           idempotencyKey: payload.idempotencyKey,
         })
@@ -4306,8 +4265,8 @@ class SawtnaStore {
             type: 'gift',
             title: `هدية جديدة من ${sender.displayName}`,
             body: room
-              ? `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} ذهب (ثلث القيمة)`
-              : `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} داخل المباراة وحصلت على ${split.recipientShare.toLocaleString('en-US')} ذهب (ثلث القيمة)`,
+              ? `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} في غرفة "${room.title}" وحصلت على ${split.recipientShare.toLocaleString('en-US')} ${currencyUnit} (ثلث القيمة)`
+              : `أرسل لك ${gift.name}${qty > 1 ? ` ×${qty}` : ''} داخل المباراة وحصلت على ${split.recipientShare.toLocaleString('en-US')} ${currencyUnit} (ثلث القيمة)`,
             roomId: room?.id,
             fromUid: sender.uid,
             fromName: sender.displayName,
@@ -4320,7 +4279,7 @@ class SawtnaStore {
           this.pushNotification(room.hostId, {
             type: 'gift',
             title: `عائد ثلث الهدية في غرفتك "${room.title}"`,
-            body: `حصلت على ${split.roomOwnerShare.toLocaleString('en-US')} ذهب من هدية ${gift.name} المرسلة إلى ${target.name}`,
+            body: `حصلت على ${split.roomOwnerShare.toLocaleString('en-US')} ${currencyUnit} من هدية ${gift.name} المرسلة إلى ${target.name}`,
             roomId: room.id,
             fromUid: sender.uid,
             fromName: sender.displayName,
@@ -8866,7 +8825,7 @@ class SawtnaStore {
     const notification = this.pushNotification(recipient.uid, {
       type: 'gift',
       title: `أرسل لك ${sender.displayName} هدية ${gift.name} ×${qty}!`,
-      body: `على ${label}ك بقيمة ${totalCost.toLocaleString('en-US')} ذهب`,
+      body: `على ${label}ك وحصلت على ${recipientShare.toLocaleString('en-US')} ${unitLabel} (ثلث القيمة)`,
       fromUid: sender.uid,
       fromName: sender.displayName,
       postId: payload.postId,

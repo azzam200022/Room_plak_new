@@ -775,10 +775,12 @@ export function GiftDrawerModal({
           </p>
         )}
 
-        {/* Equal 3-way split note (no deduction breakdown preview) */}
+        {/* Equal 3-way split note (or frame-only note when gifting an avatar frame) */}
         <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-amber-300/15 bg-[#150a2c]/85 px-2.5 py-1.5 text-[10px]">
           <span className="truncate text-slate-300">
-            تقسيم متساوٍ ÷3 بنفس العملة ({currencyLabel}): المستلم · صاحب الغرفة · الإدارة
+            {isFrameMode
+              ? 'يُهدى الإطار لمدة 3 دقائق فقط (بدون إرسال ذهب أو جواهر)'
+              : `تقسيم متساوٍ ÷3 بنفس العملة (${currencyLabel}): المستلم · صاحب الغرفة · الإدارة`}
           </span>
           {!canAfford && (
             <span

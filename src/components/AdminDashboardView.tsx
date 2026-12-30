@@ -129,8 +129,13 @@ export function AdminDashboardView({
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<UserFilter>('all');
   const [expandedUserUid, setExpandedUserUid] = useState<string | null>(null);
-  const [coinDeltaInput, setCoinDeltaInput] = useState('500');
-  const [coinReasonInput, setCoinReasonInput] = useState('');
+  const [balanceModal, setBalanceModal] = useState<{
+    user: UserProfile;
+    currency: 'coins' | 'gems';
+    direction: 'add' | 'deduct';
+  } | null>(null);
+  const [balanceAmountInput, setBalanceAmountInput] = useState('');
+  const [balanceReasonInput, setBalanceReasonInput] = useState('');
   const [auditModalUid, setAuditModalUid] = useState<string | null>(null);
   const [activityFilterUid, setActivityFilterUid] = useState<string>('');
 
@@ -802,100 +807,56 @@ export function AdminDashboardView({
 
                 {expanded && (
                   <div className="space-y-2.5 border-t border-white/10 pt-2.5">
-                    {/* Custom Coin Adjustment with Audit Reason */}
+                    {/* Gold & Gems Adjustment Actions (opens amount modal) */}
                     <div className="space-y-1.5">
-                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-1.5">
-                        <input
-                          type="number"
-                          value={coinDeltaInput}
-                          onChange={(e) => setCoinDeltaInput(e.target.value)}
-                          placeholder="المبلغ"
-                          className="min-h-[34px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2 font-mono-num text-xs text-white"
-                        />
-                        <input
-                          type="text"
-                          value={coinReasonInput}
-                          onChange={(e) => setCoinReasonInput(e.target.value)}
-                          placeholder="سبب التعديل للتدقيق..."
-                          className="min-h-[34px] w-full min-w-0 rounded-lg border border-white/10 bg-[#0A0817] px-2.5 text-[11px] text-white"
-                        />
-                      </div>
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
+                          data-testid={`admin-add-coins-${u.uid}`}
                           onClick={() => {
-                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
-                            if (!amt) return;
-                            void runAction(
-                              {
-                                action: 'adjust_coins',
-                                targetId: u.uid,
-                                amount: amt,
-                                reason: coinReasonInput.trim(),
-                              },
-                              `تمت إضافة ${amt} ذهب لـ ${u.displayName}`
-                            );
+                            setBalanceAmountInput('');
+                            setBalanceReasonInput('');
+                            setBalanceModal({ user: u, currency: 'coins', direction: 'add' });
                           }}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
                         >
-                          <Coins className="h-3 w-3" /> إضافة رصيد (+)
+                          <Coins className="h-3 w-3" /> إضافة ذهب (+)
                         </button>
                         <button
                           type="button"
+                          data-testid={`admin-deduct-coins-${u.uid}`}
                           onClick={() => {
-                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
-                            if (!amt) return;
-                            void runAction(
-                              {
-                                action: 'adjust_coins',
-                                targetId: u.uid,
-                                amount: -amt,
-                                reason: coinReasonInput.trim(),
-                              },
-                              `تم خصم ${amt} ذهب من ${u.displayName}`
-                            );
+                            setBalanceAmountInput('');
+                            setBalanceReasonInput('');
+                            setBalanceModal({ user: u, currency: 'coins', direction: 'deduct' });
                           }}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200 hover:bg-rose-500/30"
                         >
-                          <Coins className="h-3 w-3" /> خصم رصيد (-)
+                          <Coins className="h-3 w-3" /> خصم ذهب (-)
                         </button>
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         <button
                           type="button"
+                          data-testid={`admin-add-gems-${u.uid}`}
                           onClick={() => {
-                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
-                            if (!amt) return;
-                            void runAction(
-                              {
-                                action: 'adjust_gems',
-                                targetId: u.uid,
-                                amount: amt,
-                                reason: coinReasonInput.trim(),
-                              },
-                              `تمت إضافة ${amt} جوهرة لـ ${u.displayName}`
-                            );
+                            setBalanceAmountInput('');
+                            setBalanceReasonInput('');
+                            setBalanceModal({ user: u, currency: 'gems', direction: 'add' });
                           }}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-teal-500/20 text-[11px] font-bold text-teal-200"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-teal-500/20 text-[11px] font-bold text-teal-200 hover:bg-teal-500/30"
                         >
                           <Gem className="h-3 w-3" /> جواهر (+)
                         </button>
                         <button
                           type="button"
+                          data-testid={`admin-deduct-gems-${u.uid}`}
                           onClick={() => {
-                            const amt = Math.abs(Math.floor(Number(coinDeltaInput)));
-                            if (!amt) return;
-                            void runAction(
-                              {
-                                action: 'adjust_gems',
-                                targetId: u.uid,
-                                amount: -amt,
-                                reason: coinReasonInput.trim(),
-                              },
-                              `تم خصم ${amt} جوهرة من ${u.displayName}`
-                            );
+                            setBalanceAmountInput('');
+                            setBalanceReasonInput('');
+                            setBalanceModal({ user: u, currency: 'gems', direction: 'deduct' });
                           }}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200 hover:bg-rose-500/30"
                         >
                           <Gem className="h-3 w-3" /> جواهر (-)
                         </button>
@@ -2118,6 +2079,132 @@ export function AdminDashboardView({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {balanceModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="admin-balance-modal"
+          dir="rtl"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setBalanceModal(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const amt = Math.abs(Math.floor(Number(balanceAmountInput)));
+              if (!Number.isFinite(amt) || amt <= 0) return;
+              const { user: target, currency, direction } = balanceModal;
+              const signedAmt = direction === 'add' ? amt : -amt;
+              const action = currency === 'gems' ? 'adjust_gems' : 'adjust_coins';
+              const unitLabel = currency === 'gems' ? 'جوهرة' : 'ذهب';
+              const msg =
+                direction === 'add'
+                  ? `تمت إضافة ${amt.toLocaleString('en-US')} ${unitLabel} لـ ${target.displayName}`
+                  : `تم خصم ${amt.toLocaleString('en-US')} ${unitLabel} من ${target.displayName}`;
+              const reason = balanceReasonInput.trim();
+              setBalanceModal(null);
+              void runAction(
+                { action, targetId: target.uid, amount: signedAmt, reason },
+                msg
+              );
+            }}
+            className="w-full max-w-[360px] space-y-3 rounded-2xl border border-amber-400/35 bg-[#180a2e] p-4 text-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-black text-amber-200">
+                {balanceModal.currency === 'gems' ? (
+                  <Gem className="h-4 w-4 text-teal-300" />
+                ) : (
+                  <Coins className="h-4 w-4 text-amber-300" />
+                )}
+                <span>
+                  {balanceModal.direction === 'add' ? 'إضافة' : 'خصم'}{' '}
+                  {balanceModal.currency === 'gems' ? 'جواهر' : 'ذهب'}
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBalanceModal(null)}
+                aria-label="إغلاق"
+                className="rounded-full bg-white/10 p-1 text-slate-300 hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300">
+              العضو: <strong className="text-white">{balanceModal.user.displayName}</strong>
+              {' · '}
+              الرصيد الحالي:{' '}
+              <strong
+                className={`font-mono-num ${
+                  balanceModal.currency === 'gems' ? 'text-teal-300' : 'text-amber-300'
+                }`}
+              >
+                {balanceModal.currency === 'gems'
+                  ? Math.max(0, Math.floor(Number(balanceModal.user.gems) || 0)).toLocaleString('en-US')
+                  : Math.max(0, Math.floor(Number(balanceModal.user.coins) || 0)).toLocaleString('en-US')}
+              </strong>
+            </p>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                أدخل المبلغ
+              </label>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                autoFocus
+                required
+                data-testid="admin-balance-amount-input"
+                value={balanceAmountInput}
+                onChange={(e) => setBalanceAmountInput(e.target.value)}
+                placeholder="مثال: 500"
+                className="min-h-[40px] w-full rounded-xl border border-amber-300/35 bg-[#0d051a] px-3 font-mono-num text-sm text-white placeholder:text-slate-500 focus:border-amber-300 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                السبب (اختياري)
+              </label>
+              <input
+                type="text"
+                value={balanceReasonInput}
+                onChange={(e) => setBalanceReasonInput(e.target.value)}
+                placeholder="سبب التعديل للتدقيق..."
+                className="min-h-[38px] w-full rounded-xl border border-white/15 bg-[#0d051a] px-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-300/60 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
+                data-testid="admin-balance-confirm-btn"
+                disabled={!Math.abs(Math.floor(Number(balanceAmountInput)))}
+                className={`min-h-[40px] flex-1 rounded-xl text-xs font-black text-white transition-opacity disabled:opacity-45 ${
+                  balanceModal.direction === 'add'
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-rose-600 hover:bg-rose-500'
+                }`}
+              >
+                موافق
+              </button>
+              <button
+                type="button"
+                data-testid="admin-balance-cancel-btn"
+                onClick={() => setBalanceModal(null)}
+                className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-5 text-xs font-bold text-slate-200 hover:bg-white/10"
+              >
+                إلغاء
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

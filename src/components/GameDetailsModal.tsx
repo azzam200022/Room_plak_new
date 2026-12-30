@@ -5,7 +5,6 @@ import {
   Coins,
   Gem,
   Loader2,
-  Lock,
   Swords,
   Trophy,
   UserPlus,
@@ -206,70 +205,58 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
           </button>
         </div>
 
-        {/* 1) Player Count Selection */}
-        <div className="mt-4 rounded-2xl border border-amber-300/25 bg-[#120626]/80 p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
-              <Users className="h-4 w-4 text-amber-300" aria-hidden="true" />
-              <span>عدد اللاعبين المتاح</span>
-            </span>
-            {!game.supportsFour ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                <Lock className="h-3 w-3" aria-hidden="true" />
-                <span>فردي فقط (1 ضد 1)</span>
+        {/* 1) Player Count Selection (hidden when solo is auto-selected or 1v1-only game) */}
+        {game.supportsFour && modeLabelHint !== 'solo' && (
+          <div className="mt-4 rounded-2xl border border-amber-300/25 bg-[#120626]/80 p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+                <Users className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span>عدد اللاعبين المتاح</span>
               </span>
-            ) : modeLabelHint === 'solo' ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                <span>وضع فردي • 1 ضد 1</span>
-              </span>
-            ) : modeLabelHint === 'multi' ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-purple-300/40 bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-100">
-                <span>وضع جماعي • 2 ضد 2</span>
-              </span>
-            ) : null}
-          </div>
+              {modeLabelHint === 'multi' && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-purple-300/40 bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-100">
+                  <span>وضع جماعي • 2 ضد 2</span>
+                </span>
+              )}
+            </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              data-testid="modal-players-2"
-              onClick={() => {
-                gameSoundFx.unlock();
-                gameSoundFx.playUiTap();
-                setMaxPlayers(2);
-              }}
-              className={`min-h-[40px] rounded-xl border text-xs font-black transition-all ${
-                effectivePlayers === 2
-                  ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
-                  : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
-              }`}
-            >
-              1 ضد 1 (لاعبان)
-            </button>
-
-            <button
-              type="button"
-              disabled={!game.supportsFour}
-              data-testid="modal-players-4"
-              onClick={() => {
-                if (!game.supportsFour) return;
-                gameSoundFx.unlock();
-                gameSoundFx.playUiTap();
-                setMaxPlayers(4);
-              }}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border text-xs font-black transition-all ${
-                !game.supportsFour
-                  ? 'cursor-not-allowed border-white/10 bg-white/[0.03] text-slate-400 opacity-50'
-                  : effectivePlayers === 4
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="modal-players-2"
+                onClick={() => {
+                  gameSoundFx.unlock();
+                  gameSoundFx.playUiTap();
+                  setMaxPlayers(2);
+                }}
+                className={`min-h-[40px] rounded-xl border text-xs font-black transition-all ${
+                  effectivePlayers === 2
                     ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
                     : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
-              }`}
-            >
-              {!game.supportsFour && <Lock className="h-3.5 w-3.5" aria-hidden="true" />}
-              <span>2 ضد 2 (4 لاعبين)</span>
-            </button>
+                }`}
+              >
+                1 ضد 1 (لاعبان)
+              </button>
+
+              <button
+                type="button"
+                data-testid="modal-players-4"
+                onClick={() => {
+                  gameSoundFx.unlock();
+                  gameSoundFx.playUiTap();
+                  setMaxPlayers(4);
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border text-xs font-black transition-all ${
+                  effectivePlayers === 4
+                    ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
+                    : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
+                }`}
+              >
+                <span>2 ضد 2 (4 لاعبين)</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 2) Game Mode Selection */}
         <div className="mt-3 rounded-2xl border border-amber-300/25 bg-[#120626]/80 p-3">

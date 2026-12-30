@@ -37,22 +37,7 @@ export default defineConfig(() => {
       target: 'es2020',
       cssMinify: true,
       sourcemap: false,
-      chunkSizeWarningLimit: 1200,
-      rollupOptions: {
-        output: {
-          manualChunks(id) {
-            if (!id.includes('node_modules')) return;
-            if (id.includes('agora-rtc-sdk-ng')) return 'vendor-agora';
-            if (id.includes('/three/') || id.includes('three/examples')) return 'vendor-three';
-            if (id.includes('firebase')) return 'vendor-firebase';
-            if (id.includes('framer-motion') || id.includes('/motion/')) return 'vendor-motion';
-            if (id.includes('lucide-react')) return 'vendor-icons';
-            if (id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) {
-              return 'vendor-react';
-            }
-          },
-        },
-      },
+      chunkSizeWarningLimit: 2500,
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

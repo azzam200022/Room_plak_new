@@ -1880,29 +1880,35 @@ export function VoiceRoomStage({
                         <UserVerifyBadge badgeId={seat.verifyBadge} size="xs" />
                         <span className="truncate">{seat.displayName}</span>
                       </span>
-                      <span
-                        className={`font-mono-num text-[9.5px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
-                          seat.isPrimaryOwner
-                            ? 'font-extrabold text-amber-200'
-                            : 'text-amber-200/90'
-                        }`}
-                      >
-                        {(seat.charmCoins ?? 0) > 0
-                          ? `♦ ${(seat.charmCoins ?? 0).toLocaleString('en-US')}`
-                          : seat.isPrimaryOwner
-                            ? 'المالك العام'
-                            : seat.isHost
-                              ? 'مدير الروم'
-                              : (() => {
-                                  const r =
-                                    savedMembersByUid.get(seat.occupiedByUid)?.role ??
-                                    seat.roomRole;
-                                  if (r === 'co_owner') return 'نائب مدير';
-                                  if (r === 'moderator' || seat.isModerator) return 'مشرف';
-                                  if (r === 'vip_member') return 'عضو مميز';
-                                  return isMine ? 'أنت' : `رقم ${seat.seatIndex + 1}`;
-                                })()}
-                      </span>
+                      {(() => {
+                        const role =
+                          savedMembersByUid.get(seat.occupiedByUid)?.role ?? seat.roomRole;
+                        const label = seat.isPrimaryOwner
+                          ? 'المالك العام'
+                          : seat.isHost
+                            ? 'مدير الروم'
+                            : role === 'co_owner'
+                              ? 'نائب مدير'
+                              : role === 'moderator' || seat.isModerator
+                                ? 'مشرف'
+                                : role === 'vip_member'
+                                  ? 'عضو مميز'
+                                  : isMine
+                                    ? 'أنت'
+                                    : '';
+                        if (!label) return null;
+                        return (
+                          <span
+                            className={`text-[9.5px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
+                              seat.isPrimaryOwner
+                                ? 'font-extrabold text-amber-200'
+                                : 'text-amber-200/90'
+                            }`}
+                          >
+                            {label}
+                          </span>
+                        );
+                      })()}
                     </button>
                   </div>
                 );
