@@ -948,12 +948,12 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           className="pointer-events-none absolute left-1/2 top-1/2 h-[62%] w-[78%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(245,204,96,0.09)_0%,transparent_72%)]"
         />
 
-        {/* Padded Safe Measurement Box inside Full-Screen Felt so Vertical Chain sits clearly between overlaid seats */}
+        {/* Padded Safe Measurement Box inside Full-Screen Felt maximizing vertical & horizontal board area */}
         <div
           className={`absolute inset-0 flex items-center justify-center ${
             isOneVsOne
-              ? 'pt-[112px] pb-[166px] px-3 sm:pt-[122px] sm:pb-[180px]'
-              : 'pt-[128px] pb-[166px] px-[86px] sm:pt-[138px] sm:pb-[180px] sm:px-[104px]'
+              ? 'pt-[92px] pb-[162px] px-2.5 sm:pt-[100px] sm:pb-[174px]'
+              : 'pt-[96px] pb-[162px] px-[52px] sm:pt-[104px] sm:pb-[174px] sm:px-[60px]'
           }`}
         >
           <div
@@ -1105,19 +1105,8 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
             <div className="w-8 shrink-0" />
           )}
 
-          {/* Compact Crown Title + Score floating over felt */}
-          <div className="pointer-events-none relative flex min-w-0 items-center gap-2 rounded-full border border-[#e3b94b]/65 bg-[#1d0c3b]/78 px-3 py-0.5 backdrop-blur-sm shadow-[0_4px_16px_rgba(0,0,0,0.45)]">
-            <SmallCrown />
-            <span className="truncate font-display text-[11px] font-black text-[#ffe394] sm:text-xs">
-              {roomTitle}
-            </span>
-            <span
-              data-testid="domino-score-box"
-              className="font-mono-num shrink-0 rounded-full border border-[#d6ad46]/40 bg-[#120626]/85 px-2 py-0.5 text-[10px] font-black text-[#f3c95b]"
-            >
-              {scoreText}
-            </span>
-          </div>
+          {/* Empty spacer instead of player-names/title bar to keep the top of the board open */}
+          <div className="flex-1" />
 
           <div
             className="pointer-events-auto flex shrink-0 items-center gap-1"
@@ -1360,27 +1349,27 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           {topOpponent && !isOneVsOne && (
             <div
               data-testid="domino-seat-top"
-              className="pointer-events-auto flex flex-col items-center gap-1"
+              className="pointer-events-auto flex flex-row items-center gap-2"
             >
               <DominoAvatarSeat
                 item={topOpponent}
                 turnProgress={turnProgress}
-                size="md"
+                size="sm"
                 onClick={() => onPlayerClick?.(topOpponent.player, topOpponent.isSelf)}
               />
               {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal')}
             </div>
           )}
 
-          {!isOneVsOne && <div className="w-[52px] shrink-0" />}
+          {!isOneVsOne && <div className="w-[44px] shrink-0" />}
         </div>
       </header>
 
-      {/* LAYER 2: مقاعد اليمين واليسار في 4 لاعبين تطفو فوق حواف اللوحة */}
+      {/* LAYER 2: مقاعد اليمين واليسار في 4 لاعبين — القطع بجانب الصورة بمحاذاة الحافة لعدم أخذ مساحة اللوحة */}
       {!isOneVsOne && rightOpponent && (
         <div
           data-testid="domino-seat-right"
-          className="pointer-events-none absolute right-2 top-1/2 z-20 flex -translate-y-1/2 items-center gap-1.5"
+          className="pointer-events-none absolute right-1.5 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5"
         >
           <div className="pointer-events-auto">
             <DominoAvatarSeat
@@ -1397,9 +1386,8 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
       {!isOneVsOne && leftOpponent && (
         <div
           data-testid="domino-seat-left"
-          className="pointer-events-none absolute left-2 top-1/2 z-20 flex -translate-y-1/2 items-center gap-1.5"
+          className="pointer-events-none absolute left-1.5 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5"
         >
-          {renderFaceDownRack(leftOpponent.tilesLeft, 'vertical')}
           <div className="pointer-events-auto">
             <DominoAvatarSeat
               item={leftOpponent}
@@ -1408,6 +1396,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               onClick={() => onPlayerClick?.(leftOpponent.player, leftOpponent.isSelf)}
             />
           </div>
+          {renderFaceDownRack(leftOpponent.tilesLeft, 'vertical')}
         </div>
       )}
 
