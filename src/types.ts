@@ -67,6 +67,8 @@ export interface UserProfile {
   equippedChatFrame?: string;
   equippedChatWallpaper?: string;
   equippedEntryBanner?: string;
+  equippedDominoBoard?: string;
+  equippedDominoBack?: string;
   favoriteRoomIds?: string[];
   isOnline?: boolean;
   currentRoomId?: string | null;
@@ -371,7 +373,9 @@ export type CosmeticCategory =
   | 'chat_frame'
   | 'chat_wallpaper'
   | 'entry_banner'
-  | 'sticker_pack';
+  | 'sticker_pack'
+  | 'domino_board'
+  | 'domino_back';
 
 export interface CosmeticItem {
   id: string;
@@ -660,6 +664,8 @@ export interface RoomGamePlayer {
   avatarFrame?: string;
   tempAvatarFrameId?: string;
   tempAvatarFrameExpiresAt?: number;
+  dominoBoardCover?: string;
+  dominoTileBack?: string;
   bio?: string;
   seat: number;
   team?: number;

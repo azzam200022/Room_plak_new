@@ -5,8 +5,10 @@ import {
   Coins,
   Crown,
   DoorOpen,
+  Gamepad2,
   Gem,
   Image as ImageIcon,
+  Layers,
   MessageSquare,
   Palette,
   Sparkles,
@@ -37,13 +39,15 @@ interface StoreViewProps {
     itemId: string
   ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }>;
   onEquipCosmetic: (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
     itemId: string
   ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 type StoreTab =
   | 'vip'
+  | 'domino_boards'
+  | 'domino_backs'
   | 'entry_banners'
   | 'frames'
   | 'badges'
@@ -54,6 +58,8 @@ type StoreTab =
 
 const STORE_TABS: Array<{ id: StoreTab; label: string; icon: typeof Crown }> = [
   { id: 'vip', label: 'VIP', icon: Crown },
+  { id: 'domino_boards', label: 'أغلفة الدومينو', icon: Gamepad2 },
+  { id: 'domino_backs', label: 'ظهر الدومينو', icon: Layers },
   { id: 'entry_banners', label: 'إشعارات الدخول', icon: DoorOpen },
   { id: 'frames', label: 'إطارات الصور', icon: Sparkles },
   { id: 'badges', label: 'التوثيق', icon: BadgeCheck },
@@ -100,6 +106,8 @@ export function StoreView({
   const liveChatWallpapers = pickLiveCategory('chat_wallpaper');
   const liveEntryBanners = pickLiveCategory('entry_banner');
   const liveStickerPacks = pickLiveCategory('sticker_pack');
+  const liveDominoBoards = pickLiveCategory('domino_board');
+  const liveDominoBacks = pickLiveCategory('domino_back');
   const liveThemes =
     storeThemes && storeThemes.length > 0
       ? storeThemes.filter((t) => t.enabled !== false)
@@ -111,6 +119,8 @@ export function StoreView({
     if (cat === 'chat_frame') return currentUser.equippedChatFrame;
     if (cat === 'chat_wallpaper') return currentUser.equippedChatWallpaper;
     if (cat === 'entry_banner') return currentUser.equippedEntryBanner;
+    if (cat === 'domino_board') return currentUser.equippedDominoBoard;
+    if (cat === 'domino_back') return currentUser.equippedDominoBack;
     return undefined;
   };
 
@@ -228,7 +238,7 @@ export function StoreView({
               {isUnlimited && <OwnerEmblem variant="mark" />}
             </div>
             <p className="mt-0.5 text-[11px] text-slate-300">
-              VIP، إطارات، توثيق، خلفيات دردشة وغرف، وملصقات حصرية
+              VIP، أغلفة وظهور الدومينو، إطارات، توثيق، خلفيات، وملصقات حصرية
             </p>
           </div>
           <div className="flex flex-col items-end gap-1.5 shrink-0" data-testid="store-coins-balance">
@@ -280,6 +290,206 @@ export function StoreView({
       {statusMsg && (
         <div className="rounded-2xl border border-amber-300/35 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200">
           {statusMsg}
+        </div>
+      )}
+
+      {/* Prominent Domino Skins Spotlight (always reachable directly from Store front) */}
+      {(subTab === 'vip' || subTab === 'domino_boards' || subTab === 'domino_backs') &&
+        (liveDominoBoards.length > 0 || liveDominoBacks.length > 0) && (
+          <section
+            data-testid="store-domino-spotlight"
+            className="studio-panel relative overflow-hidden rounded-3xl border border-[#f2ca68]/50 p-3.5"
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_90%_15%,rgba(16,185,129,0.18),transparent_48%),radial-gradient(circle_at_10%_85%,rgba(245,196,81,0.2),transparent_52%)]"
+            />
+            <div className="relative flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10.5px] font-bold text-amber-300">جديد · مجموعة الدومينو الملكية</p>
+                <h2 className="mt-0.5 font-display text-sm font-black text-white">
+                  أغلفة واجهة الطاولة وظهر القطع للمنافسين
+                </h2>
+                <p className="mt-0.5 text-[11px] text-slate-300">
+                  تميّز بطاولتك الخاصة وبظهر قطعك المقلوبة الذي يظهر أمام كل منافس أثناء المباراة.
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {liveDominoBoards.slice(0, 1).map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setSubTab('domino_boards')}
+                    aria-label="عرض أغلفة الدومينو"
+                    className="relative h-14 w-10 overflow-hidden rounded-lg border border-amber-300/70 shadow-lg transition-transform hover:scale-105"
+                    style={b.wallpaperCss ? { background: b.wallpaperCss } : undefined}
+                  >
+                    {b.imageUrl && (
+                      <img
+                        src={b.imageUrl}
+                        alt={b.name}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </button>
+                ))}
+                {liveDominoBacks.slice(0, 1).map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setSubTab('domino_backs')}
+                    aria-label="عرض ظهر الدومينو"
+                    className="relative h-14 w-9 overflow-hidden rounded-lg border border-amber-300/80 shadow-lg transition-transform hover:scale-105"
+                    style={b.ringCss ? { background: b.ringCss } : undefined}
+                  >
+                    {b.imageUrl && (
+                      <img
+                        src={b.imageUrl}
+                        alt={b.name}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="relative mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setSubTab('domino_boards')}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[11px] font-black transition-all ${
+                  subTab === 'domino_boards'
+                    ? 'luxe-gold-btn'
+                    : 'border border-amber-300/40 bg-[#12062a]/85 text-amber-100 hover:border-amber-300/75'
+                }`}
+              >
+                <Gamepad2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>أغلفة الطاولة ({liveDominoBoards.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('domino_backs')}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[11px] font-black transition-all ${
+                  subTab === 'domino_backs'
+                    ? 'luxe-gold-btn'
+                    : 'border border-amber-300/40 bg-[#12062a]/85 text-amber-100 hover:border-amber-300/75'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>ظهر القطع ({liveDominoBacks.length})</span>
+              </button>
+            </div>
+          </section>
+        )}
+
+      {/* 1b. Domino Table Board Covers */}
+      {subTab === 'domino_boards' && (
+        <div className="grid grid-cols-2 gap-3" data-testid="store-domino-boards-grid">
+          {liveDominoBoards.map((item) => (
+            <div key={item.id} className="studio-card flex flex-col overflow-hidden rounded-2xl p-2.5">
+              <div
+                className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-amber-300/40 shadow-inner"
+                style={item.wallpaperCss ? { background: item.wallpaperCss } : undefined}
+              >
+                {item.imageUrl && (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.name}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                {/* Inner gold trim preview matching live Domino table */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-1.5 rounded-lg border border-[#e2b84a]/65"
+                />
+                {/* Crisp miniature ivory domino tile preview over the cover */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/10"
+                >
+                  <div className="flex h-12 w-6 flex-col items-center justify-between rounded-[6px] border border-[#d4b678] bg-[linear-gradient(155deg,#fffdf8_0%,#f5ebd6_65%,#e4d4b0_100%)] p-1 shadow-[0_3px_8px_rgba(0,0,0,0.6)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#1a1815]" />
+                    <span className="relative flex w-full items-center justify-center">
+                      <span className="h-[1px] w-full bg-[#b8913b]" />
+                      <span className="absolute h-1 w-1 rounded-full bg-[#e3b94b]" />
+                    </span>
+                    <div className="grid grid-cols-2 gap-[2px]">
+                      <span className="h-1 w-1 rounded-full bg-[#1a1815]" />
+                      <span className="h-1 w-1 rounded-full bg-[#1a1815]" />
+                      <span className="h-1 w-1 rounded-full bg-[#1a1815]" />
+                      <span className="h-1 w-1 rounded-full bg-[#1a1815]" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2 truncate px-0.5 text-xs font-extrabold text-white">{item.name}</p>
+              <p className="mt-0.5 line-clamp-2 px-0.5 text-[10px] leading-snug text-slate-300/90">
+                {item.description}
+              </p>
+              {renderCosmeticFooter(item)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 1c. Domino Tile-Back Skins (Visible to Opponents) */}
+      {subTab === 'domino_backs' && (
+        <div className="grid grid-cols-2 gap-3" data-testid="store-domino-backs-grid">
+          {liveDominoBacks.map((item) => (
+            <div key={item.id} className="studio-card flex flex-col overflow-hidden rounded-2xl p-2.5">
+              <div className="relative flex aspect-[4/5] w-full flex-col items-center justify-center gap-2.5 overflow-hidden rounded-xl border border-amber-300/30 bg-[radial-gradient(circle_at_50%_35%,rgba(245,196,81,0.16),rgba(16,6,34,0.96)_72%)] p-2.5">
+                {/* Main featured vertical tile back */}
+                <div
+                  className="relative h-[68%] aspect-[1/2] overflow-hidden rounded-[9px] border-2 border-[#f2ca68]/90 shadow-[0_6px_0_rgba(12,6,22,0.85),0_12px_22px_rgba(0,0,0,0.75)]"
+                  style={item.ringCss ? { background: item.ringCss } : undefined}
+                >
+                  {item.imageUrl ? (
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center">
+                      <span className="h-[1.5px] w-[72%] bg-[#ffe28a]/80" />
+                      <span className="absolute h-3 w-3 rotate-45 border border-[#fff2c2] bg-[#f5c451]/70" />
+                    </div>
+                  )}
+                </div>
+                {/* Miniature opponent rack preview */}
+                <div dir="ltr" className="flex items-center justify-center gap-1" aria-hidden="true">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <span
+                      key={idx}
+                      className="relative h-7 w-3.5 overflow-hidden rounded-[4px] border border-[#f2ca68]/85 shadow-md"
+                      style={item.ringCss ? { background: item.ringCss } : undefined}
+                    >
+                      {item.imageUrl ? (
+                        <img
+                          src={item.imageUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span className="absolute left-1/2 top-1/2 h-[1px] w-[70%] -translate-x-1/2 -translate-y-1/2 bg-[#ffe28a]/80" />
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <p className="mt-2 truncate px-0.5 text-xs font-extrabold text-white">{item.name}</p>
+              <p className="mt-0.5 line-clamp-2 px-0.5 text-[10px] leading-snug text-slate-300/90">
+                {item.description}
+              </p>
+              {renderCosmeticFooter(item)}
+            </div>
+          ))}
         </div>
       )}
 

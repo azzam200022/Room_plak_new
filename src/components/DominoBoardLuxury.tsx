@@ -17,9 +17,10 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { DominoMatchMode, GameChatMessage, RoomGamePlayer } from '../types';
+import type { CosmeticItem, DominoMatchMode, GameChatMessage, RoomGamePlayer } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { Avatar } from './Avatar';
+import { GamePlayerAvatarCard } from './GamePlayerAvatarCard';
 
 export type PipValue = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -126,14 +127,15 @@ export interface DominoBoardLuxuryProps {
   onToggleMic?: () => void;
   roundSummary?: DominoRoundSummaryData | null;
   onNextRound?: () => void;
+  boardCoverId?: string;
 }
 
 const PIP_POSITIONS: Record<PipValue, Array<[number, number]>> = {
   0: [],
   1: [[50, 50]],
   2: [
-    [27, 27],
-    [73, 73],
+    [25, 25],
+    [75, 75],
   ],
   3: [
     [24, 24],
@@ -141,25 +143,25 @@ const PIP_POSITIONS: Record<PipValue, Array<[number, number]>> = {
     [76, 76],
   ],
   4: [
-    [27, 27],
-    [73, 27],
-    [27, 73],
-    [73, 73],
+    [26, 26],
+    [74, 26],
+    [26, 74],
+    [74, 74],
   ],
   5: [
-    [27, 27],
-    [73, 27],
+    [25, 25],
+    [75, 25],
     [50, 50],
-    [27, 73],
-    [73, 73],
+    [25, 75],
+    [75, 75],
   ],
   6: [
-    [28, 22],
-    [72, 22],
-    [28, 50],
-    [72, 50],
-    [28, 78],
-    [72, 78],
+    [27, 21],
+    [73, 21],
+    [27, 50],
+    [73, 50],
+    [27, 79],
+    [73, 79],
   ],
 };
 
@@ -168,6 +170,10 @@ function clampPip(val: number | undefined | null): PipValue {
   return Math.max(0, Math.min(6, Math.round(val))) as PipValue;
 }
 
+/**
+ * Pure vector SVG pip renderer matching the luxury ivory asset sheet:
+ * zero blur/box-shadow smudging, razor sharp at every screen DPR and scale.
+ */
 function PipFace({
   value,
   variant = 'board',
@@ -175,22 +181,22 @@ function PipFace({
   value: PipValue;
   variant?: 'board' | 'hand' | 'mini';
 }) {
-  const sizeClass =
-    variant === 'mini'
-      ? 'h-[6px] w-[6px]'
-      : variant === 'hand'
-        ? 'h-[9.5px] w-[9.5px] sm:h-[11px] sm:w-[11px]'
-        : 'h-[8px] w-[8px]';
+  const r = variant === 'mini' ? 12 : variant === 'hand' ? 10.6 : 10.4;
   return (
-    <div className="relative h-full w-full">
-      {PIP_POSITIONS[value].map(([x, y], idx) => (
-        <span
-          key={idx}
-          style={{ left: `${x}%`, top: `${y}%` }}
-          className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle_at_35%_32%,#3b3f4d_0%,#11131a_52%,#000000_100%)] shadow-[inset_0_1.5px_2px_rgba(0,0,0,0.98),0_0.75px_0.75px_rgba(255,255,255,0.95)] ${sizeClass}`}
-        />
+    <svg
+      viewBox="0 0 100 100"
+      className="block h-full w-full"
+      aria-hidden="true"
+      shapeRendering="geometricPrecision"
+    >
+      {PIP_POSITIONS[value].map(([cx, cy], idx) => (
+        <g key={idx}>
+          <circle cx={cx} cy={cy} r={r} fill="#1C1814" />
+          <circle cx={cx} cy={cy} r={r - 1.4} fill="#110E0B" />
+          <circle cx={cx - r * 0.24} cy={cy - r * 0.26} r={r * 0.2} fill="#3E3932" opacity="0.5" />
+        </g>
       ))}
-    </div>
+    </svg>
   );
 }
 
@@ -210,40 +216,43 @@ function BoardChainTile({
   height: number;
 }) {
   const isHoriz = orientation === 'horizontal';
+  const isDouble = firstPip === secondPip;
   return (
     <div
       style={{ width: `${width}px`, height: `${height}px` }}
       aria-label={`قطعة على الطاولة ${firstPip} و ${secondPip}`}
       className={[
-        'relative flex shrink-0 items-center justify-between overflow-hidden rounded-[10px] border border-[#fffdf5]',
+        'relative flex shrink-0 items-center justify-between overflow-hidden rounded-[8px]',
         isHoriz ? 'flex-row' : 'flex-col',
-        'bg-[linear-gradient(158deg,#ffffff_0%,#fbf5e7_44%,#efe3ca_80%,#e0cea9_100%)]',
-        'shadow-[0_3px_0_#b79d70,0_5px_0_#7d6338,0_10px_18px_rgba(5,1,16,0.72),inset_0_1.5px_1px_rgba(255,255,255,0.98),inset_0_-2px_4px_rgba(128,96,42,0.3)]',
+        isDouble
+          ? 'border-[1.5px] border-[#d6ab4d] shadow-[0_2px_0_#a68443,0_4px_10px_rgba(6,2,16,0.68),0_0_12px_rgba(229,182,66,0.34),inset_0_1px_0_#ffffff]'
+          : 'border border-[#d8c196] shadow-[0_2px_0_#a98d5c,0_4px_10px_rgba(6,2,16,0.66),inset_0_1px_0_#ffffff]',
+        'bg-[linear-gradient(158deg,#fffdf6_0%,#f7eed9_48%,#ecddc0_100%)]',
         highlightNew
-          ? 'ring-2 ring-[#ffe394] shadow-[0_3px_0_#b79d70,0_5px_0_#7d6338,0_0_24px_rgba(243,201,91,0.88)]'
+          ? 'ring-2 ring-[#ffe394] shadow-[0_2px_0_#a68443,0_0_20px_rgba(243,201,91,0.88)]'
           : '',
       ].join(' ')}
     >
-      <div className={isHoriz ? 'relative h-full w-1/2 p-[4px]' : 'relative h-1/2 w-full p-[4px]'}>
+      <div className={isHoriz ? 'relative h-full w-1/2 p-[3px]' : 'relative h-1/2 w-full p-[3px]'}>
         <PipFace value={firstPip} variant="board" />
       </div>
       <div
         className={
           isHoriz
-            ? 'relative flex h-full items-center justify-center'
-            : 'relative flex w-full items-center justify-center'
+            ? 'relative flex h-full w-[2px] shrink-0 items-center justify-center'
+            : 'relative flex h-[2px] w-full shrink-0 items-center justify-center'
         }
       >
         <div
           className={
             isHoriz
-              ? 'h-[80%] w-[2.5px] rounded-full bg-gradient-to-b from-[#9c7015] via-[#ffe89e] to-[#8a5f0f]'
-              : 'h-[2.5px] w-[80%] rounded-full bg-gradient-to-r from-[#9c7015] via-[#ffe89e] to-[#8a5f0f]'
+              ? 'h-[78%] w-[1.5px] rounded-full bg-gradient-to-b from-[#a87e23] via-[#e9c462] to-[#986e18]'
+              : 'h-[1.5px] w-[78%] rounded-full bg-gradient-to-r from-[#a87e23] via-[#e9c462] to-[#986e18]'
           }
         />
-        <span className="absolute h-2 w-2 rounded-full border border-[#6e4a08] bg-[radial-gradient(circle_at_32%_30%,#fff9d2_0%,#f4ca54_48%,#a97614_88%)] shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
+        <span className="absolute h-[6px] w-[6px] rounded-full border border-[#7c560d] bg-[radial-gradient(circle_at_32%_30%,#fff9d2_0%,#efc14a_50%,#a17014_92%)]" />
       </div>
-      <div className={isHoriz ? 'relative h-full w-1/2 p-[4px]' : 'relative h-1/2 w-full p-[4px]'}>
+      <div className={isHoriz ? 'relative h-full w-1/2 p-[3px]' : 'relative h-1/2 w-full p-[3px]'}>
         <PipFace value={secondPip} variant="board" />
       </div>
     </div>
@@ -263,6 +272,7 @@ function HandIvoryTile({
   rejected?: boolean;
   newlyDrawn?: boolean;
 }) {
+  const isDouble = tile.left === tile.right;
   return (
     <button
       type="button"
@@ -272,28 +282,32 @@ function HandIvoryTile({
       data-playable={tile.playable ? 'true' : 'false'}
       aria-label={`قطعة دومينو ${tile.left} و ${tile.right}`}
       className={[
-        'group relative flex h-[86px] w-[46px] shrink-0 flex-col justify-between overflow-hidden rounded-[13px] border border-[#fffdf5] sm:h-[98px] sm:w-[52px]',
-        'bg-[linear-gradient(158deg,#ffffff_0%,#fbf5e7_44%,#efe3ca_80%,#dfccaa_100%)]',
-        'shadow-[0_3.5px_0_#b79d70,0_6px_0_#7f653b,0_12px_20px_rgba(6,2,18,0.72),inset_0_1.5px_1px_rgba(255,255,255,0.98),inset_0_-3px_5px_rgba(128,96,42,0.34)]',
-        'transition-all duration-200 active:scale-95',
-        newlyDrawn ? 'animate-bounce ring-2 ring-emerald-300 shadow-[0_0_24px_rgba(52,211,153,0.85)]' : '',
+        'group relative flex h-[84px] w-[42px] shrink-0 flex-col justify-between overflow-hidden rounded-[10px] sm:h-[94px] sm:w-[47px]',
+        'bg-[linear-gradient(158deg,#fffdf6_0%,#f7eed9_48%,#ebd9b8_100%)]',
+        isDouble
+          ? 'border-[1.5px] border-[#d6ab4d] shadow-[0_3px_0_#a68443,0_5px_0_#6f5321,0_10px_18px_rgba(6,2,18,0.68),inset_0_1px_0_#ffffff]'
+          : 'border border-[#d8c196] shadow-[0_3px_0_#a98d5c,0_5px_0_#725729,0_10px_18px_rgba(6,2,18,0.68),inset_0_1px_0_#ffffff]',
+        'transition-transform duration-150 active:scale-95',
+        newlyDrawn && !tile.selected
+          ? 'animate-bounce ring-2 ring-emerald-300 shadow-[0_0_20px_rgba(52,211,153,0.85)]'
+          : '',
         rejected
-          ? 'animate-domino-shake ring-2 ring-rose-500 shadow-[0_3.5px_0_#b79d70,0_6px_0_#7f653b,0_0_22px_rgba(244,63,94,0.8)]'
+          ? 'animate-domino-shake ring-2 ring-rose-500 shadow-[0_0_20px_rgba(244,63,94,0.85)]'
           : tile.selected
-            ? '-translate-y-3 scale-[1.07] ring-2 ring-[#ffe394] shadow-[0_3.5px_0_#b79d70,0_6px_0_#7f653b,0_0_26px_rgba(243,201,91,0.92),0_16px_24px_rgba(0,0,0,0.6)]'
+            ? 'animate-bounce ring-2 ring-[#ffe394] shadow-[0_3px_0_#a68443,0_0_22px_rgba(243,201,91,0.95)]'
             : tile.playable
-              ? 'ring-2 ring-[#f3c95b] shadow-[0_3.5px_0_#b79d70,0_6px_0_#7f653b,0_0_18px_rgba(243,201,91,0.62)] hover:-translate-y-1.5 cursor-pointer'
-              : 'opacity-70 saturate-75',
+              ? 'ring-2 ring-[#f3c95b]/90 shadow-[0_3px_0_#a68443,0_0_14px_rgba(243,201,91,0.52)] hover:-translate-y-1 cursor-pointer'
+              : 'opacity-72 saturate-[0.82]',
       ].join(' ')}
     >
-      <div className="relative h-1/2 w-full p-[4px]">
+      <div className="relative flex h-[calc(50%-1px)] w-full items-center justify-center p-[3px]">
         <PipFace value={tile.left} variant="hand" />
       </div>
-      <div className="relative flex w-full items-center justify-center">
-        <div className="h-[2.5px] w-[82%] rounded-full bg-gradient-to-r from-[#9c7015] via-[#ffe89e] to-[#8a5f0f]" />
-        <span className="absolute h-2.5 w-2.5 rounded-full border border-[#6e4a08] bg-[radial-gradient(circle_at_32%_30%,#fff9d2_0%,#f4ca54_48%,#a97614_88%)] shadow-[0_1.5px_2.5px_rgba(24,14,2,0.6)]" />
+      <div className="relative flex h-[2px] w-full shrink-0 items-center justify-center">
+        <div className="h-[1.8px] w-[80%] rounded-full bg-gradient-to-r from-[#a87e23] via-[#f0cb66] to-[#986e18]" />
+        <span className="absolute h-[8px] w-[8px] rounded-full border border-[#7c560d] bg-[radial-gradient(circle_at_32%_30%,#fff9d2_0%,#efc14a_50%,#a17014_92%)] shadow-[0_1px_2px_rgba(24,14,2,0.5)]" />
       </div>
-      <div className="relative h-1/2 w-full p-[4px]">
+      <div className="relative flex h-[calc(50%-1px)] w-full items-center justify-center p-[3px]">
         <PipFace value={tile.right} variant="hand" />
       </div>
     </button>
@@ -347,9 +361,10 @@ export interface SerpentineLayoutResult {
 }
 
 /**
- * Vertical-first serpentine U-turn geometry calculator for placed Domino chains.
- * Starts flowing vertically (Top -> Bottom) then U-turns into alternating columns
- * so the chain looks natural on portrait screens and never overlaps tiles or slots.
+ * Level-grid vertical-first serpentine Domino layout.
+ * Every column shares the EXACT SAME horizontal row baselines (row = 0..rowsPerCol-1),
+ * doubles center vertically inside their row cell, and top/bottom U-turn bridges sit on
+ * unified flat top and bottom tracks so columns never appear crooked or staggered.
  */
 export function computeSerpentineDominoLayout(
   chain: DominoChainTileData[],
@@ -357,19 +372,21 @@ export function computeSerpentineDominoLayout(
   _stageWidth: number,
   stageHeight?: number
 ): SerpentineLayoutResult {
-  const V_W = 40;
-  const V_H = 74;
-  const H_W = 74;
-  const H_H = 40;
-  const GAP = 6;
-  const SLOT_W = 44;
+  const V_W = 36;
+  const V_H = 72;
+  const H_W = 72;
+  const H_H = 36;
+  const GAP = 8;
+  const ROW_STEP = V_H + GAP; // 80px uniform row pitch across all columns
+  const COL_STEP = 94; // max tile width 72 -> guaranteed >=22px clearance between adjacent columns
+  const SLOT_W = 42;
   const SLOT_H = 42;
-  const COL_STEP = 96; // max tile width 74 -> guaranteed >=22px clearance between adjacent columns
+  const BRIDGE_OFFSET = 10; // uniform top/bottom bridge clearance outside interior rows
 
-  // Column height before wrapping into a vertical U-turn
-  const colBudget = Math.max(250, Math.min(520, Math.round((stageHeight ?? 360) - 36)));
-  const minYBound = 0;
-  const maxYBound = colBudget;
+  const rawRows = Math.floor(((stageHeight ?? 360) - 104) / ROW_STEP);
+  const rowsPerCol = Math.max(3, Math.min(6, rawRows));
+  const topTrackY = -H_H - BRIDGE_OFFSET;
+  const bottomTrackY = (rowsPerCol - 1) * ROW_STEP + V_H + BRIDGE_OFFSET;
 
   const tiles: PlacedSerpentineTile[] = [];
   const dropSlots: DropSlotLayout[] = [];
@@ -379,24 +396,29 @@ export function computeSerpentineDominoLayout(
     return { tiles, dropSlots, connectors, width: 1, height: 1, offsetX: 0, offsetY: 0 };
   }
 
+  let col = 0;
+  let row = 0;
   let dir: 1 | -1 = 1; // +1 = Top->Bottom, -1 = Bottom->Top
-  let colCenterX = 0;
-  let cursorY = 0;
+  let lastTileWasCorner = false;
+  let lastAnchorX = 0;
+  let lastAnchorY = 0;
 
-  // First open end (left/start) sits cleanly ABOVE the very first vertical tile
+  // Start open end (left) sits strictly above column 0 row 0 on the top track
   if (openEnds.left !== null && openEnds.left !== undefined) {
     dropSlots.push({
       side: 'left',
-      x: colCenterX - SLOT_W / 2,
-      y: -SLOT_H - 8,
+      x: -SLOT_W / 2,
+      y: -SLOT_H - BRIDGE_OFFSET,
       w: SLOT_W,
       h: SLOT_H,
       value: clampPip(openEnds.left),
     });
   }
 
-  let prevAnchorX = colCenterX;
-  let prevAnchorY = 0;
+  const pushConnector = (x1: number, y1: number, x2: number, y2: number) => {
+    if (Math.abs(x1 - x2) < 1 && Math.abs(y1 - y2) < 1) return;
+    connectors.push(`M ${x1} ${y1} L ${x2} ${y2}`);
+  };
 
   for (let idx = 0; idx < chain.length; idx++) {
     const placed = chain[idx];
@@ -405,85 +427,69 @@ export function computeSerpentineDominoLayout(
     const lv = clampPip(placed.leftVal);
     const rv = clampPip(placed.rightVal);
 
-    if (idx === 0) {
-      // Starting piece is vertical (unless double, which sits crosswise horizontally)
-      const w = isDouble ? H_W : V_W;
-      const h = isDouble ? H_H : V_H;
-      const x = colCenterX - w / 2;
-      const y = 0;
-      tiles.push({
-        id: placed.id,
-        x,
-        y,
-        w,
-        h,
-        orientation: isDouble ? 'horizontal' : 'vertical',
-        firstPip: lv,
-        secondPip: rv,
-        highlightNew: isNewest,
-      });
-      cursorY = y + h + GAP;
-      prevAnchorX = colCenterX;
-      prevAnchorY = y + h;
-      continue;
-    }
+    const needsTurn =
+      idx > 0 &&
+      !lastTileWasCorner &&
+      ((dir === 1 && row >= rowsPerCol) || (dir === -1 && row < 0));
 
-    const tileW = isDouble ? H_W : V_W;
-    const tileH = isDouble ? H_H : V_H;
-    const wouldOverflowBottom = dir === 1 && cursorY + tileH > maxYBound;
-    const wouldOverflowTop = dir === -1 && cursorY - tileH < minYBound;
-
-    if (wouldOverflowBottom || wouldOverflowTop) {
-      // Horizontal U-turn corner bridge placed strictly beyond prevAnchorY (zero Y overlap with either column)
-      const cornerW = H_W;
-      const cornerH = H_H;
-      const cornerCenterX = colCenterX + COL_STEP / 2;
-      const cornerX = cornerCenterX - cornerW / 2;
-      const cornerY = dir === 1 ? prevAnchorY + GAP : prevAnchorY - GAP - cornerH;
-      const cornerCenterY = cornerY + cornerH / 2;
-      const nextColCenterX = colCenterX + COL_STEP;
+    if (needsTurn) {
+      const colCenterX = col * COL_STEP;
+      const nextColCenterX = (col + 1) * COL_STEP;
+      const cornerCenterX = (colCenterX + nextColCenterX) / 2;
+      const cornerX = cornerCenterX - H_W / 2;
+      const cornerY = dir === 1 ? bottomTrackY : topTrackY;
+      const cornerMidY = cornerY + H_H / 2;
 
       tiles.push({
         id: placed.id,
         x: cornerX,
         y: cornerY,
-        w: cornerW,
-        h: cornerH,
+        w: H_W,
+        h: H_H,
         orientation: 'horizontal',
         firstPip: lv,
         secondPip: rv,
         highlightNew: isNewest,
       });
 
-      const nextColEntryY = dir === 1 ? cornerY - GAP : cornerY + cornerH + GAP;
-      connectors.push(
-        `M ${prevAnchorX} ${prevAnchorY} Q ${prevAnchorX} ${cornerCenterY}, ${cornerCenterX} ${cornerCenterY} Q ${nextColCenterX} ${cornerCenterY}, ${nextColCenterX} ${nextColEntryY}`
-      );
+      // Clean orthogonal connector from previous tile end to corner bridge
+      pushConnector(lastAnchorX, lastAnchorY, colCenterX, cornerMidY);
+      pushConnector(colCenterX, cornerMidY, cornerX, cornerMidY);
 
-      colCenterX = nextColCenterX;
+      col += 1;
       dir = dir === 1 ? -1 : 1;
-      if (dir === -1) {
-        cursorY = cornerY - GAP;
-        prevAnchorY = cornerY;
-      } else {
-        cursorY = cornerY + cornerH + GAP;
-        prevAnchorY = cornerY + cornerH;
-      }
-      prevAnchorX = colCenterX;
+      row = dir === -1 ? rowsPerCol - 1 : 0;
+      lastTileWasCorner = true;
+      lastAnchorX = cornerX + H_W;
+      lastAnchorY = cornerMidY;
       continue;
     }
 
-    const x = colCenterX - tileW / 2;
-    const y = dir === 1 ? cursorY : cursorY - tileH;
+    const colCenterX = col * COL_STEP;
     const orientation: 'horizontal' | 'vertical' = isDouble ? 'horizontal' : 'vertical';
-    // Flip vertical tile halves on Bottom->Top columns so connecting pips visually touch
+    const tileW = isDouble ? H_W : V_W;
+    const tileH = isDouble ? H_H : V_H;
+    const rowTopY = row * ROW_STEP;
+    // Vertically center horizontal doubles inside the EXACT same ROW_STEP cell
+    const tileY = isDouble ? rowTopY + (V_H - H_H) / 2 : rowTopY;
+    const tileX = colCenterX - tileW / 2;
     const firstPip = orientation === 'vertical' && dir === -1 ? rv : lv;
     const secondPip = orientation === 'vertical' && dir === -1 ? lv : rv;
 
+    if (idx > 0) {
+      const entryY = dir === 1 ? tileY : tileY + tileH;
+      if (lastTileWasCorner) {
+        pushConnector(lastAnchorX, lastAnchorY, colCenterX, lastAnchorY);
+        pushConnector(colCenterX, lastAnchorY, colCenterX, entryY);
+      } else {
+        pushConnector(lastAnchorX, lastAnchorY, colCenterX, entryY);
+      }
+    }
+
     tiles.push({
       id: placed.id,
-      x,
-      y,
+      x: tileX,
+      y: tileY,
       w: tileW,
       h: tileH,
       orientation,
@@ -492,19 +498,23 @@ export function computeSerpentineDominoLayout(
       highlightNew: isNewest,
     });
 
-    if (dir === 1) {
-      cursorY = y + tileH + GAP;
-      prevAnchorY = y + tileH;
-    } else {
-      cursorY = y - GAP;
-      prevAnchorY = y;
-    }
-    prevAnchorX = colCenterX;
+    lastTileWasCorner = false;
+    lastAnchorX = colCenterX;
+    lastAnchorY = dir === 1 ? tileY + tileH : tileY;
+    row += dir;
   }
 
-  // Second open end (right/tail) sits straight past the active vertical end of the chain
+  // Right open end slot sits strictly aligned with the active column/track
   if (openEnds.right !== null && openEnds.right !== undefined) {
-    const slotY = dir === 1 ? prevAnchorY + 8 : prevAnchorY - SLOT_H - 8;
+    const colCenterX = col * COL_STEP;
+    const slotY =
+      lastTileWasCorner
+        ? dir === 1
+          ? 0
+          : (rowsPerCol - 1) * ROW_STEP + (V_H - SLOT_H)
+        : dir === 1
+          ? lastAnchorY + BRIDGE_OFFSET
+          : lastAnchorY - BRIDGE_OFFSET - SLOT_H;
     dropSlots.push({
       side: 'right',
       x: colCenterX - SLOT_W / 2,
@@ -532,7 +542,7 @@ export function computeSerpentineDominoLayout(
     maxY = Math.max(maxY, s.y + s.h);
   }
 
-  const pad = 8;
+  const pad = 10;
   return {
     tiles,
     dropSlots,
@@ -561,86 +571,32 @@ function DominoAvatarSeat({
   onClick?: () => void;
 }) {
   const { player, isSelf, isTurn, isAuto, isForfeited, justPassed } = item;
-  const customFrame = findCosmeticItem(player.avatarFrame);
-  const hasCustomFrame = Boolean(customFrame && customFrame.category === 'avatar_frame');
-  const clampedProgress = Math.max(0, Math.min(1, turnProgress));
-  const deg = Math.round(clampedProgress * 360);
-  const showGreenTimer = isTurn && !isAuto && !isForfeited;
 
   return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick?.();
-      }}
-      data-testid={isSelf ? `game-player-self-${player.uid}` : `game-player-avatar-${player.uid}`}
-      aria-label={`ملف اللاعب ${player.displayName}`}
-      className={`group relative flex shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 ${
-        isForfeited ? 'opacity-50 grayscale' : ''
-      }`}
-    >
-      {/* Avatar + Frame */}
-      <div className={`relative flex items-center justify-center rounded-full ${isAuto ? 'grayscale brightness-90' : ''}`}>
-        {hasCustomFrame ? (
-          <Avatar
-            src={player.avatarUrl}
-            name={player.displayName}
-            size={size === 'sm' ? 'sm' : 'md'}
-            avatarFrameId={player.avatarFrame}
-          />
-        ) : (
-          <div
-            className={`rounded-full p-[2.5px] shadow-[0_6px_16px_rgba(0,0,0,0.65)] ${
-              showGreenTimer
-                ? 'bg-gradient-to-b from-emerald-300/90 via-emerald-500/80 to-emerald-700/85'
-                : 'bg-gradient-to-b from-[#fce694]/90 via-[#d8a73a]/85 to-[#8e6312]/90'
-            }`}
-          >
-            <div className="rounded-full bg-[#1a0a38] p-[1.5px]">
-              <Avatar
-                src={player.avatarUrl}
-                name={player.displayName}
-                size={size === 'sm' ? 'sm' : 'md'}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Soft translucent green radial overlay that gradually disappears clockwise over 30s */}
-        {showGreenTimer && (
-          <div
-            aria-hidden="true"
-            data-testid="domino-avatar-green-timer"
-            style={{
-              background: `conic-gradient(rgba(52, 211, 153, 0.36) ${deg}deg, transparent ${deg}deg)`,
-            }}
-            className="pointer-events-none absolute inset-[2px] z-20 rounded-full ring-2 ring-emerald-300/70 transition-[background] duration-100 ease-linear"
-          />
-        )}
-
-        {/* Auto-play state: gray bot icon only (NO text) */}
-        {isAuto && !isForfeited && (
+    <GamePlayerAvatarCard
+      uid={player.uid}
+      displayName={player.displayName}
+      avatarUrl={player.avatarUrl}
+      avatarFrameId={player.avatarFrame}
+      isSelf={isSelf}
+      isTurn={isTurn}
+      turnProgress={turnProgress}
+      isAuto={isAuto}
+      isForfeited={isForfeited}
+      size={size}
+      onClick={onClick}
+      nameMaxWidthClass={size === 'sm' ? 'max-w-[66px]' : 'max-w-[78px]'}
+      belowContent={
+        justPassed ? (
           <span
-            aria-label="لعب تلقائي"
-            data-testid={`domino-auto-bot-badge-${player.uid}`}
-            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-full bg-slate-900/45"
+            data-testid="domino-pass-badge"
+            className="pointer-events-none -mt-0.5 whitespace-nowrap rounded-full border border-[#ffe28a]/80 bg-[#2d125a]/95 px-2 py-0.5 text-[9.5px] font-black text-[#ffe394] shadow-lg"
           >
-            <Bot className="h-5 w-5 text-slate-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]" aria-hidden="true" />
+            مرر
           </span>
-        )}
-      </div>
-
-      {/* Brief "مرر" indicator when player auto-passes */}
-      {justPassed && (
-        <span
-          data-testid="domino-pass-badge"
-          className="pointer-events-none absolute -bottom-2.5 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#ffe28a]/80 bg-[#2d125a]/95 px-2 py-0.5 text-[10px] font-black text-[#ffe394] shadow-lg"
-        >
-          مرر
-        </span>
-      )}
-    </button>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -695,7 +651,13 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
   onToggleMic,
   roundSummary = null,
   onNextRound,
+  boardCoverId,
 }) => {
+  const boardCoverItem: CosmeticItem | undefined = useMemo(() => {
+    if (!boardCoverId) return undefined;
+    const found = findCosmeticItem(boardCoverId);
+    return found?.category === 'domino_board' ? found : undefined;
+  }, [boardCoverId]);
   const [summarySecLeft, setSummarySecLeft] = useState<number>(8);
   useEffect(() => {
     if (!roundSummary?.endsAt) {
@@ -754,16 +716,23 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
     return Math.max(0.45, Math.min(1.26, Math.min(scaleX, scaleY)));
   }, [chain.length, layout.width, layout.height, stageSize.width, stageSize.height]);
 
-  // Larger flipped (face-down) Domino tile racks in front of each opponent (no pips visible)
+  // Flipped (face-down) Domino tile racks showing each opponent's equipped Store tile-back skin (no pips visible)
   const renderFaceDownRack = (
     count: number,
-    orientation: 'horizontal' | 'vertical'
+    orientation: 'horizontal' | 'vertical',
+    tileBackId?: string
   ) => {
     const safeCount = Math.max(0, Math.floor(count));
     if (safeCount === 0) return null;
+    const backItem = tileBackId ? findCosmeticItem(tileBackId) : undefined;
+    const validBack = backItem?.category === 'domino_back' ? backItem : undefined;
     const maxVisible = orientation === 'vertical' ? 7 : 9;
     const visibleCount = Math.min(safeCount, maxVisible);
     const overflow = safeCount - visibleCount;
+
+    const tileStyle: React.CSSProperties | undefined = validBack?.ringCss
+      ? { background: validBack.ringCss }
+      : undefined;
 
     if (orientation === 'vertical') {
       return (
@@ -775,14 +744,26 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
             <span
               key={i}
               aria-hidden="true"
-              className="relative flex h-[17px] w-[32px] items-center justify-center rounded-[5px] border border-[#f0c857]/85 bg-[linear-gradient(160deg,#472185_0%,#281054_55%,#15072f_100%)] shadow-[0_2px_0_#0b031a,0_3px_7px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,232,163,0.34)] sm:h-[20px] sm:w-[38px]"
+              style={tileStyle}
+              className="relative flex h-[17px] w-[34px] items-center justify-center overflow-hidden rounded-[5px] border border-[#f0c857]/90 bg-[linear-gradient(160deg,#472185_0%,#281054_55%,#15072f_100%)] shadow-[0_2px_0_#0b031a,0_3px_7px_rgba(0,0,0,0.7)] sm:h-[20px] sm:w-[40px]"
             >
-              <span className="h-[72%] w-[1.2px] bg-[#f5c542]/65" />
-              <span className="absolute h-[4px] w-[4px] rotate-45 bg-[#ffe394]/90" />
+              {validBack?.imageUrl ? (
+                <img
+                  src={validBack.imageUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full -rotate-90 scale-[1.9] object-cover"
+                />
+              ) : (
+                <>
+                  <span className="h-[72%] w-[1.2px] bg-[#f5c542]/70" />
+                  <span className="absolute h-[4px] w-[4px] rotate-45 bg-[#ffe394]/90" />
+                </>
+              )}
             </span>
           ))}
           {overflow > 0 && (
-            <span className="rounded bg-[#1a0936]/90 px-1 font-mono-num text-[9px] font-black text-amber-200 border border-[#e3b94b]/50">
+            <span className="rounded border border-[#e3b94b]/50 bg-[#1a0936]/90 px-1 font-mono-num text-[9px] font-black text-amber-200">
               +{overflow}
             </span>
           )}
@@ -800,14 +781,26 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           <span
             key={i}
             aria-hidden="true"
-            className="relative flex h-[34px] w-[18px] items-center justify-center rounded-[5px] border border-[#f0c857]/85 bg-[linear-gradient(160deg,#472185_0%,#281054_55%,#15072f_100%)] shadow-[0_3px_0_#0b031a,0_5px_9px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,232,163,0.34)] sm:h-[40px] sm:w-[21px]"
+            style={tileStyle}
+            className="relative flex h-[36px] w-[18px] items-center justify-center overflow-hidden rounded-[5px] border border-[#f0c857]/90 bg-[linear-gradient(160deg,#472185_0%,#281054_55%,#15072f_100%)] shadow-[0_3px_0_#0b031a,0_5px_9px_rgba(0,0,0,0.7)] sm:h-[42px] sm:w-[21px]"
           >
-            <span className="h-[1.2px] w-[72%] bg-[#f5c542]/65" />
-            <span className="absolute h-[4px] w-[4px] rotate-45 bg-[#ffe394]/90" />
+            {validBack?.imageUrl ? (
+              <img
+                src={validBack.imageUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <>
+                <span className="h-[1.2px] w-[72%] bg-[#f5c542]/70" />
+                <span className="absolute h-[4px] w-[4px] rotate-45 bg-[#ffe394]/90" />
+              </>
+            )}
           </span>
         ))}
         {overflow > 0 && (
-          <span className="rounded bg-[#1a0936]/90 px-1.5 font-mono-num text-[9.5px] font-black text-amber-200 border border-[#e3b94b]/50">
+          <span className="rounded border border-[#e3b94b]/50 bg-[#1a0936]/90 px-1.5 font-mono-num text-[9.5px] font-black text-amber-200">
             +{overflow}
           </span>
         )}
@@ -930,11 +923,27 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
       }}
       className="relative h-[100dvh] w-full overflow-hidden bg-[radial-gradient(circle_at_50%_42%,#552e9c_0%,#2d1659_60%,#160930_100%)] text-[#f8f3e6] select-none touch-manipulation"
     >
-      {/* LAYER 0: طاولة اللعب الكاملة على امتداد الشاشة بالكامل */}
+      {/* LAYER 0: طاولة اللعب الكاملة على امتداد الشاشة بالكامل (مع غلاف المتجر المفعّل إن وجد) */}
       <section
         aria-label="طاولة الدومينو الكاملة"
+        style={boardCoverItem?.wallpaperCss ? { background: boardCoverItem.wallpaperCss } : undefined}
         className="absolute inset-0 overflow-hidden shadow-[inset_0_0_48px_rgba(255,222,128,0.18)]"
       >
+        {boardCoverItem?.imageUrl && (
+          <>
+            <img
+              src={boardCoverItem.imageUrl}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(0,0,0,0.08)_0%,rgba(0,0,0,0.38)_100%)]"
+            />
+          </>
+        )}
         {/* Subtle full-screen felt inner gold trim & corner L-brackets */}
         <span aria-hidden="true" className="pointer-events-none absolute inset-1.5 rounded-[18px] border border-[#e2b84a]/45 sm:inset-2" />
         <span aria-hidden="true" className="pointer-events-none absolute top-2 right-2 h-5 w-5 rounded-tr-xl border-t-2 border-r-2 border-[#ffe28a]/75 sm:top-2.5 sm:right-2.5" />
@@ -952,8 +961,8 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
         <div
           className={`absolute inset-0 flex items-center justify-center ${
             isOneVsOne
-              ? 'pt-[92px] pb-[162px] px-2.5 sm:pt-[100px] sm:pb-[174px]'
-              : 'pt-[96px] pb-[162px] px-[52px] sm:pt-[104px] sm:pb-[174px] sm:px-[60px]'
+              ? 'pt-[92px] pb-[206px] px-2.5 sm:pt-[100px] sm:pb-[220px]'
+              : 'pt-[96px] pb-[206px] px-[52px] sm:pt-[104px] sm:pb-[220px] sm:px-[60px]'
           }`}
         >
           <div
@@ -1342,7 +1351,11 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                 size="md"
                 onClick={() => onPlayerClick?.(topOpponent.player, topOpponent.isSelf)}
               />
-              {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal')}
+              {renderFaceDownRack(
+                topOpponent.tilesLeft,
+                'horizontal',
+                topOpponent.player.dominoTileBack
+              )}
             </div>
           )}
 
@@ -1357,7 +1370,11 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                 size="sm"
                 onClick={() => onPlayerClick?.(topOpponent.player, topOpponent.isSelf)}
               />
-              {renderFaceDownRack(topOpponent.tilesLeft, 'horizontal')}
+              {renderFaceDownRack(
+                topOpponent.tilesLeft,
+                'horizontal',
+                topOpponent.player.dominoTileBack
+              )}
             </div>
           )}
 
@@ -1379,7 +1396,11 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               onClick={() => onPlayerClick?.(rightOpponent.player, rightOpponent.isSelf)}
             />
           </div>
-          {renderFaceDownRack(rightOpponent.tilesLeft, 'vertical')}
+          {renderFaceDownRack(
+            rightOpponent.tilesLeft,
+            'vertical',
+            rightOpponent.player.dominoTileBack
+          )}
         </div>
       )}
 
@@ -1396,12 +1417,16 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               onClick={() => onPlayerClick?.(leftOpponent.player, leftOpponent.isSelf)}
             />
           </div>
-          {renderFaceDownRack(leftOpponent.tilesLeft, 'vertical')}
+          {renderFaceDownRack(
+            leftOpponent.tilesLeft,
+            'vertical',
+            leftOpponent.player.dominoTileBack
+          )}
         </div>
       )}
 
       {/* LAYER 3: تنبيهات عائمة فوق اللوحة (خطأ، «مرر»، أو أزرار تحديد الطرفين أعلى/أسفل) */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-[162px] z-30 flex flex-col items-center gap-1.5 px-3 sm:bottom-[178px]">
+      <div className="pointer-events-none absolute inset-x-0 bottom-[206px] z-30 flex flex-col items-center gap-1.5 px-3 sm:bottom-[220px]">
         {errorMsg ? (
           <div
             data-testid="domino-mismatch-alert"
@@ -1472,31 +1497,30 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           </div>
         )}
 
-        {/* Viewer Avatar + Frame + Mute / Chat / Smileys directly beside it over the felt */}
+        {/* Viewer Avatar pinned strictly to FAR LEFT edge + Mute / Chat / Smileys directly beside it */}
         {selfCard && (
-          <div
-            dir="ltr"
-            data-testid={isOneVsOne ? 'domino-seat-bottom-left' : 'domino-seat-bottom'}
-            className={`pointer-events-auto flex w-fit items-center gap-2.5 px-1 ${
-              isOneVsOne ? 'self-start' : 'self-center'
-            }`}
-          >
-            <DominoAvatarSeat
-              item={selfCard}
-              turnProgress={turnProgress}
-              size="md"
-              onClick={() => onPlayerClick?.(selfCard.player, selfCard.isSelf)}
-            />
-            {renderAvatarControls()}
+          <div dir="ltr" className="flex w-full justify-start px-0.5">
+            <div
+              data-testid={isOneVsOne ? 'domino-seat-bottom-left' : 'domino-seat-bottom'}
+              className="pointer-events-auto flex w-fit items-center gap-2"
+            >
+              <DominoAvatarSeat
+                item={selfCard}
+                turnProgress={turnProgress}
+                size="md"
+                onClick={() => onPlayerClick?.(selfCard.player, selfCard.isSelf)}
+              />
+              {renderAvatarControls()}
+            </div>
           </div>
         )}
 
-        {/* حامل القطع الذهبي العائم مباشرة فوق طاولة اللعب */}
+        {/* حامل القطع الذهبي العائم مباشرة فوق طاولة اللعب (بمساحة علوية كافية لمنع قص القطعة المحددة) */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className="pointer-events-auto rounded-2xl border border-[#dfb449]/60 bg-[#1e0e3d]/62 px-2 py-1.5 backdrop-blur-[4px] shadow-[inset_0_1px_8px_rgba(255,230,150,0.2),0_10px_24px_rgba(0,0,0,0.48)]"
+          className="pointer-events-auto rounded-2xl border border-[#dfb449]/60 bg-[#1e0e3d]/62 px-2 pb-1.5 pt-1.5 backdrop-blur-[4px] shadow-[inset_0_1px_8px_rgba(255,230,150,0.2),0_10px_24px_rgba(0,0,0,0.48)]"
         >
-          <div className="flex items-end justify-center gap-1.5 overflow-x-auto pb-0.5 pt-1 sm:gap-2">
+          <div className="flex items-end justify-center gap-1.5 overflow-x-auto pb-1 pt-7 sm:gap-2">
             {hand.map((tile) => (
               <HandIvoryTile
                 key={tile.id}

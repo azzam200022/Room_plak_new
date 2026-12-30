@@ -38,7 +38,6 @@ interface GameDetailsModalProps {
   currentUser: UserProfile;
   busyAction: 'matchmake' | 'practice' | null;
   preferredPlayers?: 2 | 4;
-  modeLabelHint?: 'solo' | 'multi';
   onClose: () => void;
   onMatchmake: (config: GameLaunchConfig) => Promise<void>;
   onChallengeFriend: (config: GameLaunchConfig) => void;
@@ -96,7 +95,6 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
   currentUser,
   busyAction,
   preferredPlayers,
-  modeLabelHint,
   onClose,
   onMatchmake,
   onChallengeFriend,
@@ -205,19 +203,14 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
           </button>
         </div>
 
-        {/* 1) Player Count Selection (hidden when solo is auto-selected or 1v1-only game) */}
-        {game.supportsFour && modeLabelHint !== 'solo' && (
+        {/* 1) Player Count Selection (always available for 2–4 player games) */}
+        {game.supportsFour && (
           <div className="mt-4 rounded-2xl border border-amber-300/25 bg-[#120626]/80 p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
                 <Users className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                <span>عدد اللاعبين المتاح</span>
+                <span>اختر نظام المواجهة</span>
               </span>
-              {modeLabelHint === 'multi' && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-purple-300/40 bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-100">
-                  <span>وضع جماعي • 2 ضد 2</span>
-                </span>
-              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -235,7 +228,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
                     : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
                 }`}
               >
-                1 ضد 1 (لاعبان)
+                لاعب ضد لاعب
               </button>
 
               <button
@@ -252,7 +245,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
                     : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
                 }`}
               >
-                <span>2 ضد 2 (4 لاعبين)</span>
+                <span>2 ضد 2</span>
               </button>
             </div>
           </div>

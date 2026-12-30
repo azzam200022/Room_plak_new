@@ -17,6 +17,7 @@ import {
 import type { GameChatMessage, PinnedThrowState, RoomGamePlayer, RoomGameState, RoomSeat, UserProfile } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay } from './CosmeticVisuals';
+import { GamePlayerAvatarCard } from './GamePlayerAvatarCard';
 import {
   computeExactLegalChessMoves,
   type ChessBoardSnapshot,
@@ -795,71 +796,74 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
               </div>
             </div>
 
-            {/* Top-Right: OPPONENT Card + Timer Pill */}
+            {/* Top-Right: OPPONENT Domino-style Avatar Card + Username + Timer */}
             <div
               data-testid="chess-seat-top-right"
-              className="relative flex min-w-0 max-w-[66%] flex-col items-end pb-2.5"
+              className="relative flex shrink-0 flex-col items-center pb-1"
             >
-              <button
-                type="button"
-                onClick={() => opponentPlayer && onSelectPlayer?.(opponentPlayer)}
-                dir="rtl"
-                className={`relative flex min-h-[54px] w-full items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-right shadow-[0_8px_22px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.28)] transition-all ${
-                  turnColor === oppColor && game.status === 'playing'
-                    ? 'border-amber-300 bg-gradient-to-b from-[#3b1a6e]/95 via-[#28104f]/95 to-[#190935]/96 ring-2 ring-amber-400/50'
-                    : 'border-amber-300/55 bg-gradient-to-b from-[#2f1557]/92 via-[#210d42]/94 to-[#16082e]/96'
-                }`}
-              >
-                <CircularPlayerAvatar
-                  src={opponentPlayer?.avatarUrl}
-                  name={opponentPlayer?.displayName ?? 'منافس'}
-                  isSpeaking={oppSpeaking}
-                  isMicOn={false}
-                  sizeClass="h-9 w-9 sm:h-10 sm:w-10"
-                  throwTargetUid={opponentPlayer?.uid}
-                  activeSticker={
-                    opponentPlayer?.uid ? activeAvatarStickers[opponentPlayer.uid] ?? null : null
-                  }
-                  pinnedThrow={
-                    opponentPlayer?.uid
-                      ? pinnedThrowsByUid[opponentPlayer.uid] ?? null
-                      : null
-                  }
-                  avatarFrameId={opponentPlayer?.avatarFrame}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-[11.5px] font-extrabold leading-tight text-white sm:text-xs">
-                    {opponentPlayer?.displayName ?? 'بانتظار منافس'}
-                  </p>
-                  <p className="truncate text-[10px] font-semibold text-purple-200/80">
-                    {oppColor === 'w' ? 'الأبيض' : 'أسود'}
-                  </p>
-                </div>
-              </button>
-
-              {/* Opponent Timer Pill */}
-              <div className="pointer-events-none relative -mt-2 mr-2 flex h-[22px] w-[70px] items-center justify-center sm:w-[76px]">
-                <img
-                  src={
-                    turnColor === oppColor && game.status === 'playing'
-                      ? CHESS_UI_ASSETS.pillTimerGold
-                      : CHESS_UI_ASSETS.pillTimerDark
-                  }
-                  alt=""
-                  className="h-full w-full object-fill drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
-                  draggable={false}
-                />
-                <span
-                  data-testid="chess-opp-timer"
-                  className={`relative z-10 font-mono-num text-[10.5px] font-black tracking-wider ${
-                    turnColor === oppColor && game.status === 'playing'
-                      ? 'text-amber-100'
-                      : 'text-slate-200'
-                  }`}
-                >
-                  {oppTimeStr}
-                </span>
-              </div>
+              <GamePlayerAvatarCard
+                uid={opponentPlayer?.uid ?? 'waiting_opp'}
+                displayName={opponentPlayer?.displayName ?? 'بانتظار منافس'}
+                avatarUrl={opponentPlayer?.avatarUrl}
+                avatarFrameId={opponentPlayer?.avatarFrame}
+                isTurn={turnColor === oppColor && game.status === 'playing'}
+                turnProgress={1}
+                isSpeaking={oppSpeaking}
+                size="sm"
+                nameMaxWidthClass="max-w-[80px]"
+                onClick={
+                  opponentPlayer && onSelectPlayer
+                    ? () => onSelectPlayer(opponentPlayer)
+                    : undefined
+                }
+                avatarOverlay={
+                  <>
+                    {opponentPlayer?.uid && activeAvatarStickers[opponentPlayer.uid] && (
+                      <img
+                        key={`chess-stk-${activeAvatarStickers[opponentPlayer.uid].id}`}
+                        src={activeAvatarStickers[opponentPlayer.uid].url}
+                        alt="ملصق"
+                        data-testid="chess-avatar-sticker-overlay"
+                        decoding="async"
+                        className="anim-seat-sticker pointer-events-none absolute left-1/2 top-1/2 z-30 h-[142%] w-[142%] max-w-none object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
+                      />
+                    )}
+                    <PinnedThrowBadge
+                      pinned={
+                        opponentPlayer?.uid
+                          ? pinnedThrowsByUid[opponentPlayer.uid] ?? null
+                          : null
+                      }
+                      size="sm"
+                      className="-left-2.5 top-1/2 -translate-y-1/2"
+                    />
+                  </>
+                }
+                belowContent={
+                  <div className="pointer-events-none -mt-0.5 flex h-[20px] w-[66px] items-center justify-center">
+                    <img
+                      src={
+                        turnColor === oppColor && game.status === 'playing'
+                          ? CHESS_UI_ASSETS.pillTimerGold
+                          : CHESS_UI_ASSETS.pillTimerDark
+                      }
+                      alt=""
+                      className="h-full w-full object-fill drop-shadow-[0_3px_6px_rgba(0,0,0,0.65)]"
+                      draggable={false}
+                    />
+                    <span
+                      data-testid="chess-opp-timer"
+                      className={`relative z-10 font-mono-num text-[10px] font-black tracking-wider ${
+                        turnColor === oppColor && game.status === 'playing'
+                          ? 'text-amber-100'
+                          : 'text-slate-200'
+                      }`}
+                    >
+                      {oppTimeStr}
+                    </span>
+                  </div>
+                }
+              />
             </div>
           </div>
         </div>
@@ -1199,74 +1203,74 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
 
         {/* ===================== BOTTOM PLAYER (LEFT) + HINT & DOCK SECTION ===================== */}
         <footer className="relative z-20 flex flex-col gap-1.5 px-2.5">
-          {/* Bottom-Left: YOU Card + Timer Pill (diagonally opposite opponent at top-right) */}
+          {/* Bottom-Left: YOU Domino-style Avatar Card + Username + Timer */}
           <div dir="ltr" className="flex w-full items-end justify-start">
             <div
               data-testid="chess-seat-bottom-left"
-              className="relative flex min-w-0 max-w-[68%] flex-col items-start"
+              className="relative flex shrink-0 flex-col items-center"
             >
-              {/* Viewer Timer Pill */}
-              <div className="pointer-events-none relative -mb-2 ml-2 z-10 flex h-[22px] w-[70px] items-center justify-center sm:w-[76px]">
-                <img
-                  src={
-                    turnColor === myColor && game.status === 'playing'
-                      ? CHESS_UI_ASSETS.pillTimerGold
-                      : CHESS_UI_ASSETS.pillTimerDark
-                  }
-                  alt=""
-                  className="h-full w-full object-fill drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
-                  draggable={false}
-                />
-                <span
-                  data-testid="chess-my-timer"
-                  className={`relative z-10 font-mono-num text-[10.5px] font-black tracking-wider ${
-                    turnColor === myColor && game.status === 'playing'
-                      ? 'text-amber-100'
-                      : 'text-slate-200'
-                  }`}
-                >
-                  {myTimeStr}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => mePlayer && onSelectPlayer?.(mePlayer)}
-                dir="rtl"
-                className={`relative flex min-h-[54px] w-full items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-right shadow-[0_8px_22px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.28)] transition-all ${
-                  turnColor === myColor && game.status === 'playing'
-                    ? 'border-amber-300 bg-gradient-to-b from-[#3b1a6e]/95 via-[#28104f]/95 to-[#190935]/96 ring-2 ring-amber-400/50'
-                    : 'border-amber-300/55 bg-gradient-to-b from-[#2f1557]/92 via-[#210d42]/94 to-[#16082e]/96'
-                }`}
-              >
-                <CircularPlayerAvatar
-                  src={mePlayer?.avatarUrl}
-                  name={mePlayer?.displayName ?? currentUser.displayName}
-                  isSpeaking={meSpeaking}
-                  isMicOn={isMyMicOn}
-                  sizeClass="h-9 w-9 sm:h-10 sm:w-10"
-                  throwTargetUid={mePlayer?.uid ?? currentUser.uid}
-                  activeSticker={
-                    mePlayer?.uid ? activeAvatarStickers[mePlayer.uid] ?? null : null
-                  }
-                  pinnedThrow={
-                    pinnedThrowsByUid[mePlayer?.uid ?? currentUser.uid] ?? null
-                  }
-                  avatarFrameId={
-                    mePlayer?.uid === currentUser.uid
-                      ? currentUser.equippedAvatarFrame
-                      : mePlayer?.avatarFrame
-                  }
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-[11.5px] font-extrabold leading-tight text-white sm:text-xs">
-                    {mePlayer?.displayName ?? currentUser.displayName}
-                  </p>
-                  <p className="truncate text-[10px] font-semibold text-amber-200/85">
-                    {myColor === 'w' ? 'الأبيض' : 'أسود'}
-                  </p>
-                </div>
-              </button>
+              <GamePlayerAvatarCard
+                uid={mePlayer?.uid ?? currentUser.uid}
+                displayName={mePlayer?.displayName ?? currentUser.displayName}
+                avatarUrl={mePlayer?.avatarUrl}
+                avatarFrameId={
+                  mePlayer?.uid === currentUser.uid
+                    ? currentUser.equippedAvatarFrame
+                    : mePlayer?.avatarFrame
+                }
+                isSelf
+                isTurn={turnColor === myColor && game.status === 'playing'}
+                turnProgress={1}
+                isSpeaking={meSpeaking}
+                size="md"
+                nameMaxWidthClass="max-w-[82px]"
+                onClick={
+                  mePlayer && onSelectPlayer ? () => onSelectPlayer(mePlayer) : undefined
+                }
+                avatarOverlay={
+                  <>
+                    {mePlayer?.uid && activeAvatarStickers[mePlayer.uid] && (
+                      <img
+                        key={`chess-stk-${activeAvatarStickers[mePlayer.uid].id}`}
+                        src={activeAvatarStickers[mePlayer.uid].url}
+                        alt="ملصق"
+                        data-testid="chess-avatar-sticker-overlay"
+                        decoding="async"
+                        className="anim-seat-sticker pointer-events-none absolute left-1/2 top-1/2 z-30 h-[142%] w-[142%] max-w-none object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.72)]"
+                      />
+                    )}
+                    <PinnedThrowBadge
+                      pinned={pinnedThrowsByUid[mePlayer?.uid ?? currentUser.uid] ?? null}
+                      size="sm"
+                      className="-right-2.5 top-1/2 -translate-y-1/2"
+                    />
+                  </>
+                }
+                belowContent={
+                  <div className="pointer-events-none -mt-0.5 flex h-[20px] w-[66px] items-center justify-center">
+                    <img
+                      src={
+                        turnColor === myColor && game.status === 'playing'
+                          ? CHESS_UI_ASSETS.pillTimerGold
+                          : CHESS_UI_ASSETS.pillTimerDark
+                      }
+                      alt=""
+                      className="h-full w-full object-fill drop-shadow-[0_3px_6px_rgba(0,0,0,0.65)]"
+                      draggable={false}
+                    />
+                    <span
+                      data-testid="chess-my-timer"
+                      className={`relative z-10 font-mono-num text-[10px] font-black tracking-wider ${
+                        turnColor === myColor && game.status === 'playing'
+                          ? 'text-amber-100'
+                          : 'text-slate-200'
+                      }`}
+                    >
+                      {myTimeStr}
+                    </span>
+                  </div>
+                }
+              />
             </div>
           </div>
 

@@ -362,7 +362,7 @@ export function purchaseCosmeticApi(
 
 export function equipCosmeticApi(
   uid: string,
-  category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
+  category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
   itemId: string
 ) {
   return apiFetch<{

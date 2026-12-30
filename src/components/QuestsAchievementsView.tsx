@@ -29,6 +29,7 @@ import {
   claimDailyTaskApi,
   fetchProgressionApi,
 } from '../services/apiClient';
+import { clampUserXp } from '../utils/userLevels';
 
 interface QuestsAchievementsViewProps {
   currentUser: UserProfile;
@@ -174,7 +175,7 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
   };
 
   const content = (
-    <div className="space-y-3.5 text-right">
+    <div className={`space-y-3.5 text-right ${isModal ? '' : 'pb-24'}`}>
       {/* Header Card with Steep Personal Level XP Progress */}
       <section className="relative overflow-hidden rounded-[24px] border border-[#f2ca68]/45 bg-[linear-gradient(155deg,rgba(72,26,120,0.92)_0%,rgba(30,10,58,0.96)_60%,rgba(19,6,38,0.98)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,235,175,0.2)]">
         <div className="flex items-start justify-between gap-3">
@@ -212,11 +213,11 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
         {/* XP Bar */}
         {snapshot && (
           <div className="mt-3.5 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-extrabold">
-              <span className="text-amber-200">
-                Lv.{snapshot.level} ({snapshot.xp.toLocaleString('en-US')} XP)
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-extrabold">
+              <span className="font-mono-num whitespace-nowrap text-amber-200 tabular-nums">
+                Lv.{snapshot.level} · {clampUserXp(snapshot.xp).toLocaleString('en-US')} XP
               </span>
-              <span className="text-purple-200/85">
+              <span className="whitespace-nowrap text-purple-200/85 tabular-nums">
                 {snapshot.nextLevelXp !== null
                   ? `المتبقي للارتقاء: ${snapshot.xpToNextLevel.toLocaleString('en-US')} XP`
                   : 'وصلت إلى أعلى مستوى!'}
@@ -333,16 +334,16 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="mt-2.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 text-[11px] font-extrabold">
-                        <span className="inline-flex items-center gap-1 text-amber-300">
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] font-extrabold tabular-nums">
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-amber-300">
                           <Coins className="h-3.5 w-3.5" aria-hidden="true" />
                           +{task.rewardCoins.toLocaleString('en-US')}
                         </span>
-                        <span className="text-fuchsia-300">+{task.rewardXp} XP</span>
+                        <span className="shrink-0 whitespace-nowrap text-fuchsia-300">+{task.rewardXp} XP</span>
                       </div>
                       {task.claimed ? (
-                        <span className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 text-[11px] font-black text-emerald-300">
+                        <span className="inline-flex min-h-[30px] shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 text-[11px] font-black text-emerald-300">
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
                           تم الاستلام
                         </span>
@@ -351,12 +352,12 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleClaimDaily(task)}
-                          className="inline-flex min-h-[30px] items-center justify-center gap-1 rounded-full border border-[#fff0b8]/85 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] px-4 text-[11px] font-black text-[#261102] shadow-md active:scale-95 disabled:opacity-60"
+                          className="inline-flex min-h-[30px] shrink-0 whitespace-nowrap items-center justify-center gap-1 rounded-full border border-[#fff0b8]/85 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] px-4 text-[11px] font-black text-[#261102] shadow-md active:scale-95 disabled:opacity-60"
                         >
                           {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'استلام'}
                         </button>
                       ) : (
-                        <span className="inline-flex min-h-[30px] items-center rounded-full border border-white/10 bg-white/5 px-3 text-[11px] font-bold text-purple-200/70">
+                        <span className="inline-flex min-h-[30px] shrink-0 whitespace-nowrap items-center rounded-full border border-white/10 bg-white/5 px-3 text-[11px] font-bold text-purple-200/70">
                           قيد التقدم
                         </span>
                       )}
@@ -427,10 +428,10 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="mt-2.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 text-[11px] font-extrabold">
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] font-extrabold tabular-nums">
                         <span
-                          className={`inline-flex items-center gap-1 tabular-nums ${
+                          className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap ${
                             ach.rewardCurrency === 'gems' ? 'text-teal-300' : 'text-amber-300'
                           }`}
                         >
@@ -442,10 +443,10 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
                           +{ach.rewardCoins.toLocaleString('en-US')}{' '}
                           {ach.rewardCurrency === 'gems' ? 'جوهرة' : 'ذهب'}
                         </span>
-                        <span className="text-fuchsia-300 tabular-nums">+{ach.rewardXp} XP</span>
+                        <span className="shrink-0 whitespace-nowrap text-fuchsia-300">+{ach.rewardXp} XP</span>
                       </div>
                       {ach.claimed || ach.maxReached ? (
-                        <span className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 text-[11px] font-black text-emerald-300">
+                        <span className="inline-flex min-h-[30px] shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 text-[11px] font-black text-emerald-300">
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
                           {ach.maxReached ? 'الحد الأقصى' : 'مكتمل'}
                         </span>
@@ -454,12 +455,12 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleClaimAchievement(ach)}
-                          className="inline-flex min-h-[30px] items-center justify-center gap-1 rounded-full border border-[#fff0b8]/85 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] px-4 text-[11px] font-black text-[#261102] shadow-md active:scale-95 disabled:opacity-60"
+                          className="inline-flex min-h-[30px] shrink-0 whitespace-nowrap items-center justify-center gap-1 rounded-full border border-[#fff0b8]/85 bg-gradient-to-b from-[#ffe58f] via-[#e8b342] to-[#be8116] px-4 text-[11px] font-black text-[#261102] shadow-md active:scale-95 disabled:opacity-60"
                         >
                           {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'استلام'}
                         </button>
                       ) : (
-                        <span className="inline-flex min-h-[30px] items-center rounded-full border border-white/10 bg-white/5 px-3 text-[11px] font-bold text-purple-200/70">
+                        <span className="inline-flex min-h-[30px] shrink-0 whitespace-nowrap items-center rounded-full border border-white/10 bg-white/5 px-3 text-[11px] font-bold text-purple-200/70">
                           {pct}%
                         </span>
                       )}

@@ -65,6 +65,7 @@ import {
 } from '../utils/chessLegalMoves';
 import { formatUserCoins } from '../utils/ownerPrivileges';
 import { Avatar } from './Avatar';
+import { GamePlayerAvatarCard } from './GamePlayerAvatarCard';
 import {
   DominoBoardLuxury,
   type DominoPlayerCardData,
@@ -1576,6 +1577,7 @@ export function GamePlayArenaOverlay({
     }
     setErrorMsg('');
     setRejectedDominoTileId(null);
+    setDominoNewlyDrawnTileId(null);
     // Always select the tapped tile first so the player explicitly chooses where to place it on the board
     gameSoundFx.playPieceSelect();
     setSelectedDominoTile((prev) => (prev?.id === tile.id ? null : tile));
@@ -2652,22 +2654,11 @@ export function GamePlayArenaOverlay({
   ) => {
     const isTurn = p.uid === game.currentTurnUid && game.status === 'playing';
     const isSelf = p.uid === currentUser.uid;
-    const isBot = p.uid.startsWith('bot_practice_');
-    const matchedProfile = isSelf
-      ? currentUser
-      : communityUsers.find((u) => u.uid === p.uid) ??
-        friends.find((f) => f.uid === p.uid);
-    const playerLevel = isBot ? 18 : matchedProfile?.level ?? 12;
-    const playerCoinsText = isBot
-      ? '8,450'
-      : matchedProfile
-        ? formatUserCoins(matchedProfile)
-        : '1,200';
     const pColor = p.color ?? 'red';
     const clrStyle = SNL_PLAYER_STYLES[pColor] ?? SNL_PLAYER_STYLES.red;
     const sqPos = snlSt.positions?.[p.uid] ?? 0;
-    const isOnlineFlag = isBot ? true : matchedProfile?.isOnline ?? true;
     const isForfeited = (game.forfeitedUids ?? []).includes(p.uid);
+    const isAuto = Boolean(isTurn && isTurnPlayerAuto);
 
     const handleCardClick = () => {
       if (!isSelf) {
@@ -2677,214 +2668,43 @@ export function GamePlayArenaOverlay({
       }
     };
 
-    if (variant === 'side') {
-      return (
-        <button
-          key={p.uid}
-          type="button"
-          onClick={handleCardClick}
-          data-testid={isSelf ? `game-player-self-${p.uid}` : `game-player-avatar-${p.uid}`}
-          aria-label={`ملف اللاعب ${p.displayName}`}
-          className={`pointer-events-auto relative flex w-[62px] flex-col items-center gap-1 rounded-2xl border px-1 py-2 text-center shadow-[0_8px_20px_rgba(4,2,14,0.78)] transition-all active:scale-95 ${
-            isTurn
-              ? 'border-amber-300 bg-gradient-to-b from-[#341668]/95 via-[#240e4a]/95 to-[#180834]/96 ring-2 ring-amber-400/55 shadow-[0_0_20px_rgba(251,191,36,0.45)]'
-              : 'border-amber-400/45 bg-gradient-to-b from-[#1e0c40]/92 via-[#180933]/94 to-[#120626]/95'
-          }`}
-        >
-          {isTurn && (
-            <span className="absolute -top-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-fuchsia-300/75 bg-[#2a1154] px-1.5 py-0.5 text-[8.5px] font-black text-fuchsia-100 shadow">
-              {!snakesAnimLocked && !isTurnPlayerAuto && snlSecondsLeft !== null
-                ? `${snlSecondsLeft}ث`
-                : 'دوره'}
-            </span>
-          )}
-          <div className="relative shrink-0">
-            <RoyalCrownSvg className="pointer-events-none absolute -top-2.5 left-1/2 z-20 h-3 w-5 -translate-x-1/2" />
-            <div
-              data-throw-target-uid={p.uid}
-              className={`relative rounded-full p-[2px] ${
-                isTurn
-                  ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600'
-                  : 'bg-gradient-to-b from-amber-300/80 via-amber-500/75 to-amber-700'
-              }`}
-            >
-              <div className="flex aspect-square items-center justify-center rounded-full bg-[#1a0a38] p-0.5">
-                <Avatar
-                  src={p.avatarUrl}
-                  name={p.displayName}
-                  size="xs"
-                  avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
-                />
-              </div>
-              <PinnedThrowBadge
-                pinned={pinnedThrowsByUid[p.uid] ?? null}
-                size="sm"
-                className="-left-2 top-1/2 -translate-y-1/2"
-              />
-            </div>
-            <span className="absolute -bottom-1 left-1/2 z-20 inline-flex min-w-[16px] -translate-x-1/2 items-center justify-center rounded border border-amber-200 bg-[#2d1058] px-0.5 font-mono-num text-[7.5px] font-black leading-tight text-amber-200">
-              {playerLevel}
-            </span>
-          </div>
-          <span className="mt-0.5 w-full truncate text-[9.5px] font-black leading-tight text-white">
-            {p.displayName.split(' ')[0]}
-          </span>
-          <div className="flex items-center justify-center gap-0.5">
+    return (
+      <GamePlayerAvatarCard
+        key={p.uid}
+        uid={p.uid}
+        displayName={p.displayName}
+        avatarUrl={p.avatarUrl}
+        avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
+        isSelf={isSelf}
+        isTurn={isTurn}
+        turnProgress={isTurn ? (snakesAnimLocked || isTurnPlayerAuto ? 1 : snlTimerProgress) : 1}
+        isAuto={isAuto}
+        isForfeited={isForfeited}
+        size={variant === 'side' ? 'sm' : 'md'}
+        onClick={handleCardClick}
+        className="pointer-events-auto"
+        nameMaxWidthClass={variant === 'side' ? 'max-w-[64px]' : 'max-w-[78px]'}
+        avatarOverlay={
+          <PinnedThrowBadge
+            pinned={pinnedThrowsByUid[p.uid] ?? null}
+            size="sm"
+            className="-left-2.5 top-1/2 -translate-y-1/2"
+          />
+        }
+        belowContent={
+          <span
+            title={`لون الحجر: ${clrStyle.label}`}
+            className="pointer-events-none -mt-0.5 inline-flex items-center gap-0.5 rounded-full border border-white/15 bg-[#120729]/88 px-1.5 py-[1px] font-mono-num text-[8.5px] font-extrabold leading-none text-amber-100/90 shadow"
+          >
             <RoyalPawnBadgeSvg
               colorHex={clrStyle.hex}
               darkHex={clrStyle.hexDark}
               className="h-2.5 w-2.5 shrink-0"
             />
-            <span className="rounded-full border border-sky-400/35 bg-[#1b2266]/90 px-1 py-0.5 font-mono-num text-[8px] font-extrabold leading-none text-sky-200">
-              {isForfeited ? 'انسحب' : sqPos > 0 ? `خ${sqPos}` : 'بداية'}
-            </span>
-          </div>
-        </button>
-      );
-    }
-
-    return (
-      <button
-        key={p.uid}
-        type="button"
-        onClick={handleCardClick}
-        data-testid={isSelf ? `game-player-self-${p.uid}` : `game-player-avatar-${p.uid}`}
-        aria-label={`ملف اللاعب ${p.displayName}`}
-        className="pointer-events-auto group relative flex w-full min-w-0 items-center text-right transition-transform active:scale-[0.985]"
-      >
-        {/* Floating "دورك الآن" / Active Turn Tab */}
-        {isTurn && (
-          <div
-            className={`absolute -top-3.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-black shadow-lg ${
-              isSelf
-                ? 'border-amber-200 bg-gradient-to-r from-[#3a166e] via-[#532098] to-[#3a166e] text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.6)]'
-                : 'border-fuchsia-300/75 bg-[#2a1154] text-fuchsia-100 shadow-[0_0_12px_rgba(192,132,252,0.45)]'
-            }`}
-          >
-            <Dices className="h-3 w-3 text-amber-300" aria-hidden="true" />
-            <span>{isSelf ? 'دورك الآن' : `دور ${p.displayName}`}</span>
-            {!snakesAnimLocked && !isTurnPlayerAuto && snlSecondsLeft !== null && (
-              <span
-                className={`font-mono-num text-[9.5px] ${
-                  snlSecondsLeft <= 4 ? 'text-rose-300' : 'text-emerald-300'
-                }`}
-              >
-                · {snlSecondsLeft}ث
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Ornate Crowned + Laurel Avatar Medallion + Level Shield */}
-        <div className="relative z-10 flex shrink-0 items-center justify-center">
-          <RoyalCrownSvg className="pointer-events-none absolute -top-3 left-1/2 z-20 h-3.5 w-6 -translate-x-1/2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.7)]" />
-          <svg
-            viewBox="0 0 64 56"
-            className="pointer-events-none absolute -inset-1 z-10 h-[calc(100%+8px)] w-[calc(100%+8px)]"
-            aria-hidden="true"
-          >
-            <path
-              d="M14 44 C7 36, 6 24, 11 16 M11 40 C6 33, 6 23, 9 19"
-              fill="none"
-              stroke="#fbbf24"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-            />
-            <path
-              d="M50 44 C57 36, 58 24, 53 16 M53 40 C58 33, 58 23, 55 19"
-              fill="none"
-              stroke="#fbbf24"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-            />
-          </svg>
-          <div
-            data-throw-target-uid={p.uid}
-            className={`relative rounded-full p-[2.5px] shadow-md ${
-              isTurn
-                ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 shadow-[0_0_16px_rgba(251,191,36,0.7)]'
-                : 'bg-gradient-to-b from-amber-300/85 via-amber-500/80 to-amber-700'
-            }`}
-          >
-            <div className="flex aspect-square items-center justify-center rounded-full bg-[#1a0a38] p-0.5">
-              <Avatar
-                src={p.avatarUrl}
-                name={p.displayName}
-                size="sm"
-                avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
-              />
-            </div>
-            <PinnedThrowBadge
-              pinned={pinnedThrowsByUid[p.uid] ?? null}
-              size="sm"
-              className="-left-2.5 top-1/2 -translate-y-1/2"
-            />
-          </div>
-          <span
-            className="absolute -bottom-1.5 left-1/2 z-20 inline-flex min-w-[20px] -translate-x-1/2 items-center justify-center rounded-b-md rounded-t-sm border border-amber-200 bg-gradient-to-b from-[#3b1575] to-[#1d083d] px-1 font-mono-num text-[9px] font-black leading-tight text-amber-200 shadow"
-          >
-            {playerLevel}
+            <span>{isForfeited ? 'انسحب' : sqPos > 0 ? `خ${sqPos}` : 'بداية'}</span>
           </span>
-        </div>
-
-        {/* Slim Horizontal Royal Purple-Gold Player Bar */}
-        <div
-          className={`-ms-4 flex min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-e-2xl rounded-s-lg border ps-5 pe-2 py-1.5 transition-all ${
-            isTurn
-              ? 'border-amber-300 bg-gradient-to-r from-[#281054]/96 via-[#35156d]/96 to-[#210c46]/96 ring-2 ring-amber-400/55 shadow-[inset_0_1px_0_rgba(254,240,138,0.28),0_0_24px_rgba(251,191,36,0.52),0_0_32px_rgba(168,85,247,0.4)]'
-              : 'border-amber-400/45 bg-gradient-to-r from-[#1a0b38]/95 via-[#230e48]/95 to-[#15082d]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_6px_16px_rgba(5,2,14,0.72)]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1 min-w-0">
-            <div className="flex items-center gap-1 min-w-0">
-              <span className="truncate text-[11px] sm:text-xs font-black text-white">
-                {p.displayName}
-              </span>
-              <VerifiedRosetteSvg className="h-3.5 w-3.5 shrink-0" />
-            </div>
-
-            <span
-              title={`لون الحجر: ${clrStyle.label}`}
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-white/15 bg-black/35 px-1.5 py-0.5 text-[9px] font-extrabold text-white"
-            >
-              <RoyalPawnBadgeSvg
-                colorHex={clrStyle.hex}
-                darkHex={clrStyle.hexDark}
-                className="h-3 w-3 shrink-0"
-              />
-              <span className="hidden sm:inline">{clrStyle.label}</span>
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-1.5 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="inline-flex items-center gap-0.5 font-mono-num text-[10px] font-black text-amber-300">
-                <Coins className="h-3 w-3 shrink-0 text-amber-400" aria-hidden="true" />
-                <span className="truncate">{playerCoinsText}</span>
-              </span>
-
-              <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-400/35 bg-[#1b2266]/90 px-1.5 py-0.5 font-mono-num text-[9px] font-extrabold text-sky-200">
-                {isForfeited ? 'منسحب' : sqPos > 0 ? `خ ${sqPos}` : 'البداية'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isOnlineFlag
-                    ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
-                    : 'bg-slate-500'
-                }`}
-              />
-              {isBot ? (
-                <Bot className="h-3 w-3 text-emerald-300" aria-hidden="true" />
-              ) : (
-                <Wifi className="h-3 w-3 text-slate-200/85" aria-hidden="true" />
-              )}
-            </div>
-          </div>
-        </div>
-      </button>
+        }
+      />
     );
   };
 
@@ -2935,6 +2755,12 @@ export function GamePlayArenaOverlay({
                 avatarFrame: isSelf
                   ? currentUser.equippedAvatarFrame
                   : matchedProfile?.equippedAvatarFrame ?? p.avatarFrame,
+                dominoBoardCover: isSelf
+                  ? currentUser.equippedDominoBoard
+                  : p.dominoBoardCover ?? matchedProfile?.equippedDominoBoard,
+                dominoTileBack: isSelf
+                  ? currentUser.equippedDominoBack
+                  : p.dominoTileBack ?? matchedProfile?.equippedDominoBack,
                 bio: isSelf ? currentUser.bio : p.bio ?? matchedProfile?.bio,
               },
               level: isBot ? 18 : matchedProfile?.level ?? 12,
@@ -3056,6 +2882,11 @@ export function GamePlayArenaOverlay({
               roundNumber={activeRoundNumber}
               targetScore={activeTargetPoints}
               scoreText={scoreSummaryText}
+              boardCoverId={
+                amInGame
+                  ? currentUser.equippedDominoBoard
+                  : orderedPlayers[0]?.dominoBoardCover
+              }
               isMyTurn={isMyTurn && !isRoundSummary}
               turnProgress={dominoTurnProgress}
               hand={handTiles}
@@ -3746,7 +3577,7 @@ export function GamePlayArenaOverlay({
                     snlIsOneVsOne ? 'justify-start' : 'justify-center'
                   }`}
                 >
-                  <div dir="rtl" className="w-[196px] max-w-[66%] sm:w-[220px]">
+                  <div dir="rtl" className="w-fit">
                     {renderSnlPlayerCard(snlSeats.self, 'full')}
                   </div>
                 </div>

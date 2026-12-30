@@ -1856,7 +1856,7 @@ async function startServer(): Promise<void> {
   app.post('/api/cosmetics/equip', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const { category, itemId } = (req.body || {}) as {
-      category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner';
+      category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back';
       itemId: string;
     };
     const result = sawtnaStore.equipCosmetic(uid, category, String(itemId || ''));

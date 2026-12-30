@@ -19,6 +19,13 @@ export function getXpForUserLevel(level: number): number {
   return Math.round(420 * Math.pow(clamped - 1, 2.38));
 }
 
+export const MAX_USER_XP = getXpForUserLevel(MAX_USER_LEVEL);
+
+export function clampUserXp(rawXp: number): number {
+  if (!Number.isFinite(rawXp) || rawXp <= 0) return 0;
+  return Math.min(MAX_USER_XP, Math.max(0, Math.floor(rawXp)));
+}
+
 export function resolveUserRank(level: number): { title: string; badgeColor: string } {
   if (level >= 100) return { title: 'أسطورة الخلود', badgeColor: '#FEF08A' };
   if (level >= 90) return { title: 'تاج صَوتنا الأسمى', badgeColor: '#FDE68A' };
@@ -36,7 +43,7 @@ export function resolveUserRank(level: number): { title: string; badgeColor: str
 }
 
 export function calculateUserLevelFromXp(rawXp: number): UserLevelProgress {
-  const xp = Math.max(0, Math.floor(Number.isFinite(rawXp) ? rawXp : 0));
+  const xp = clampUserXp(rawXp);
   let level = MIN_USER_LEVEL;
   for (let l = MIN_USER_LEVEL + 1; l <= MAX_USER_LEVEL; l++) {
     if (xp >= getXpForUserLevel(l)) {

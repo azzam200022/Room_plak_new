@@ -115,7 +115,7 @@ import {
   getRoomLevelDef,
   getRoomSeatLimitError,
 } from '../src/utils/roomLevels.ts';
-import { MAX_USER_LEVEL, calculateUserLevelFromXp, getXpForUserLevel } from '../src/utils/userLevels.ts';
+import { MAX_USER_LEVEL, calculateUserLevelFromXp, clampUserXp, getXpForUserLevel } from '../src/utils/userLevels.ts';
 import {
   ACHIEVEMENTS_CATALOG,
   DAILY_TASKS_CATALOG,
@@ -588,6 +588,8 @@ class SawtnaStore {
       u.level = Math.min(MAX_USER_LEVEL, Math.max(1, Math.floor(Number(u.level) || 1)));
       if (typeof u.userXp !== 'number' || !Number.isFinite(u.userXp)) {
         u.userXp = getXpForUserLevel(u.level);
+      } else {
+        u.userXp = clampUserXp(u.userXp);
       }
       u.gems = Math.max(0, Math.floor(Number(u.gems) || 0));
     }
@@ -1049,8 +1051,9 @@ class SawtnaStore {
     user.level = clampedLevel;
     const normalizedXp =
       typeof user.userXp === 'number' && Number.isFinite(user.userXp)
-        ? Math.max(0, user.userXp)
+        ? clampUserXp(user.userXp)
         : getXpForUserLevel(clampedLevel);
+    user.userXp = normalizedXp;
     if (!isOwner) {
       return {
         ...user,
@@ -1167,6 +1170,8 @@ class SawtnaStore {
           avatarFrame: live ? resolveEffectiveAvatarFrame(live, now) : p.avatarFrame,
           tempAvatarFrameId: hasActiveTemp ? live!.tempAvatarFrameId : undefined,
           tempAvatarFrameExpiresAt: hasActiveTemp ? live!.tempAvatarFrameExpiresAt : undefined,
+          dominoBoardCover: live ? live.equippedDominoBoard : p.dominoBoardCover,
+          dominoTileBack: live ? live.equippedDominoBack : p.dominoTileBack,
           bio: live ? live.bio : p.bio,
         };
       }),
@@ -1632,9 +1637,9 @@ class SawtnaStore {
     }
     const baseXp =
       typeof user.userXp === 'number' && Number.isFinite(user.userXp)
-        ? Math.max(0, user.userXp)
+        ? clampUserXp(user.userXp)
         : getXpForUserLevel(clampedCurrent);
-    const nextXp = Math.max(0, Math.floor(baseXp + Math.floor(deltaXp)));
+    const nextXp = clampUserXp(baseXp + Math.floor(deltaXp));
     const info = calculateUserLevelFromXp(nextXp);
     user.userXp = nextXp;
     // Never retroactively drop an existing user's level, and never exceed MAX_USER_LEVEL (100) even for admin
@@ -1670,8 +1675,9 @@ class SawtnaStore {
     user.level = clampedCurrentLevel;
     const effectiveXp =
       typeof user.userXp === 'number' && Number.isFinite(user.userXp)
-        ? Math.max(0, user.userXp)
+        ? clampUserXp(user.userXp)
         : getXpForUserLevel(clampedCurrentLevel);
+    user.userXp = effectiveXp;
     const levelInfo = calculateUserLevelFromXp(effectiveXp);
     const displayLevel = Math.min(MAX_USER_LEVEL, Math.max(clampedCurrentLevel, levelInfo.level));
 
@@ -3816,7 +3822,7 @@ class SawtnaStore {
     }
     const deductedAmount = isUnlimitedSender ? 0 : totalCost;
     sender.totalGiftsSent += totalCost;
-    this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
+    this.awardUserXp(sender.uid, Math.min(50000, Math.max(1, Math.round(totalCost * 0.35))));
     this.recordUserActivity(sender.uid, 'gift_sent', 1);
     if (room) room.giftCoinsTotal += totalCost;
 
@@ -4094,7 +4100,7 @@ class SawtnaStore {
     const deductedAmount = isUnlimitedSender ? 0 : totalCost;
     const currencyUnit = giftCurrency === 'gems' ? 'جوهرة' : 'ذهب';
     sender.totalGiftsSent += totalCost;
-    this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
+    this.awardUserXp(sender.uid, Math.min(50000, Math.max(1, Math.round(totalCost * 0.35))));
     this.recordUserActivity(sender.uid, 'gift_sent', 1);
     if (room) {
       room.giftCoinsTotal += totalCost;
@@ -4613,6 +4619,8 @@ class SawtnaStore {
     else if (item.category === 'chat_frame') user.equippedChatFrame = item.id;
     else if (item.category === 'chat_wallpaper') user.equippedChatWallpaper = item.id;
     else if (item.category === 'entry_banner') user.equippedEntryBanner = item.id;
+    else if (item.category === 'domino_board') user.equippedDominoBoard = item.id;
+    else if (item.category === 'domino_back') user.equippedDominoBack = item.id;
 
     this.persistNow();
     return {
@@ -4627,7 +4635,7 @@ class SawtnaStore {
 
   equipCosmetic(
     uid: string,
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
     itemId: string
   ): { ok: boolean; user?: UserProfile; error?: string } {
     const user = this.data.users[uid];
@@ -4667,6 +4675,8 @@ class SawtnaStore {
     else if (category === 'chat_frame') user.equippedChatFrame = cleanId || undefined;
     else if (category === 'chat_wallpaper') user.equippedChatWallpaper = cleanId || undefined;
     else if (category === 'entry_banner') user.equippedEntryBanner = cleanId || undefined;
+    else if (category === 'domino_board') user.equippedDominoBoard = cleanId || undefined;
+    else if (category === 'domino_back') user.equippedDominoBack = cleanId || undefined;
 
     this.persistNow();
     return { ok: true, user: this.decorateUser(user) };
@@ -6316,6 +6326,8 @@ class SawtnaStore {
       'chat_wallpaper',
       'entry_banner',
       'sticker_pack',
+      'domino_board',
+      'domino_back',
     ]);
     if (!validCategories.has(payload.category)) {
       return { ok: false, error: 'فئة المنتج غير صالحة.' };
@@ -8784,7 +8796,7 @@ class SawtnaStore {
       }
     }
     sender.totalGiftsSent = (Number(sender.totalGiftsSent) || 0) + totalCost;
-    this.awardUserXp(sender.uid, Math.max(1, Math.round(totalCost * 0.35)));
+    this.awardUserXp(sender.uid, Math.min(50000, Math.max(1, Math.round(totalCost * 0.35))));
     this.recordUserActivity(sender.uid, 'gift_sent', 1);
     if (giftCurrency === 'gems') {
       recipient.gems = Math.max(0, Math.floor((Number(recipient.gems) || 0) + recipientShare));

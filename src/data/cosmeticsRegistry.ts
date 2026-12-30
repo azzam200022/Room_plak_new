@@ -623,6 +623,113 @@ export const ENTRY_BANNERS_CATALOG: CosmeticItem[] = [
   },
 ];
 
+export const DOMINO_BOARDS_CATALOG: CosmeticItem[] = [
+  {
+    id: 'domino_board_royal_emerald',
+    category: 'domino_board',
+    name: 'طاولة الزمرد الملكي',
+    description: 'مخمل أخضر زمردي فاخر بزوايا ذهبية مصقولة · متناسق مع ظهر الزمرد',
+    price: 2400,
+    accentHex: '#10B981',
+    imageUrl: '/src/assets/images/domino_board_royal_emerald_1798667066359.jpg',
+    wallpaperCss:
+      'radial-gradient(circle at 50% 45%, #0f6b47 0%, #073f29 58%, #042116 100%)',
+  },
+  {
+    id: 'domino_board_velvet_sapphire',
+    category: 'domino_board',
+    name: 'طاولة الياقوت الأزرق',
+    description: 'مخمل كحلي ملكي بإضاءة وسطية دافئة · متناسق مع ظهر النجم الأزرق',
+    price: 2800,
+    accentHex: '#38BDF8',
+    imageUrl: '/src/assets/images/domino_board_velvet_sapphire_1798667068093.jpg',
+    wallpaperCss:
+      'radial-gradient(circle at 50% 45%, #163b78 0%, #0b2048 58%, #050f24 100%)',
+  },
+  {
+    id: 'domino_board_imperial_mahogany',
+    category: 'domino_board',
+    name: 'طاولة الأوبسيديان والماهوجني',
+    description: 'رخام داكن وخشب ماهوجني مطعّم بالذهب · مظهر كلاسيكي مهيب',
+    price: 3600,
+    accentHex: '#F5C451',
+    imageUrl: '/src/assets/images/domino_board_imperial_mahogany_1798667067402.jpg',
+    wallpaperCss:
+      'radial-gradient(circle at 50% 45%, #4a2a1d 0%, #26140e 58%, #120805 100%)',
+  },
+  {
+    id: 'domino_board_royal_amethyst',
+    category: 'domino_board',
+    name: 'طاولة المخمل البنفسجي الذهبي',
+    description: 'بنفسجي ملكي عميق مع هالة ذهبية ناعمة · متناسق مع ظهر الذهب الملكي',
+    price: 1800,
+    accentHex: '#C084FC',
+    wallpaperCss:
+      'radial-gradient(circle at 50% 42%, #6333b5 0%, #311564 56%, #14062d 100%)',
+  },
+  {
+    id: 'domino_board_crimson_velvet',
+    category: 'domino_board',
+    name: 'طاولة المخمل القرمزي',
+    description: 'أحمر مخملي دافئ يبرز قطع الدومينو العاجية بأعلى وضوح',
+    price: 2000,
+    accentHex: '#F43F5E',
+    wallpaperCss:
+      'radial-gradient(circle at 50% 44%, #7a1830 0%, #440b1b 58%, #1d040c 100%)',
+  },
+];
+
+export const DOMINO_BACKS_CATALOG: CosmeticItem[] = [
+  {
+    id: 'domino_back_royal_gold',
+    category: 'domino_back',
+    name: 'ظهر الزخرفة الملكية الذهبية',
+    description: 'نقش أرابيسك ذهبي فاخر على مينا بنفسجي يظهر لمنافسيك',
+    price: 1600,
+    accentHex: '#F5C451',
+    imageUrl: '/src/assets/images/domino_back_royal_gold_1798667067517.jpg',
+    ringCss: 'linear-gradient(160deg, #5c279e 0%, #2e1058 56%, #170631 100%)',
+  },
+  {
+    id: 'domino_back_emerald_crown',
+    category: 'domino_back',
+    name: 'ظهر شمس الزمرد الملكي',
+    description: 'أخضر زمردي لامع بشعار شمس ذهبية · يبرز في يد المنافسين',
+    price: 1900,
+    accentHex: '#10B981',
+    imageUrl: '/src/assets/images/domino_back_emerald_crown_1798667068256.jpg',
+    ringCss: 'linear-gradient(160deg, #0d6a49 0%, #063d29 56%, #031e14 100%)',
+  },
+  {
+    id: 'domino_back_sapphire_imperial',
+    category: 'domino_back',
+    name: 'ظهر بوصلة الياقوت الأزرق',
+    description: 'أزرق ياقوتي ملكي بخطوط آرت ديكو ذهبية فاخرة',
+    price: 2200,
+    accentHex: '#38BDF8',
+    imageUrl: '/src/assets/images/domino_back_sapphire_imperial_1798667069295.jpg',
+    ringCss: 'linear-gradient(160deg, #173a75 0%, #0b1f46 56%, #040d21 100%)',
+  },
+  {
+    id: 'domino_back_sultan_gold',
+    category: 'domino_back',
+    name: 'ظهر سبائك الذهب المصقول',
+    description: 'درع ذهبي معدني لامع بحفر هندسي ناعم للمحترفين',
+    price: 2500,
+    accentHex: '#FBBF24',
+    ringCss: 'linear-gradient(160deg, #e7bc55 0%, #a57116 55%, #5c3a06 100%)',
+  },
+  {
+    id: 'domino_back_ruby_silk',
+    category: 'domino_back',
+    name: 'ظهر الياقوت القرمزي',
+    description: 'قرمزي ملكي مع إطار ذهبي متوهج متناسق مع الطاولة القرمزية',
+    price: 1500,
+    accentHex: '#FB7185',
+    ringCss: 'linear-gradient(160deg, #881a38 0%, #4e0c20 55%, #24040e 100%)',
+  },
+];
+
 export const ALL_COSMETICS_CATALOG: CosmeticItem[] = [
   ...AVATAR_FRAMES_CATALOG,
   ...VERIFY_BADGES_CATALOG,
@@ -630,6 +737,8 @@ export const ALL_COSMETICS_CATALOG: CosmeticItem[] = [
   ...CHAT_WALLPAPERS_CATALOG,
   ...ENTRY_BANNERS_CATALOG,
   ...STICKER_PACKS_CATALOG,
+  ...DOMINO_BOARDS_CATALOG,
+  ...DOMINO_BACKS_CATALOG,
 ];
 
 let liveCosmeticsCatalog: CosmeticItem[] = ALL_COSMETICS_CATALOG;

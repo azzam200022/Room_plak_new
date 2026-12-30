@@ -107,7 +107,7 @@ interface ProfileViewProps {
   onUserUpdated?: (user: UserProfile) => void;
   storeCosmetics?: CosmeticItem[];
   onEquipCosmetic?: (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
     itemId: string
   ) => Promise<{ ok: boolean; error?: string }>;
   onUpdateFriendPrivacy?: (patch: {
@@ -1148,11 +1148,12 @@ export function ProfileView({
         <div className="space-y-3">
           {/* Card: تقدم المستوى الشخصي */}
           {(() => {
-            const effXp =
+            const rawXp =
               typeof currentUser.userXp === 'number' && Number.isFinite(currentUser.userXp)
                 ? currentUser.userXp
                 : getXpForUserLevel(Math.max(1, currentUser.level || 1));
-            const lvl = calculateUserLevelFromXp(effXp);
+            const lvl = calculateUserLevelFromXp(rawXp);
+            const effXp = lvl.xp;
             const displayLvl = Math.max(currentUser.level || 1, lvl.level);
             return (
               <section className="rounded-[24px] border border-[#f2ca68]/35 bg-[linear-gradient(155deg,rgba(64,22,108,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82)]">

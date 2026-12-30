@@ -33,6 +33,7 @@ import {
 import type { GameChatMessage, PinnedThrowState, RoomGameState, RoomSeat, UserProfile } from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay, isEmojiOnlyReaction } from './CosmeticVisuals';
+import { GamePlayerAvatarCard } from './GamePlayerAvatarCard';
 import {
   arrangePlayersAroundUnoTable,
   canPlayCardInTurn,
@@ -525,160 +526,80 @@ function OpponentPortrait({
   pinnedThrow?: PinnedThrowState | null;
   onSelect?: () => void;
 }) {
-  const showActiveGlow = isSpeaking || (isActiveTurn && !isForfeited);
-  const equippedFrame = findCosmeticItem(player.avatarFrame);
-  const hasCustomFrame = Boolean(equippedFrame && equippedFrame.category === 'avatar_frame');
-  const isBot =
-    player.uid.startsWith('bot') ||
-    player.displayName.includes('بوت') ||
-    player.displayName.includes('تجريبي');
+  const cardOverlay = (
+    <>
+      <PinnedThrowBadge
+        pinned={pinnedThrow}
+        size="sm"
+        className="-left-2.5 top-1/2 -translate-y-1/2"
+      />
 
-  return (
-    <button
-      type="button"
-      data-testid={testId}
-      onClick={onSelect}
-      aria-label={`${player.displayName} — ${cardCount} بطاقات`}
-      className={[
-        'group relative flex w-full max-w-[106px] flex-col items-center transition-transform duration-200 focus-visible:outline-2 focus-visible:outline-amber-300',
-        isForfeited ? 'opacity-50' : 'opacity-100',
-        onSelect ? 'cursor-pointer active:scale-95' : 'cursor-default',
-      ].join(' ')}
-    >
-      {/* إطار الأفاتار المتوّج بقياس 68px × 68px */}
-      <div
-        className="relative h-[68px] w-[68px] shrink-0"
-        data-throw-target-uid={player.uid}
-      >
-        {showActiveGlow && (
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute left-1/2 top-[54%] h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-md ${
-              isSpeaking
-                ? 'bg-emerald-400/65 animate-pulse'
-                : timerSeconds <= 4
-                  ? 'bg-rose-500/60 animate-pulse'
-                  : 'bg-amber-400/65'
-            }`}
-          />
-        )}
-
-        {/* حلقة تقدم مؤقت الدور عند دور الخصم */}
-        {isActiveTurn && !isForfeited && (
-          <span
-            aria-hidden="true"
-            style={{
-              background: `conic-gradient(${
-                timerSeconds <= 4 ? '#FB7185' : '#FFE28A'
-              } ${Math.round(Math.max(0, Math.min(1, timerProgress)) * 360)}deg, rgba(255,255,255,0.16) 0deg)`,
-            }}
-            className="pointer-events-none absolute left-1/2 top-[54%] h-[58px] w-[58px] -translate-x-1/2 -translate-y-1/2 rounded-full"
-          />
-        )}
-
-        {/* الصورة الرمزية الدائرية 50px × 50px تملأ الإطار تماماً */}
-        <div
-          className={`absolute left-1/2 top-[54%] flex aspect-square h-[50px] w-[50px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full bg-[#1a0d36] ${
-            hasCustomFrame && equippedFrame!.ringCss ? 'p-[2px]' : ''
-          }`}
-          style={
-            hasCustomFrame && equippedFrame!.ringCss
-              ? { background: equippedFrame!.ringCss, boxShadow: equippedFrame!.glowCss }
-              : undefined
-          }
-        >
-          <div className="h-full w-full overflow-hidden rounded-full">
-            <FrameAvatarFill src={player.avatarUrl || ''} name={player.displayName} />
-          </div>
-        </div>
-
-        {hasCustomFrame &&
-        (equippedFrame!.frameImageUrl ||
-          equippedFrame!.frameVideoUrl ||
-          equippedFrame!.frameAnimation) ? (
-          <div className="pointer-events-none absolute left-1/2 top-[54%] z-10 h-[50px] w-[50px] -translate-x-1/2 -translate-y-1/2">
-            <AnimatedAvatarFrameOverlay
-              frameItem={equippedFrame}
-              sizePercent={136}
-              centerClass="left-1/2 top-1/2"
-              zIndexClass="z-10"
-            />
-          </div>
-        ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
-          <img
-            src={UNO_UI_V3_ASSETS.frameCrown}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            draggable={false}
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
-          />
-        )}
-        <PinnedThrowBadge
-          pinned={pinnedThrow}
-          size="sm"
-          className="-left-2.5 top-[54%] -translate-y-1/2"
+      {/* درع عدد البطاقات (أعلى يمين) */}
+      <div className="pointer-events-none absolute -right-2 -top-1 z-30 flex h-[24px] w-[22px] items-center justify-center">
+        <img
+          src={UNO_UI_V3_ASSETS.badgeShield}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-contain drop-shadow-md"
         />
-
-        {/* درع عدد البطاقات (أعلى يمين) */}
-        <div className="pointer-events-none absolute -right-2 top-0.5 z-20 flex h-[28px] w-[25px] items-center justify-center">
-          <img
-            src={UNO_UI_V3_ASSETS.badgeShield}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className="h-full w-full object-contain drop-shadow-md"
-          />
-          <span className="font-mono-num absolute inset-0 flex items-center justify-center pb-0.5 text-[10.5px] font-black text-white drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)]">
-            {cardCount}
-          </span>
-        </div>
-
-        {/* مؤشر المايك (أسفل يمين) */}
-        <span
-          aria-label={isSpeaking ? 'يتحدث الآن' : isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
-          className="pointer-events-none absolute -bottom-1 right-0 z-20 flex h-[22px] w-[22px] items-center justify-center rounded-full"
-        >
-          <img
-            src={isSpeaking || !isMuted ? UNO_UI_V3_ASSETS.micOn : UNO_UI_V3_ASSETS.micOff}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className={`h-full w-full object-contain drop-shadow-md ${
-              isSpeaking ? 'scale-110 transition-transform' : ''
-            }`}
-          />
+        <span className="font-mono-num absolute inset-0 flex items-center justify-center pb-0.5 text-[9.5px] font-black text-white drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)]">
+          {cardCount}
         </span>
-
-        {/* شارة أونو */}
-        {unoCalled && (
-          <span className="pointer-events-none absolute -left-2 -top-0.5 z-20 rounded-full border border-amber-200 bg-gradient-to-l from-rose-600 to-amber-500 px-1.5 py-0.5 text-[8.5px] font-black text-white shadow-lg">
-            أونو!
-          </span>
-        )}
       </div>
 
-      {/* مروحة البطاقات الكلاسيكية خلف الاسم */}
-      <OpponentMiniFan count={cardCount} />
-
-      {/* شارة الاسم الملكية بحد ذهبي أسفل مروحة الأوراق */}
+      {/* مؤشر المايك (أسفل يمين) */}
       <span
-        dir="rtl"
-        className="relative z-20 -mt-2 flex h-[22px] w-full max-w-[96px] items-center justify-center gap-1 rounded-full border border-[#E7B74A]/85 bg-[#120624]/95 px-2 text-[9.5px] font-extrabold text-white shadow-[0_4px_10px_rgba(0,0,0,0.75)]"
+        aria-label={isSpeaking ? 'يتحدث الآن' : isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
+        className="pointer-events-none absolute -bottom-1 -right-0.5 z-30 flex h-[19px] w-[19px] items-center justify-center rounded-full"
       >
-        <span className="truncate">{player.displayName}</span>
-        {isBot ? (
-          <span aria-hidden="true" className="shrink-0 text-[9px] text-amber-300">
-            {slotIndex === 0 ? '🤖' : slotIndex === 1 ? '🎯' : '👑'}
-          </span>
-        ) : (
-          <Crown className="h-2.5 w-2.5 shrink-0 text-amber-300" aria-hidden="true" />
-        )}
+        <img
+          src={isSpeaking || !isMuted ? UNO_UI_V3_ASSETS.micOn : UNO_UI_V3_ASSETS.micOff}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className={`h-full w-full object-contain drop-shadow-md ${
+            isSpeaking ? 'scale-110 transition-transform' : ''
+          }`}
+        />
       </span>
-      {isForfeited && (
-        <span className="mt-0.5 text-[8.5px] font-bold text-rose-300">منسحب</span>
+
+      {/* شارة أونو */}
+      {unoCalled && (
+        <span className="pointer-events-none absolute -left-2 -top-1 z-30 rounded-full border border-amber-200 bg-gradient-to-l from-rose-600 to-amber-500 px-1.5 py-0.5 text-[8px] font-black text-white shadow-lg">
+          أونو!
+        </span>
       )}
-    </button>
+    </>
+  );
+
+  return (
+    <GamePlayerAvatarCard
+      uid={player.uid}
+      displayName={player.displayName}
+      avatarUrl={player.avatarUrl}
+      avatarFrameId={player.avatarFrame}
+      isTurn={isActiveTurn}
+      turnProgress={isActiveTurn ? timerProgress : 1}
+      isForfeited={isForfeited}
+      isSpeaking={isSpeaking}
+      size="sm"
+      testId={testId}
+      ariaLabel={`${player.displayName} — ${cardCount} بطاقات`}
+      onClick={onSelect}
+      avatarOverlay={cardOverlay}
+      nameMaxWidthClass="max-w-[78px]"
+      belowContent={
+        <div className="flex flex-col items-center">
+          <div className="-mt-1 scale-[0.82] origin-top">
+            <OpponentMiniFan count={cardCount} />
+          </div>
+          {isForfeited && (
+            <span className="-mt-2 text-[8.5px] font-bold text-rose-300">منسحب</span>
+          )}
+        </div>
+      }
+    />
   );
 }
 
@@ -712,131 +633,51 @@ function SelfCrownPortrait({
 }) {
   const name = player?.displayName || 'أنت';
   const resolvedFrameId = strictFrame ? avatarFrameId : avatarFrameId || player?.avatarFrame;
-  const equippedFrame = findCosmeticItem(resolvedFrameId);
-  const hasCustomFrame = Boolean(equippedFrame && equippedFrame.category === 'avatar_frame');
-
-  const content = (
-    <>
-      <div
-        className="relative h-[84px] w-[78px]"
-        data-throw-target-uid={player?.uid}
-      >
-        {(isSpeaking || isActiveTurn) && (
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute left-1/2 top-[56%] h-[64px] w-[64px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-md ${
-              isSpeaking
-                ? 'bg-emerald-400/65 animate-pulse'
-                : timerSeconds <= 4
-                  ? 'bg-rose-500/60 animate-pulse'
-                  : 'bg-amber-400/60'
-            }`}
-          />
-        )}
-
-        {isActiveTurn && (
-          <span
-            aria-hidden="true"
-            style={{
-              background: `conic-gradient(${
-                timerSeconds <= 4 ? '#FB7185' : '#FFE28A'
-              } ${Math.round(Math.max(0, Math.min(1, timerProgress)) * 360)}deg, rgba(255,255,255,0.16) 0deg)`,
-            }}
-            className="pointer-events-none absolute left-1/2 top-[56%] h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 rounded-full"
-          />
-        )}
-
-        {/* قلب الأفاتار الدائري 56px × 56px */}
-        <div
-          className={`absolute left-1/2 top-[56%] flex aspect-square h-[56px] w-[56px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full bg-[#1a0d36] ${
-            hasCustomFrame && equippedFrame!.ringCss ? 'p-[2.5px]' : ''
-          }`}
-          style={
-            hasCustomFrame && equippedFrame!.ringCss
-              ? { background: equippedFrame!.ringCss, boxShadow: equippedFrame!.glowCss }
-              : undefined
-          }
-        >
-          <div className="h-full w-full overflow-hidden rounded-full">
-            <FrameAvatarFill src={player?.avatarUrl || ''} name={name} />
-          </div>
-        </div>
-
-        {hasCustomFrame &&
-        (equippedFrame!.frameImageUrl ||
-          equippedFrame!.frameVideoUrl ||
-          equippedFrame!.frameAnimation) ? (
-          <div className="pointer-events-none absolute left-1/2 top-[56%] z-10 h-[56px] w-[56px] -translate-x-1/2 -translate-y-1/2">
-            <AnimatedAvatarFrameOverlay
-              frameItem={equippedFrame}
-              sizePercent={136}
-              centerClass="left-1/2 top-1/2"
-              zIndexClass="z-10"
-            />
-          </div>
-        ) : hasCustomFrame && equippedFrame!.ringCss ? null : (
-          <img
-            src={UNO_UI_V3_ASSETS.frameCrown}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            draggable={false}
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)]"
-          />
-        )}
-        <PinnedThrowBadge
-          pinned={pinnedThrow}
-          size="md"
-          className="-right-2.5 top-[56%] -translate-y-1/2"
-        />
-
-        <span
-          aria-label={isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
-          className="pointer-events-none absolute bottom-0 right-0 z-20 flex h-[23px] w-[23px] items-center justify-center"
-        >
-          <img
-            src={isMuted ? UNO_UI_V3_ASSETS.micOff : UNO_UI_V3_ASSETS.micOn}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className="h-full w-full object-contain drop-shadow-md"
-          />
-        </span>
-
-        {unoCalled && (
-          <span className="pointer-events-none absolute -left-1 top-2 z-20 rounded-full border border-amber-200 bg-gradient-to-l from-rose-600 to-amber-500 px-1.5 py-0.5 text-[8.5px] font-black text-white shadow-lg">
-            أونو!
-          </span>
-        )}
-      </div>
-
-      <span className="z-20 -mt-1.5 min-w-[54px] rounded-full border border-[#E7B74A]/85 bg-[#140729]/95 px-3 py-0.5 text-center text-[10.5px] font-black text-amber-200 shadow-md whitespace-nowrap">
-        أنت
-      </span>
-    </>
-  );
-
-  if (onSelect) {
-    return (
-      <button
-        type="button"
-        data-testid="uno-podium-bottom"
-        onClick={onSelect}
-        aria-label="عرض ملفك الشخصي"
-        className="relative flex shrink-0 cursor-pointer flex-col items-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-300"
-      >
-        {content}
-      </button>
-    );
-  }
 
   return (
-    <div
-      data-testid="uno-podium-bottom"
-      className="relative flex shrink-0 flex-col items-center"
-    >
-      {content}
-    </div>
+    <GamePlayerAvatarCard
+      uid={player?.uid || 'self'}
+      displayName={name}
+      avatarUrl={player?.avatarUrl}
+      avatarFrameId={resolvedFrameId}
+      isSelf
+      isTurn={isActiveTurn}
+      turnProgress={isActiveTurn ? timerProgress : 1}
+      isSpeaking={isSpeaking}
+      size="md"
+      testId="uno-podium-bottom"
+      ariaLabel="عرض ملفك الشخصي"
+      onClick={onSelect}
+      nameMaxWidthClass="max-w-[82px]"
+      avatarOverlay={
+        <>
+          <PinnedThrowBadge
+            pinned={pinnedThrow}
+            size="md"
+            className="-right-2.5 top-1/2 -translate-y-1/2"
+          />
+
+          <span
+            aria-label={isMuted ? 'المايك مكتوم' : 'المايك مفتوح'}
+            className="pointer-events-none absolute -bottom-1 -right-0.5 z-30 flex h-[21px] w-[21px] items-center justify-center"
+          >
+            <img
+              src={isMuted ? UNO_UI_V3_ASSETS.micOff : UNO_UI_V3_ASSETS.micOn}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-contain drop-shadow-md"
+            />
+          </span>
+
+          {unoCalled && (
+            <span className="pointer-events-none absolute -left-2 -top-1 z-30 rounded-full border border-amber-200 bg-gradient-to-l from-rose-600 to-amber-500 px-1.5 py-0.5 text-[8.5px] font-black text-white shadow-lg">
+              أونو!
+            </span>
+          )}
+        </>
+      }
+    />
   );
 }
 

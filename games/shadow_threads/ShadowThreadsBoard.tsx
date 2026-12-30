@@ -1004,11 +1004,60 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
           )}
         </button>
 
-        {/* Subtle seated player name tag */}
+        {/* Domino-style player avatar + frame + username directly below */}
         {player && (
-          <span className="max-w-[74px] truncate text-[9.5px] font-bold text-purple-100/80">
-            {player.displayName}
-          </span>
+          <button
+            type="button"
+            onClick={() => onSelectPlayer?.(player)}
+            data-testid={player.uid === myUid ? `game-player-self-${player.uid}` : `game-player-avatar-${player.uid}`}
+            aria-label={`ملف اللاعب ${player.displayName}`}
+            className="flex flex-col items-center gap-0.5 transition-transform active:scale-95"
+          >
+            <div className="relative flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full">
+              <div
+                className={`h-full w-full rounded-full p-[2px] shadow-[0_4px_12px_rgba(0,0,0,0.65)] ${
+                  isTurnHere
+                    ? 'bg-gradient-to-b from-emerald-300/95 via-emerald-500/85 to-emerald-700/90'
+                    : 'bg-gradient-to-b from-[#fce694]/90 via-[#d8a73a]/85 to-[#8e6312]/90'
+                }`}
+              >
+                <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#1a0a38]">
+                  {player.avatarUrl ? (
+                    <img
+                      src={player.avatarUrl}
+                      alt={player.displayName}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                      draggable={false}
+                    />
+                  ) : (
+                    <span className="text-[10px] font-black text-amber-100">
+                      {(player.displayName || 'ل').slice(0, 1)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {isTurnHere && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    background: `conic-gradient(rgba(52, 211, 153, 0.36) ${Math.round(
+                      Math.max(0, Math.min(1, timerProgress)) * 360
+                    )}deg, transparent ${Math.round(
+                      Math.max(0, Math.min(1, timerProgress)) * 360
+                    )}deg)`,
+                  }}
+                  className="pointer-events-none absolute inset-[2px] rounded-full ring-2 ring-emerald-300/70"
+                />
+              )}
+            </div>
+            <span
+              dir="auto"
+              className="max-w-[72px] truncate rounded-full border border-[#d8a73a]/55 bg-[#14072b]/90 px-2 py-[1px] text-center text-[9.5px] font-black leading-tight text-amber-50 shadow-[0_2px_6px_rgba(0,0,0,0.72)]"
+            >
+              {player.displayName}
+            </span>
+          </button>
         )}
       </div>
     );

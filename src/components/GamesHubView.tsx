@@ -3,7 +3,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Crown,
   Eye,
   Loader2,
   Medal,
@@ -34,8 +33,6 @@ import {
   type HubGameMeta,
 } from './GameDetailsModal';
 import { MatchVotingView } from './MatchVotingView';
-
-type LobbyFilterMode = 'all' | 'solo' | 'multi' | 'vip';
 
 interface GamesHubOngoingRoomMatch {
   game: RoomGameState;
@@ -131,24 +128,6 @@ export const HUB_GAMES: HubGameMeta[] = [
     playersBadge: '2–4 لاعبين',
     supportsFour: true,
   },
-];
-
-const GAME_MODE_META: Record<
-  RoomGameType,
-  { solo: boolean; multi: boolean; vip: boolean }
-> = {
-  uno: { solo: true, multi: true, vip: true },
-  domino: { solo: true, multi: true, vip: true },
-  snakes_ladders: { solo: true, multi: true, vip: false },
-  chess: { solo: true, multi: false, vip: true },
-  shadow_threads: { solo: true, multi: true, vip: true },
-};
-
-const FILTER_OPTIONS: Array<{ id: LobbyFilterMode; label: string; isVip?: boolean }> = [
-  { id: 'all', label: 'الكل' },
-  { id: 'solo', label: 'فردي' },
-  { id: 'multi', label: 'جماعي' },
-  { id: 'vip', label: 'VIP', isVip: true },
 ];
 
 function getGameTitle(type: RoomGameType): string {
@@ -260,7 +239,6 @@ export function GamesHubView({
   const [selectedGameType, setSelectedGameType] = useState<RoomGameType | null>(null);
   const [showMatchVoting, setShowMatchVoting] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
-  const [filterMode, setFilterMode] = useState<LobbyFilterMode>('all');
   const [featuredGameType, setFeaturedGameType] = useState<RoomGameType>('uno');
   const [gameLeagues, setGameLeagues] = useState<Partial<Record<RoomGameType, GameLeagueSnapshot>> | null>(null);
   const [leaguesLoading, setLeaguesLoading] = useState(false);
@@ -346,24 +324,12 @@ export function GamesHubView({
     return idx >= 0 ? idx + 1 : 1;
   }, [leaderboard, currentUser.uid]);
 
-  const filteredGames = useMemo(() => {
-    if (filterMode === 'all') return HUB_GAMES;
-    return HUB_GAMES.filter((g) => GAME_MODE_META[g.type][filterMode]);
-  }, [filterMode]);
-
-  // Ensure featuredGameType stays inside the filtered list
-  useEffect(() => {
-    if (!filteredGames.some((g) => g.type === featuredGameType) && filteredGames.length > 0) {
-      setFeaturedGameType(filteredGames[0].type);
-    }
-  }, [filteredGames, featuredGameType]);
-
   const featuredIndex = useMemo(() => {
-    const i = filteredGames.findIndex((g) => g.type === featuredGameType);
+    const i = HUB_GAMES.findIndex((g) => g.type === featuredGameType);
     return i >= 0 ? i : 0;
-  }, [filteredGames, featuredGameType]);
+  }, [featuredGameType]);
 
-  const heroGame = filteredGames[featuredIndex] ?? filteredGames[0] ?? HUB_GAMES[0];
+  const heroGame = HUB_GAMES[featuredIndex] ?? HUB_GAMES[0];
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollRafRef = useRef<number | null>(null);
@@ -385,19 +351,11 @@ export function GamesHubView({
     container.scrollBy({ left: delta, behavior });
   };
 
-  // Re-center active game whenever filter changes
+  // Center the initial featured game on mount
   useEffect(() => {
-    const first = filteredGames[0];
-    if (!first) return;
-    const targetType = filteredGames.some((g) => g.type === featuredGameType)
-      ? featuredGameType
-      : first.type;
-    if (targetType !== featuredGameType) {
-      setFeaturedGameType(targetType);
-    }
     const id = window.requestAnimationFrame(() => {
       const container = carouselRef.current;
-      const el = cardRefs.current[targetType];
+      const el = cardRefs.current[featuredGameType];
       if (!container || !el) return;
       const cRect = container.getBoundingClientRect();
       const eRect = el.getBoundingClientRect();
@@ -406,7 +364,7 @@ export function GamesHubView({
     });
     return () => window.cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterMode, filteredGames.length]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -421,12 +379,12 @@ export function GamesHubView({
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const container = carouselRef.current;
-      if (!container || filteredGames.length === 0) return;
+      if (!container || HUB_GAMES.length === 0) return;
       const cRect = container.getBoundingClientRect();
       const centerX = cRect.left + cRect.width / 2;
       let closestType: RoomGameType | null = null;
       let minDist = Infinity;
-      for (const g of filteredGames) {
+      for (const g of HUB_GAMES) {
         const el = cardRefs.current[g.type];
         if (!el) continue;
         const r = el.getBoundingClientRect();
@@ -468,16 +426,16 @@ export function GamesHubView({
     const didMove = dragStateRef.current.moved;
     dragStateRef.current.active = false;
     if (didMove) {
-      if (Math.abs(dx) >= 36 && filteredGames.length > 1) {
+      if (Math.abs(dx) >= 36 && HUB_GAMES.length > 1) {
         // In RTL: dragging left (dx < 0) advances to next card (+1); dragging right (dx > 0) goes back (-1)
         const delta = dx < 0 ? 1 : -1;
         const targetIdx = Math.max(
           0,
-          Math.min(filteredGames.length - 1, featuredIndex + delta)
+          Math.min(HUB_GAMES.length - 1, featuredIndex + delta)
         );
         if (targetIdx !== featuredIndex) {
           gameSoundFx.playUiTap();
-          scrollToGame(filteredGames[targetIdx].type);
+          scrollToGame(HUB_GAMES[targetIdx].type);
         }
       }
       window.setTimeout(() => {
@@ -488,15 +446,12 @@ export function GamesHubView({
 
   const featuredIndexRef = useRef(featuredIndex);
   featuredIndexRef.current = featuredIndex;
-  const filteredGamesRef = useRef(filteredGames);
-  filteredGamesRef.current = filteredGames;
 
   useEffect(() => {
     const container = carouselRef.current;
     if (!container) return;
     const onWheel = (e: WheelEvent) => {
-      const list = filteredGamesRef.current;
-      if (list.length <= 1) return;
+      if (HUB_GAMES.length <= 1) return;
       const horizontalDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0;
       if (Math.abs(horizontalDelta) < 16) return;
       e.preventDefault();
@@ -505,10 +460,10 @@ export function GamesHubView({
       wheelLockRef.current = now + 380;
       const delta = horizontalDelta < 0 ? 1 : -1;
       const curIdx = featuredIndexRef.current;
-      const targetIdx = Math.max(0, Math.min(list.length - 1, curIdx + delta));
+      const targetIdx = Math.max(0, Math.min(HUB_GAMES.length - 1, curIdx + delta));
       if (targetIdx !== curIdx) {
         gameSoundFx.playUiTap();
-        scrollToGame(list[targetIdx].type);
+        scrollToGame(HUB_GAMES[targetIdx].type);
       }
     };
     container.addEventListener('wheel', onWheel, { passive: false });
@@ -517,11 +472,11 @@ export function GamesHubView({
   }, []);
 
   const stepCarousel = (delta: -1 | 1) => {
-    if (filteredGames.length <= 1) return;
+    if (HUB_GAMES.length <= 1) return;
     const nextIdx =
-      (featuredIndex + delta + filteredGames.length) % filteredGames.length;
+      (featuredIndex + delta + HUB_GAMES.length) % HUB_GAMES.length;
     gameSoundFx.playUiTap();
-    scrollToGame(filteredGames[nextIdx].type);
+    scrollToGame(HUB_GAMES[nextIdx].type);
   };
 
   const selectedGame = useMemo(
@@ -557,26 +512,12 @@ export function GamesHubView({
 
   const getBadgeProps = (g: HubGameMeta) => {
     const liveCount = activePlayersByGame[g.type] ?? 0;
-    const modeFallback =
-      filterMode === 'solo'
-        ? '1 ضد 1'
-        : filterMode === 'multi' && g.supportsFour
-          ? '2 ضد 2'
-          : g.playersBadge;
     return {
-      badgeText: liveCount > 0 ? `${liveCount} يلعبون` : modeFallback,
+      badgeText: liveCount > 0 ? `${liveCount} يلعبون` : g.playersBadge,
       isLiveCount: liveCount > 0,
-      isVip: filterMode === 'vip' || g.type === 'shadow_threads',
+      isVip: g.type === 'shadow_threads',
     };
   };
-
-  const heroBadge = getBadgeProps(heroGame);
-  const heroModeTag =
-    filterMode === 'solo' || !heroGame.supportsFour
-      ? '1 ضد 1'
-      : filterMode === 'multi'
-        ? '2 ضد 2'
-        : null;
 
   return (
     <div
@@ -667,7 +608,7 @@ export function GamesHubView({
         <TheaterCurtainsAndPodiumSvg>
           <div className="flex w-full items-center gap-1 px-1 sm:gap-2 sm:px-2">
             {/* Outer-edge previous button (RTL right edge) */}
-            {filteredGames.length > 1 && (
+            {HUB_GAMES.length > 1 && (
               <button
                 type="button"
                 aria-label="اللعبة السابقة"
@@ -690,7 +631,7 @@ export function GamesHubView({
               data-testid="games-horizontal-carousel"
               className="no-scrollbar flex min-w-0 flex-1 cursor-grab snap-x snap-mandatory items-center gap-1 overflow-x-auto overflow-y-visible overscroll-x-contain px-[calc(50%-101px)] py-2 active:cursor-grabbing sm:gap-2 sm:px-[calc(50%-108px)]"
             >
-              {filteredGames.map((g) => {
+              {HUB_GAMES.map((g) => {
                 const isActive = g.type === heroGame.type;
                 return (
                   <div
@@ -731,7 +672,7 @@ export function GamesHubView({
             </div>
 
             {/* Outer-edge next button (RTL left edge) */}
-            {filteredGames.length > 1 && (
+            {HUB_GAMES.length > 1 && (
               <button
                 type="button"
                 aria-label="اللعبة التالية"
@@ -745,142 +686,63 @@ export function GamesHubView({
           </div>
         </TheaterCurtainsAndPodiumSvg>
 
-        {/* Active / Stopped-On Game Strip */}
+        {/* Active / Stopped-On Game Strip — Game + League & Play Now only */}
         <div
           data-testid="active-game-strip"
-          className="mt-2.5 flex w-full flex-col gap-2 rounded-2xl border-[1.5px] border-[#d4af37]/75 bg-[linear-gradient(135deg,#3f1b68_0%,#291049_58%,#190831_100%)] p-3 shadow-[0_10px_26px_rgba(4,1,16,0.6),inset_0_1px_0_rgba(255,235,168,0.25)]"
+          className="mt-2.5 flex w-full items-center justify-between gap-2.5 rounded-2xl border-[1.5px] border-[#d4af37]/75 bg-[linear-gradient(135deg,#3f1b68_0%,#291049_58%,#190831_100%)] p-3 shadow-[0_10px_26px_rgba(4,1,16,0.6),inset_0_1px_0_rgba(255,235,168,0.25)]"
         >
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#f5d576]/45 bg-[#190831]/90 p-1 shadow-inner">
-                {heroGame.type === 'shadow_threads' ? (
-                  <GameEmblemSvg type="shadow_threads" className="h-10 w-10" />
-                ) : (
-                  <img
-                    src={heroGame.iconUrl}
-                    alt={heroGame.title}
-                    draggable={false}
-                    className="h-10 w-10 object-contain"
-                  />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <h3
-                    data-testid="active-game-strip-title"
-                    className="truncate font-display text-[15px] font-black leading-none text-[#fae292]"
-                  >
-                    {heroGame.title}
-                  </h3>
-                  {heroModeTag && (
-                    <span
-                      data-testid="active-game-strip-mode"
-                      className="inline-flex shrink-0 items-center rounded-full border border-[#f5d576]/55 bg-amber-500/20 px-2 py-0.5 text-[10px] font-black text-[#fff0b8]"
-                    >
-                      {heroModeTag}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 line-clamp-1 text-[11px] font-bold text-purple-100/80">
-                  {heroGame.shortDesc}
-                </p>
-              </div>
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#f5d576]/45 bg-[#190831]/90 p-1 shadow-inner">
+              {heroGame.type === 'shadow_threads' ? (
+                <GameEmblemSvg type="shadow_threads" className="h-10 w-10" />
+              ) : (
+                <img
+                  src={heroGame.iconUrl}
+                  alt={heroGame.title}
+                  draggable={false}
+                  className="h-10 w-10 object-contain"
+                />
+              )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                aria-label="عرض دوري اللعبة"
-                data-testid="active-game-strip-league-btn"
-                onClick={() => {
-                  gameSoundFx.unlock();
-                  gameSoundFx.playUiTap();
-                  setShowLeaderboard(true);
-                }}
-                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[#d4af37]/55 bg-[#1b0933]/90 px-2.5 text-[11px] font-black text-[#fae292] transition-colors hover:border-[#fae292] active:scale-95"
-              >
-                <Trophy className="h-3.5 w-3.5 text-[#f5c84c]" aria-hidden="true" />
-                <span className="font-mono-num tabular-nums">
-                  {gameLeagues?.[heroGame.type]?.myEntry?.rank
-                    ? `#${gameLeagues[heroGame.type]!.myEntry!.rank}`
-                    : 'دوري'}
-                </span>
-              </button>
-              <button
-                type="button"
-                data-testid="active-game-strip-play-btn"
-                onClick={() => openDetails(heroGame.type)}
-                className="inline-flex min-h-[40px] min-w-[70px] shrink-0 items-center justify-center rounded-xl border border-[#fff2bd]/80 bg-[linear-gradient(180deg,#fce694_0%,#e2b444_52%,#b87d1a_100%)] px-3.5 text-xs font-black text-[#2a1302] shadow-[0_6px_14px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.6)] transition-transform hover:brightness-105 active:scale-95"
-              >
-                العب
-              </button>
-            </div>
+            <h3
+              data-testid="active-game-strip-title"
+              className="truncate font-display text-[15px] font-black leading-none text-[#fae292]"
+            >
+              {heroGame.title}
+            </h3>
           </div>
 
-          {/* Position indicator dots + counter */}
-          {filteredGames.length > 1 && (
-            <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
-              <div className="flex items-center gap-1.5">
-                {filteredGames.map((g) => {
-                  const active = g.type === heroGame.type;
-                  return (
-                    <button
-                      key={g.type}
-                      type="button"
-                      aria-label={g.title}
-                      onClick={() => {
-                        gameSoundFx.playUiTap();
-                        scrollToGame(g.type);
-                      }}
-                      className={`h-1.5 rounded-full transition-all ${
-                        active ? 'w-6 bg-[#f2cd6d]' : 'w-2 bg-white/25 hover:bg-white/45'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-              <span
-                dir="ltr"
-                data-testid="active-game-strip-counter"
-                className="font-mono-num text-[10.5px] font-extrabold text-[#fae292]/90 tabular-nums [unicode-bidi:isolate]"
-              >
-                {featuredIndex + 1} / {filteredGames.length}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="عرض دوري اللعبة"
+              data-testid="active-game-strip-league-btn"
+              onClick={() => {
+                gameSoundFx.unlock();
+                gameSoundFx.playUiTap();
+                setShowLeaderboard(true);
+              }}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[#d4af37]/55 bg-[#1b0933]/90 px-2.5 text-[11px] font-black text-[#fae292] transition-colors hover:border-[#fae292] active:scale-95"
+            >
+              <Trophy className="h-3.5 w-3.5 text-[#f5c84c]" aria-hidden="true" />
+              <span className="font-mono-num tabular-nums">
+                {gameLeagues?.[heroGame.type]?.myEntry?.rank
+                  ? `#${gameLeagues[heroGame.type]!.myEntry!.rank}`
+                  : 'دوري'}
               </span>
-            </div>
-          )}
+            </button>
+            <button
+              type="button"
+              data-testid="active-game-strip-play-btn"
+              onClick={() => openDetails(heroGame.type)}
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl border border-[#fff2bd]/80 bg-[linear-gradient(180deg,#fce694_0%,#e2b444_52%,#b87d1a_100%)] px-3.5 text-xs font-black text-[#2a1302] shadow-[0_6px_14px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.6)] transition-transform hover:brightness-105 active:scale-95"
+            >
+              العب الآن
+            </button>
+          </div>
         </div>
       </section>
-
-      {/* 5. Quick Filter Bar (الكل • فردي • جماعي • VIP) */}
-      <nav
-        aria-label="تصفية الألعاب"
-        data-testid="games-hub-filter-bar"
-        className="mt-auto flex w-full shrink-0 items-center justify-between gap-1 rounded-full border-[1.5px] border-[#d4af37]/60 bg-[#1e0b38]/92 p-1 shadow-[0_8px_20px_rgba(4,1,16,0.6),inset_0_1px_0_rgba(255,235,168,0.16)]"
-      >
-        {FILTER_OPTIONS.map((opt) => {
-          const active = filterMode === opt.id;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              data-testid={`games-filter-${opt.id}`}
-              onClick={() => {
-                gameSoundFx.playUiTap();
-                setFilterMode(opt.id);
-              }}
-              className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-full px-2 text-xs font-black transition-all active:scale-95 ${
-                active
-                  ? 'border border-[#fff3c2]/90 bg-[linear-gradient(180deg,#fff0b3_0%,#eac359_42%,#c99224_100%)] text-[#2a1202] shadow-[0_4px_14px_rgba(212,175,55,0.45),inset_0_1px_0_rgba(255,255,255,0.75)]'
-                  : 'text-purple-100/82 hover:text-amber-200'
-              }`}
-            >
-              {opt.isVip && <Crown className="h-3.5 w-3.5" aria-hidden="true" />}
-              <span>{opt.label}</span>
-            </button>
-          );
-        })}
-      </nav>
 
       {/* Incoming Friend Challenges */}
       {incomingInvites.length > 0 && (
@@ -1176,12 +1038,6 @@ export function GamesHubView({
         game={selectedGame}
         currentUser={currentUser}
         busyAction={modalBusyAction}
-        preferredPlayers={
-          filterMode === 'multi' && selectedGame?.supportsFour ? 4 : 2
-        }
-        modeLabelHint={
-          filterMode === 'solo' || filterMode === 'multi' ? filterMode : undefined
-        }
         onClose={() => {
           if (!modalBusyAction) setSelectedGameType(null);
         }}

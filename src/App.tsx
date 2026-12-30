@@ -2477,7 +2477,7 @@ function AppShell() {
   };
 
   const handleEquipCosmetic = async (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
     itemId: string
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
