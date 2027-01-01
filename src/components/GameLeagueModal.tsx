@@ -3,7 +3,6 @@ import { Crown, Gem, History, Loader2, Trophy, X } from 'lucide-react';
 import type { GameLeagueSnapshot, RoomGameType, UserProfile } from '../types';
 import { formatLeagueCountdownAr } from '../utils/roomLeagueTime';
 import { Avatar } from './Avatar';
-import { GameEmblemSvg } from './GameEmblemSvg';
 
 interface GameLeagueModalProps {
   isOpen: boolean;
@@ -20,7 +19,6 @@ const GAME_TABS: ReadonlyArray<{ type: RoomGameType; label: string; iconUrl: str
   { type: 'domino', label: 'الدومينو', iconUrl: '/assets/games-hub/royal/domino.webp' },
   { type: 'snakes_ladders', label: 'الحية والدرج', iconUrl: '/assets/games-hub/royal/snakes_ladders.webp' },
   { type: 'chess', label: 'الشطرنج', iconUrl: '/assets/games-hub/royal/chess.webp' },
-  { type: 'shadow_threads', label: 'خيوط الظل', iconUrl: '/assets/aistudio/1798537081562_b137482d.jpg' },
 ];
 
 export function GameLeagueModal({
@@ -73,16 +71,12 @@ export function GameLeagueModal({
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#f5d576]/55 bg-[#190831] p-1 shadow-inner">
-                {effectiveGameType === 'shadow_threads' ? (
-                  <GameEmblemSvg type="shadow_threads" className="h-9 w-9" />
-                ) : (
-                  <img
-                    src={activeTabMeta.iconUrl}
-                    alt={activeTabMeta.label}
-                    draggable={false}
-                    className="h-9 w-9 object-contain"
-                  />
-                )}
+                <img
+                  src={activeTabMeta.iconUrl}
+                  alt={activeTabMeta.label}
+                  draggable={false}
+                  className="h-9 w-9 object-contain"
+                />
               </div>
               <div className="min-w-0">
                 <h2

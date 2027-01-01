@@ -9,17 +9,6 @@ import type {
   RoomGameState,
   RoomGameType,
 } from '../src/types.ts';
-import {
-  SHADOW_TURN_TIMEOUT_MS,
-  addPlayerToShadowThreadsState,
-  applyShadowThreadsAction,
-  assignShadowColor,
-  createShadowThreadsGame,
-  sanitizeShadowThreadsForViewer,
-  scoreShadowPlayerProgress,
-  startShadowThreadsState,
-  type ShadowThreadsState,
-} from '../games/shadow_threads/engine.ts';
 
 export interface GameActionResult {
   ok: boolean;
@@ -56,8 +45,6 @@ export function getGameArabicTitle(gameType: RoomGameType): string {
       return 'الشطرنج';
     case 'uno':
       return 'أونو';
-    case 'shadow_threads':
-      return 'خيوط الظل';
   }
 }
 
@@ -2104,9 +2091,6 @@ export function createGameSession(
     case 'uno':
       base = createUnoGame(id, scope, hostWithTeam, options?.roomId);
       break;
-    case 'shadow_threads':
-      base = createShadowThreadsGame(id, scope, hostWithTeam, options?.roomId);
-      break;
   }
   return {
     ...base,
@@ -2160,9 +2144,7 @@ export function joinRoomGame(
   const color =
     game.gameType === 'chess'
       ? 'black'
-      : game.gameType === 'shadow_threads'
-        ? assignShadowColor(seat)
-        : PLAYER_COLORS[seat % PLAYER_COLORS.length];
+      : PLAYER_COLORS[seat % PLAYER_COLORS.length];
 
   const team = game.teamMode === 'teams' ? (seat % 2 === 0 ? 1 : 2) : undefined;
   const newPlayer: RoomGamePlayer = { ...player, seat, color, team };
@@ -2178,12 +2160,6 @@ export function joinRoomGame(
   } else if (game.gameType === 'uno') {
     const st = nextState as unknown as UnoState;
     nextState.hands = { ...st.hands, [player.uid]: [] };
-  } else if (game.gameType === 'shadow_threads') {
-    nextState = addPlayerToShadowThreadsState(
-      nextState as unknown as ShadowThreadsState,
-      newPlayer,
-      nextPlayers
-    ) as unknown as Record<string, unknown>;
   }
 
   return {
@@ -2278,12 +2254,6 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
       ...makeUnoTurnTiming(startNow),
       lastEvent: `بدأت جولة أونو! دور ${game.players[0].displayName}`,
     } as unknown as Record<string, unknown>;
-  } else if (game.gameType === 'shadow_threads') {
-    nextState = startShadowThreadsState(
-      nextState as unknown as ShadowThreadsState,
-      game.players,
-      firstTurnUid
-    ) as unknown as Record<string, unknown>;
   } else if (game.gameType === 'chess') {
     nextState = {
       ...nextState,
@@ -2388,13 +2358,6 @@ export function applyForfeitAction(
       nextState.turnStartsAt = timing.turnStartsAt;
       nextState.turnDurationMs = timing.turnDurationMs;
       nextState.turnDeadlineAt = timing.turnDeadlineAt;
-    } else if (game.gameType === 'shadow_threads') {
-      nextState.phase = 'awaiting_roll';
-      nextState.legalMoves = [];
-      nextState.selectedPieceId = null;
-      nextState.turnStartsAt = now;
-      nextState.turnDurationMs = SHADOW_TURN_TIMEOUT_MS;
-      nextState.turnDeadlineAt = now + SHADOW_TURN_TIMEOUT_MS;
     } else if (game.gameType === 'domino') {
       const timing = makeDominoTurnTiming(now);
       nextState.turnStartsAt = timing.turnStartsAt;
@@ -2524,14 +2487,6 @@ export function applyGameAction(
           : undefined,
         targetUid: action.targetUid ? String(action.targetUid) : undefined,
       });
-    case 'shadow_threads':
-      return applyShadowThreadsAction(game, actorUid, {
-        type: actionType,
-        actionId: action.actionId ? String(action.actionId) : undefined,
-        pieceId: action.pieceId ? String(action.pieceId) : undefined,
-        targetNodeId: action.targetNodeId ? String(action.targetNodeId) : undefined,
-        isAuto: Boolean(action.isAuto),
-      });
   }
 }
 
@@ -2581,10 +2536,6 @@ export function sanitizeGameForViewer(game: RoomGameState, viewerUid: string): R
     };
   }
 
-  if (game.gameType === 'shadow_threads') {
-    return sanitizeShadowThreadsForViewer(game, viewerUid);
-  }
-
   return game;
 }
 
@@ -2615,9 +2566,6 @@ function scorePlayerProgressForRanking(game: RoomGameState, player: RoomGamePlay
     const st = game.state as unknown as UnoState;
     const count = st.hands?.[player.uid]?.length ?? st.handCounts?.[player.uid] ?? 7;
     return 10_000 - count * 100;
-  }
-  if (game.gameType === 'shadow_threads') {
-    return scoreShadowPlayerProgress(game, player.uid);
   }
   return 100 - player.seat;
 }

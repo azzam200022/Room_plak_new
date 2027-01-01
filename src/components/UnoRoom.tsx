@@ -25,6 +25,7 @@ import {
   Music,
   RefreshCw,
   Send,
+  Swords,
   Trophy,
   Volume2,
   VolumeX,
@@ -2486,45 +2487,130 @@ export function UnoRoom({
                 </p>
               )}
 
-              <div className="mt-4 divide-y divide-white/10 rounded-2xl border border-white/10 bg-[#120729]/80">
-                {rankedForVictory.map((p, idx) => {
-                  const isForf = Boolean(game.forfeitedUids?.includes(p.uid));
-                  const isWin =
-                    game.status === 'finished' &&
-                    (winningTeam !== null ? p.team === winningTeam : game.winnerUid === p.uid);
-                  const count = getPlayerCount(p.uid);
+              {isTeamMatch ? (() => {
+                const team1 = rankedForVictory.filter((p) => (p.team ?? ((game.players.indexOf(p) % 2) + 1)) === 1);
+                const team2 = rankedForVictory.filter((p) => (p.team ?? ((game.players.indexOf(p) % 2) + 1)) === 2);
+                const team1Won = game.status === 'finished' && winningTeam === 1;
+                const team2Won = game.status === 'finished' && winningTeam === 2;
+                const renderTeamCard = (teamNum: 1 | 2, members: typeof rankedForVictory, isWinnerTeam: boolean) => {
+                  const isDecided = game.status === 'finished' && winningTeam !== null;
+                  const isLoserTeam = isDecided && !isWinnerTeam;
                   return (
                     <div
-                      key={p.uid}
-                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      key={`team-${teamNum}`}
+                      data-testid={`uno-team-${teamNum}-result`}
+                      className={`relative flex min-w-0 flex-1 flex-col items-center rounded-2xl border p-2.5 text-center transition-all ${
+                        isWinnerTeam
+                          ? 'border-amber-300/80 bg-gradient-to-b from-amber-500/25 via-emerald-900/35 to-[#160a2f] shadow-[0_0_24px_rgba(251,191,36,0.3)] ring-1 ring-amber-300/40'
+                          : isLoserTeam
+                            ? 'border-rose-400/35 bg-gradient-to-b from-rose-950/45 via-[#180a2b] to-[#0f061f] opacity-85'
+                            : teamNum === 1
+                              ? 'border-amber-300/40 bg-amber-500/10'
+                              : 'border-sky-300/40 bg-sky-500/10'
+                      }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono-num flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-400/20 text-[11px] font-black text-amber-200">
-                          {idx + 1}
-                        </span>
-                        <span className="truncate font-bold text-white">{p.displayName}</span>
-                        {isTeamMatch && typeof p.team === 'number' && (
-                          <span
-                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-black ${
-                              p.team === 1
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-black ${
+                          isWinnerTeam
+                            ? 'bg-gradient-to-r from-amber-300 to-yellow-500 text-[#281302] shadow'
+                            : isLoserTeam
+                              ? 'bg-rose-500/25 text-rose-200 border border-rose-400/35'
+                              : teamNum === 1
                                 ? 'bg-amber-400/20 text-amber-200'
                                 : 'bg-sky-400/20 text-sky-200'
-                            }`}
-                          >
-                            ف{p.team}
-                          </span>
-                        )}
-                        {isWin && (
-                          <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-                        )}
-                      </div>
-                      <span className="font-mono-num shrink-0 text-[11px] text-purple-200">
-                        {isForf ? 'منسحب' : isWin ? 'فائز ✓' : `${count} بطاقة`}
+                        }`}
+                      >
+                        {isWinnerTeam && <Crown className="h-3 w-3" aria-hidden="true" />}
+                        {isWinnerTeam ? 'الفريق الفائز' : isLoserTeam ? 'الفريق الخاسر' : `فريق ${teamNum}`}
                       </span>
+                      <p className="mt-1 text-[10px] font-bold text-white/75">فريق {teamNum}</p>
+                      <div className="mt-2 flex w-full flex-col gap-1.5">
+                        {members.map((p) => {
+                          const isForf = Boolean(game.forfeitedUids?.includes(p.uid));
+                          const count = getPlayerCount(p.uid);
+                          return (
+                            <div
+                              key={p.uid}
+                              className="flex flex-col items-center rounded-xl border border-white/10 bg-black/25 px-1.5 py-1.5"
+                            >
+                              <div className="relative">
+                                <img
+                                  src={p.avatarUrl || '/assets/games-hub/ui/logo_sawtna.webp'}
+                                  alt={p.displayName}
+                                  className={`h-9 w-9 rounded-full border-2 object-cover ${
+                                    isWinnerTeam
+                                      ? 'border-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.5)]'
+                                      : isLoserTeam
+                                        ? 'border-rose-400/45 grayscale-[30%]'
+                                        : 'border-white/30'
+                                  }`}
+                                />
+                                {isWinnerTeam && (
+                                  <Crown
+                                    className="absolute -top-2.5 left-1/2 h-3.5 w-3.5 -translate-x-1/2 text-amber-300 drop-shadow"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                              <span className="mt-1 w-full truncate text-[10.5px] font-extrabold text-white">
+                                {p.displayName}
+                              </span>
+                              <span className="font-mono-num text-[9px] text-purple-200/90">
+                                {isForf ? 'منسحب' : isWinnerTeam ? 'فائز ✓' : `${count} بطاقة`}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   );
-                })}
-              </div>
+                };
+
+                return (
+                  <div
+                    data-testid="uno-team-vs-result"
+                    className="relative mt-4 flex items-stretch gap-2"
+                  >
+                    {renderTeamCard(1, team1, team1Won)}
+                    <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-2 border-amber-300 bg-gradient-to-b from-[#3b156e] via-[#220a45] to-[#120429] shadow-[0_0_24px_rgba(251,191,36,0.65)]">
+                      <Swords className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                      <span className="font-mono-num -mt-0.5 text-[9px] font-black tracking-tight text-amber-200">
+                        VS
+                      </span>
+                    </div>
+                    {renderTeamCard(2, team2, team2Won)}
+                  </div>
+                );
+              })() : (
+                <div className="mt-4 divide-y divide-white/10 rounded-2xl border border-white/10 bg-[#120729]/80">
+                  {rankedForVictory.map((p, idx) => {
+                    const isForf = Boolean(game.forfeitedUids?.includes(p.uid));
+                    const isWin =
+                      game.status === 'finished' &&
+                      (winningTeam !== null ? p.team === winningTeam : game.winnerUid === p.uid);
+                    const count = getPlayerCount(p.uid);
+                    return (
+                      <div
+                        key={p.uid}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono-num flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-400/20 text-[11px] font-black text-amber-200">
+                            {idx + 1}
+                          </span>
+                          <span className="truncate font-bold text-white">{p.displayName}</span>
+                          {isWin && (
+                            <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                          )}
+                        </div>
+                        <span className="font-mono-num shrink-0 text-[11px] text-purple-200">
+                          {isForf ? 'منسحب' : isWin ? 'فائز ✓' : `${count} بطاقة`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="mt-4 flex items-center gap-2">
                 {onPlayAgain && amInGame && (

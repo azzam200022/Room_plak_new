@@ -870,7 +870,8 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
   const renderFaceDownRack = (
     count: number,
     orientation: 'horizontal' | 'vertical',
-    tileBackId?: string
+    tileBackId?: string,
+    sideDirection: 'down' | 'up' = 'down'
   ) => {
     const safeCount = Math.max(0, Math.floor(count));
     if (safeCount === 0) return null;
@@ -885,29 +886,45 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
       : undefined;
 
     if (orientation === 'vertical') {
+      const isUp = sideDirection === 'up';
       return (
         <div
           aria-label={`${safeCount} قطع دومينو مقلوبة`}
-          className="flex flex-col items-center gap-[3.5px]"
+          data-testid={`domino-rack-${isUp ? 'left-up' : 'right-down'}`}
+          className={`flex items-center gap-[3.5px] ${
+            isUp ? 'flex-col-reverse' : 'flex-col'
+          }`}
         >
           {Array.from({ length: visibleCount }, (_, i) => (
             <span
               key={i}
               aria-hidden="true"
               style={tileStyle}
-              className="relative flex h-[17px] w-[34px] items-center justify-center overflow-hidden rounded-[5px] border border-[#f0c857]/90 bg-[linear-gradient(160deg,#472185_0%,#281054_55%,#15072f_100%)] shadow-[0_2px_0_#0b031a,0_3px_7px_rgba(0,0,0,0.7)] sm:h-[20px] sm:w-[40px]"
+              className={`relative flex h-[17px] w-[34px] items-center justify-center overflow-hidden rounded-[5px] border border-[#f0c857]/90 sm:h-[20px] sm:w-[40px] ${
+                isUp
+                  ? '-rotate-[4deg] bg-[linear-gradient(20deg,#472185_0%,#281054_55%,#15072f_100%)] shadow-[0_-2px_0_#0b031a,2px_-3px_7px_rgba(0,0,0,0.7)]'
+                  : 'rotate-[4deg] bg-[linear-gradient(160deg,#472185_0%,#281054_55%,#15072f_100%)] shadow-[0_2px_0_#0b031a,-2px_3px_7px_rgba(0,0,0,0.7)]'
+              }`}
             >
               {validBack?.imageUrl ? (
                 <img
                   src={validBack.imageUrl}
                   alt=""
                   referrerPolicy="no-referrer"
-                  className="h-full w-full -rotate-90 scale-[1.9] object-cover"
+                  className={`h-full w-full scale-[1.9] object-cover ${
+                    isUp ? 'rotate-90' : '-rotate-90'
+                  }`}
                 />
               ) : (
                 <>
                   <span className="h-[72%] w-[1.2px] bg-[#f5c542]/70" />
-                  <span className="absolute h-[4px] w-[4px] rotate-45 bg-[#ffe394]/90" />
+                  <span
+                    className={`absolute h-0 w-0 border-x-[4px] border-x-transparent ${
+                      isUp
+                        ? 'top-[2px] border-b-[5px] border-b-[#ffe394]/95'
+                        : 'bottom-[2px] border-t-[5px] border-t-[#ffe394]/95'
+                    }`}
+                  />
                 </>
               )}
             </span>
@@ -1550,7 +1567,8 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           {renderFaceDownRack(
             rightOpponent.tilesLeft,
             'vertical',
-            rightOpponent.player.dominoTileBack
+            rightOpponent.player.dominoTileBack,
+            'down'
           )}
         </div>
       )}
@@ -1558,7 +1576,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
       {!isOneVsOne && leftOpponent && (
         <div
           data-testid="domino-seat-left"
-          className="pointer-events-none absolute left-1.5 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5"
+          className="pointer-events-none absolute left-1.5 top-1/2 z-20 flex -translate-y-1/2 flex-col-reverse items-center gap-1.5"
         >
           <div className="pointer-events-auto">
             <DominoAvatarSeat
@@ -1571,7 +1589,8 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
           {renderFaceDownRack(
             leftOpponent.tilesLeft,
             'vertical',
-            leftOpponent.player.dominoTileBack
+            leftOpponent.player.dominoTileBack,
+            'up'
           )}
         </div>
       )}

@@ -15,6 +15,8 @@ import {
 import type { UserProfile, VotingMatchOutcome, VotingMatchWithMyVote } from '../types';
 import { fetchMatchVotingApi, placeMatchVoteApi } from '../services/apiClient';
 import { gameSoundFx } from '../three/soundFx';
+import footballStadiumBg from '../assets/images/football_voting_stadium_bg_1798801783797.jpg';
+import footballTrophyCrest from '../assets/images/match_voting_icon_1798364514178.jpg';
 
 interface MatchVotingViewProps {
   currentUser: UserProfile;
@@ -241,30 +243,45 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
       data-testid="match-voting-view"
       className="fixed inset-0 z-[72] flex flex-col bg-[#0c041b] text-white"
     >
-      {/* Clean RTL Header */}
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-300/20 bg-gradient-to-l from-[#241046] via-[#170931] to-[#110524] px-3 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* Clean Football Broadcast RTL Header */}
+      <header className="relative flex shrink-0 items-center justify-between gap-3 overflow-hidden border-b border-[#F0B53D]/35 bg-[#1B0B33] px-3 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <img
+          src={footballStadiumBg}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-left opacity-55"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-l from-[#1B0B33]/95 via-[#1B0B33]/75 to-[#1B0B33]/35"
+        />
+        <div className="relative z-10 flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={onClose}
             aria-label="رجوع"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-amber-100 active:scale-95"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-[#1B0B33]/75 text-amber-100 backdrop-blur-sm active:scale-95"
           >
             <ArrowRight className="h-5 w-5" />
           </button>
+          <img
+            src={footballTrophyCrest}
+            alt="تصويت كرة القدم"
+            className="h-10 w-10 shrink-0 rounded-xl border border-[#F0B53D]/70 object-cover shadow"
+          />
           <div className="min-w-0">
-            <h1 className="truncate font-display text-base font-black text-amber-200">
-              صوّت لفريقك المفضل
+            <h1 className="truncate font-display text-base font-black text-[#ffe599]">
+              تصويت فرق كرة القدم
             </h1>
-            <p className="truncate text-[11px] text-teal-200/80">
+            <p className="truncate text-[11px] font-bold text-emerald-300">
               مباريات حقيقية يومية
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="flex items-center gap-1 rounded-xl border border-teal-300/35 bg-teal-500/15 px-2.5 py-1.5 font-mono-num text-xs font-black text-teal-200 tabular-nums">
-            <Gem className="h-3.5 w-3.5 text-teal-300" />
+        <div className="relative z-10 flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-1 rounded-xl border border-[#48C6EF]/45 bg-[#0f2438]/85 px-2.5 py-1.5 font-mono-num text-xs font-black text-[#c7f2ff] tabular-nums backdrop-blur-sm">
+            <Gem className="h-3.5 w-3.5 text-[#48C6EF]" />
             <span>{userGems.toLocaleString('en-US')}</span>
           </div>
           <button
@@ -272,7 +289,7 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
             onClick={() => void loadMatches(true)}
             disabled={refreshing}
             aria-label="تحديث"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-amber-100 active:scale-95 disabled:opacity-50"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/20 bg-[#1B0B33]/75 text-amber-100 backdrop-blur-sm active:scale-95 disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>

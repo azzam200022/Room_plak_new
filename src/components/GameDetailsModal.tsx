@@ -72,10 +72,6 @@ export const GAME_MODE_OPTIONS: Record<
     { key: 'classic', label: 'كلاسيكي' },
     { key: 'fast', label: 'سريع' },
   ],
-  shadow_threads: [
-    { key: 'classic', label: 'كلاسيكي' },
-    { key: 'shadow', label: 'تكتيكي' },
-  ],
 };
 
 export function calculateWinnerPrize(entryFee: number, maxPlayers: 2 | 4): number {

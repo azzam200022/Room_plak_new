@@ -34,7 +34,6 @@ const GAME_TITLES: Record<RoomGameType, string> = {
   domino: 'الدومينو 3D',
   chess: 'الشطرنج 3D',
   uno: 'أونو 3D',
-  shadow_threads: 'خيوط الظل',
 };
 
 const GAME_DIFFICULTY: Record<RoomGameType, string> = {
@@ -42,7 +41,6 @@ const GAME_DIFFICULTY: Record<RoomGameType, string> = {
   domino: 'متوسط',
   chess: 'متقدم',
   uno: 'متوسط',
-  shadow_threads: 'تكتيكي',
 };
 
 const SEAT_DOT_CLASSES = [

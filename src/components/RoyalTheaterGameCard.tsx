@@ -1,7 +1,6 @@
 import React from 'react';
 import { Crown, Users } from 'lucide-react';
 import type { RoomGameType } from '../types';
-import { GameEmblemSvg } from './GameEmblemSvg';
 
 export type RoyalCardVariant = 'hero' | 'side' | 'row';
 
@@ -23,7 +22,6 @@ export interface RoyalGameCardProps {
 const ROYAL_CARD_FRAME_URL = '/assets/games-hub/royal/card_frame.webp';
 
 function GameArt({
-  gameType,
   iconUrl,
   title,
   sizeClass,
@@ -33,14 +31,6 @@ function GameArt({
   title: string;
   sizeClass: string;
 }) {
-  if (gameType === 'shadow_threads') {
-    return (
-      <GameEmblemSvg
-        type="shadow_threads"
-        className={`${sizeClass} drop-shadow-[0_10px_18px_rgba(4,2,14,0.88)] transition-transform duration-200 group-hover:scale-105`}
-      />
-    );
-  }
   return (
     <img
       src={iconUrl}

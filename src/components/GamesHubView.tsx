@@ -24,8 +24,9 @@ import type {
 import { fetchGameLeaguesApi } from '../services/apiClient';
 import { formatLeagueCountdownAr } from '../utils/roomLeagueTime';
 import { Avatar } from './Avatar';
-import { GameEmblemSvg } from './GameEmblemSvg';
 import { GameLeagueModal } from './GameLeagueModal';
+import footballStadiumBg from '../assets/images/football_voting_stadium_bg_1798801783797.jpg';
+import footballTrophyCrest from '../assets/images/match_voting_icon_1798364514178.jpg';
 import { RoyalTheaterGameCard } from './RoyalTheaterGameCard';
 import {
   GameDetailsModal,
@@ -121,14 +122,6 @@ export const HUB_GAMES: HubGameMeta[] = [
     iconUrl: '/assets/games-hub/royal/chess.webp',
     playersBadge: 'لاعبان',
     supportsFour: false,
-  },
-  {
-    type: 'shadow_threads',
-    title: 'خيوط الظل',
-    shortDesc: '5 حلقات ذهبية وجسور تضيق نحو الملاذ الأخير مع حركة عكس عقارب الساعة.',
-    iconUrl: '/assets/aistudio/1798537081562_b137482d.jpg',
-    playersBadge: '2–4 لاعبين',
-    supportsFour: true,
   },
 ];
 
@@ -288,7 +281,6 @@ export function GamesHubView({
       snakes_ladders: 0,
       chess: 0,
       uno: 0,
-      shadow_threads: 0,
     };
     const seen = new Set<string>();
     for (const g of [
@@ -517,7 +509,7 @@ export function GamesHubView({
     return {
       badgeText: liveCount > 0 ? `${liveCount} يلعبون` : g.playersBadge,
       isLiveCount: liveCount > 0,
-      isVip: g.type === 'shadow_threads',
+      isVip: false,
     };
   };
 
@@ -537,7 +529,7 @@ export function GamesHubView({
         className="pointer-events-none fixed inset-y-[56px] right-1.5 z-0 w-[1px] bg-gradient-to-b from-transparent via-[#d4af37]/30 to-transparent"
       />
 
-      {/* 1. Slim Seasonal Voting Banner */}
+      {/* 1. Prominent Football Team Voting Hero Banner */}
       <button
         type="button"
         data-testid="open-match-voting-card"
@@ -546,23 +538,46 @@ export function GamesHubView({
           gameSoundFx.playUiTap();
           setShowMatchVoting(true);
         }}
-        className="group relative flex w-full shrink-0 items-center justify-between gap-3 overflow-hidden rounded-2xl border-[1.5px] border-[#d4af37]/75 bg-[linear-gradient(135deg,#3f1b68_0%,#291049_55%,#1d0a37_100%)] px-3.5 py-2.5 text-right shadow-[0_10px_24px_rgba(4,1,16,0.55),inset_0_1px_0_rgba(255,235,168,0.28)] transition-transform active:scale-[0.99]"
+        className="group relative flex min-h-[104px] w-full shrink-0 items-center justify-between gap-3 overflow-hidden rounded-2xl border-[1.5px] border-[#F0B53D]/80 bg-[#1B0B33] px-3.5 py-3 text-right shadow-[0_14px_30px_rgba(4,1,16,0.68),inset_0_1px_0_rgba(255,240,180,0.3)] transition-transform active:scale-[0.99]"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#f5d576]/60 bg-[linear-gradient(180deg,#5d2b91_0%,#2c104c_100%)] shadow-inner">
-            <Trophy className="h-5 w-5 text-[#fae088] drop-shadow-[0_2px_6px_rgba(245,198,84,0.55)]" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate font-display text-[15px] font-black text-[#f8de8d]">
-              تصويت الموسم
+        <img
+          src={footballStadiumBg}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-left opacity-95 transition-transform duration-500 group-hover:scale-105"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-l from-[#1B0B33] via-[#1B0B33]/82 to-transparent"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-gradient-to-r from-emerald-400/70 via-[#F0B53D] to-transparent"
+        />
+
+        <div className="relative z-10 flex min-w-0 items-center gap-3">
+          <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border-2 border-[#F0B53D]/80 bg-[#18082f] shadow-[0_6px_18px_rgba(0,0,0,0.65)]">
+            <img
+              src={footballTrophyCrest}
+              alt="تصويت كرة القدم"
+              className="h-full w-full object-cover"
+            />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[10px] font-black tracking-wide text-emerald-300">
+              مباريات كرة القدم اليومية
+            </p>
+            <h2 className="truncate font-display text-[17px] font-black leading-tight text-[#ffe599] drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+              تصويت الفرق
             </h2>
-            <p className="truncate text-[10.5px] font-bold text-purple-100/80">
-              شجّع فريقك المفضل واربح الجواهر
+            <p className="line-clamp-1 text-[11px] font-bold text-purple-100/90">
+              توقّع نتيجة فريقك المفضل واربح الجواهر
             </p>
           </div>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#f5d576]/55 bg-[#1b0a33]/80 px-3 py-1.5 text-xs font-black text-[#fde69e] transition-colors group-hover:bg-[#d4af37]/20">
-          <span>ادخل</span>
+
+        <span className="relative z-10 inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#fff2bd]/80 bg-[linear-gradient(180deg,#fce588_0%,#e2b444_55%,#b87d1a_100%)] px-3.5 py-2 text-xs font-black text-[#2a1302] shadow-[0_6px_16px_rgba(0,0,0,0.55)] transition-transform group-hover:scale-105">
+          <span>صوّت الآن</span>
           <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
       </button>
@@ -687,63 +702,6 @@ export function GamesHubView({
             )}
           </div>
         </TheaterCurtainsAndPodiumSvg>
-
-        {/* Active / Stopped-On Game Strip — Game + League & Play Now only */}
-        <div
-          data-testid="active-game-strip"
-          className="mt-2.5 flex w-full items-center justify-between gap-2.5 rounded-2xl border-[1.5px] border-[#d4af37]/75 bg-[linear-gradient(135deg,#3f1b68_0%,#291049_58%,#190831_100%)] p-3 shadow-[0_10px_26px_rgba(4,1,16,0.6),inset_0_1px_0_rgba(255,235,168,0.25)]"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#f5d576]/45 bg-[#190831]/90 p-1 shadow-inner">
-              {heroGame.type === 'shadow_threads' ? (
-                <GameEmblemSvg type="shadow_threads" className="h-10 w-10" />
-              ) : (
-                <img
-                  src={heroGame.iconUrl}
-                  alt={heroGame.title}
-                  draggable={false}
-                  className="h-10 w-10 object-contain"
-                />
-              )}
-            </div>
-
-            <h3
-              data-testid="active-game-strip-title"
-              className="truncate font-display text-[15px] font-black leading-none text-[#fae292]"
-            >
-              {heroGame.title}
-            </h3>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="عرض دوري اللعبة"
-              data-testid="active-game-strip-league-btn"
-              onClick={() => {
-                gameSoundFx.unlock();
-                gameSoundFx.playUiTap();
-                setShowLeaderboard(true);
-              }}
-              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[#d4af37]/55 bg-[#1b0933]/90 px-2.5 text-[11px] font-black text-[#fae292] transition-colors hover:border-[#fae292] active:scale-95"
-            >
-              <Trophy className="h-3.5 w-3.5 text-[#f5c84c]" aria-hidden="true" />
-              <span className="font-mono-num tabular-nums">
-                {gameLeagues?.[heroGame.type]?.myEntry?.rank
-                  ? `#${gameLeagues[heroGame.type]!.myEntry!.rank}`
-                  : 'دوري'}
-              </span>
-            </button>
-            <button
-              type="button"
-              data-testid="active-game-strip-play-btn"
-              onClick={() => openDetails(heroGame.type)}
-              className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl border border-[#fff2bd]/80 bg-[linear-gradient(180deg,#fce694_0%,#e2b444_52%,#b87d1a_100%)] px-3.5 text-xs font-black text-[#2a1302] shadow-[0_6px_14px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.6)] transition-transform hover:brightness-105 active:scale-95"
-            >
-              العب الآن
-            </button>
-          </div>
-        </div>
       </section>
 
       {/* Incoming Friend Challenges */}

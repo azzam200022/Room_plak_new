@@ -715,7 +715,7 @@ class SawtnaStore {
     parsed.onlineInvites = parsed.onlineInvites ?? [];
     parsed.gameChatByGameId = parsed.gameChatByGameId ?? {};
 
-    const validGameTypes = new Set<string>(['domino', 'snakes_ladders', 'chess', 'uno', 'shadow_threads']);
+    const validGameTypes = new Set<string>(['domino', 'snakes_ladders', 'chess', 'uno']);
     const cleanedGames: Record<string, RoomGameState> = {};
     for (const [gid, g] of Object.entries(parsed.gamesById ?? {})) {
       if (g && validGameTypes.has(g.gameType)) {
@@ -5179,8 +5179,7 @@ class SawtnaStore {
       gt === 'domino' ||
       gt === 'snakes_ladders' ||
       gt === 'chess' ||
-      gt === 'uno' ||
-      gt === 'shadow_threads'
+      gt === 'uno'
     );
   }
 
@@ -10916,7 +10915,6 @@ class SawtnaStore {
     'domino',
     'snakes_ladders',
     'chess',
-    'shadow_threads',
   ];
 
   private getDefaultGameLeagueMeta(gameType: RoomGameType): {
@@ -10932,8 +10930,6 @@ class SawtnaStore {
         return { title: 'دوري الحية والدرج', prizesGems: [2500, 1200, 600] };
       case 'chess':
         return { title: 'دوري الشطرنج الملكي', prizesGems: [3500, 1750, 850] };
-      case 'shadow_threads':
-        return { title: 'دوري خيوط الظل', prizesGems: [3500, 1750, 850] };
     }
   }
 
@@ -11058,7 +11054,6 @@ class SawtnaStore {
       domino: this.getGameLeagueSnapshot('domino', viewerUid),
       snakes_ladders: this.getGameLeagueSnapshot('snakes_ladders', viewerUid),
       chess: this.getGameLeagueSnapshot('chess', viewerUid),
-      shadow_threads: this.getGameLeagueSnapshot('shadow_threads', viewerUid),
     };
   }
 

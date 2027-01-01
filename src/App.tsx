@@ -204,6 +204,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
 import { BannedAccountScreen } from './components/BannedAccountScreen';
 import { OwnerEmblem } from './components/OwnerEmblem';
+import { SawtnaTopBar } from './components/SawtnaTopBar';
 import {
   clearAuthUid,
   isVerifiedAuthenticatedUser,
@@ -3428,123 +3429,19 @@ function AppShell() {
           />
         ) : (
           <>
-            {/* Mobile Top App Bar (54px) logo on right, icons on left, strictly fitted to phone edges */}
-            <header className="sticky top-0 z-30 w-full shrink-0 overflow-hidden border-b border-amber-300/45 bg-gradient-to-b from-[#361669] via-[#270f4f] to-[#1a0836] shadow-[0_6px_22px_rgba(251,191,36,0.14)] backdrop-blur-md">
-              <div className="flex h-[54px] w-full items-center justify-between gap-1.5 overflow-hidden px-2">
-                <button
-                  type="button"
-                  onClick={() => handleSelectBottomTab('rooms')}
-                  className="flex shrink-0 items-center gap-1 rounded-lg font-display text-[13.5px] font-black tracking-tight whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
-                >
-                  <img
-                    src="/assets/games-hub/ui/logo_sawtna.webp"
-                    alt="صوتنا"
-                    className="h-7 w-7 shrink-0 object-contain drop-shadow-[0_2px_8px_rgba(251,191,36,0.45)]"
-                    draggable={false}
-                  />
-                  <span className="bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500 bg-clip-text text-transparent drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]">
-                    صوتنا
-                  </span>
-                </button>
-
-                <div className="flex min-w-0 items-center justify-end gap-1 overflow-hidden">
-                  <button
-                    type="button"
-                    data-testid="topbar-gems-btn"
-                    onClick={() => setShowGemsHubModal(true)}
-                    aria-label="رصيد الجواهر وشحن الوكلاء"
-                    className="inline-flex h-[28px] max-w-[92px] min-w-0 shrink items-center gap-1 rounded-full border border-teal-300/55 bg-[#0c222e]/95 pl-0.5 pr-1 text-[10px] font-extrabold text-teal-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.4)] transition-colors hover:border-teal-300 whitespace-nowrap"
-                  >
-                    <span className="flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-200 via-cyan-400 to-sky-600 text-[#04262e]">
-                      <Gem className="h-2.5 w-2.5" aria-hidden="true" />
-                    </span>
-                    <span
-                      className="min-w-0 truncate font-mono-num tabular-nums text-[10px] font-black tracking-tight"
-                      data-testid="topbar-gems-balance"
-                    >
-                      {Math.max(0, Math.floor(Number(currentUser.gems) || 0)).toLocaleString('en-US')}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className="flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-teal-200 to-cyan-500 text-[#04262e]"
-                    >
-                      <Plus className="h-2.5 w-2.5 stroke-[3]" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectBottomTab('store')}
-                    aria-label="رصيد الذهب والمتجر"
-                    className="inline-flex h-[28px] max-w-[82px] min-w-0 shrink items-center gap-1 rounded-full border border-amber-300/50 bg-[#180734]/95 pl-1.5 pr-1 text-[10px] font-extrabold text-amber-100 shadow-[inset_0_2px_6px_rgba(0,0,0,0.45)] transition-colors hover:border-amber-300/80 whitespace-nowrap"
-                  >
-                    {isUserPrimaryOwner(currentUser) ? (
-                      <OwnerEmblem variant="icon" />
-                    ) : (
-                      <span className="flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-[#451d02]">
-                        <Coins className="h-2.5 w-2.5" aria-hidden="true" />
-                      </span>
-                    )}
-                    <span
-                      className="min-w-0 truncate font-mono-num tabular-nums text-[10px] font-black tracking-tight"
-                      data-testid="topbar-coins-balance"
-                    >
-                      {formatUserCoins(currentUser)}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="topbar-quests-btn"
-                    onClick={() => setShowQuestsModal(true)}
-                    aria-label="المهام والإنجازات"
-                    title="المهام والإنجازات"
-                    className="relative flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full border border-amber-300/35 bg-[#180734]/85 text-amber-300 transition-all hover:scale-105 hover:border-amber-300/70 active:scale-95"
-                  >
-                    <Trophy className="h-[14px] w-[14px]" aria-hidden="true" />
-                    {(progressionSnapshot?.unclaimedTotalCount ?? 0) > 0 && (
-                      <span className="font-mono-num absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-0.5 text-[8px] font-black text-white shadow">
-                        {progressionSnapshot?.unclaimedTotalCount}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="topbar-store-btn"
-                    onClick={() => handleSelectBottomTab('store')}
-                    aria-label="المتجر"
-                    title="المتجر"
-                    className={`relative flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full border transition-all hover:scale-105 active:scale-95 ${
-                      activeTab === 'store'
-                        ? 'border-amber-300 bg-amber-400/25 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
-                        : 'border-amber-300/35 bg-[#180734]/85 text-amber-300 hover:border-amber-300/70'
-                    }`}
-                  >
-                    <ShoppingBag className="h-[14px] w-[14px]" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="open-notifications-btn"
-                    onClick={() => setShowNotificationsModal(true)}
-                    aria-label="الإشعارات"
-                    className="relative flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full text-amber-300 transition-transform hover:scale-105 active:scale-95"
-                  >
-                    <Bell className="h-[16px] w-[16px] fill-amber-300/85 text-amber-200 drop-shadow-[0_2px_6px_rgba(251,191,36,0.45)]" aria-hidden="true" />
-                    {unreadNotificationsCount > 0 && (
-                      <span className="font-mono-num absolute right-0 top-0 flex h-3.5 min-w-[14px] items-center justify-center rounded-full border border-[#230c47] bg-rose-500 px-0.5 text-[8px] font-black text-white shadow">
-                        {unreadNotificationsCount}
-                      </span>
-                    )}
-                  </button>
-                </div>
-              </div>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[2px] bg-gradient-to-r from-transparent via-amber-200 to-transparent opacity-85"
-              />
-            </header>
+            {/* Top App Bar matching the 3D Sawtna royal purple & gold asset sheet */}
+            <SawtnaTopBar
+              currentUser={currentUser}
+              activeTab={activeTab}
+              unclaimedQuestsCount={progressionSnapshot?.unclaimedTotalCount ?? 0}
+              unreadNotificationsCount={unreadNotificationsCount}
+              onLogoClick={() => handleSelectBottomTab('rooms')}
+              onOpenGems={() => setShowGemsHubModal(true)}
+              onOpenCoins={() => handleSelectBottomTab('store')}
+              onOpenQuests={() => setShowQuestsModal(true)}
+              onOpenStore={() => handleSelectBottomTab('store')}
+              onOpenNotifications={() => setShowNotificationsModal(true)}
+            />
 
             {/* Scrollable Phone Content */}
             <main

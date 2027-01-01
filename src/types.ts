@@ -641,7 +641,7 @@ export interface AuditLogEntry {
   createdAt: number;
 }
 
-export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
+export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno';
 
 export type GameScope = 'room' | 'online';
 

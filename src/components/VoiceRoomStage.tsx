@@ -2265,7 +2265,6 @@ export function VoiceRoomStage({
                 snakes_ladders: 'الحية والدرج 3D',
                 chess: 'الشطرنج 3D',
                 uno: 'أونو 3D',
-                shadow_threads: 'خيوط الظل',
               };
               const turnPlayer = activeGame.players.find((p) => p.uid === activeGame.currentTurnUid);
               const maxSeats = activeGame.gameType === 'chess' ? 2 : (activeGame.maxPlayers ?? 4);

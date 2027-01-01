@@ -244,43 +244,6 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
     return;
   }
 
-  if (raw.gameType === 'shadow_threads') {
-    const st = raw.state as { turnDeadlineAt?: number; phase?: string };
-    const now = Date.now();
-    const isBot = isPracticeBotUid(raw.currentTurnUid);
-    const defaultWait = isBot ? 750 : 15_000;
-    const deadline = st.turnDeadlineAt ?? (now + defaultWait);
-    const waitMs = Math.max(250, deadline - now);
-    const scheduledUpdatedAt = raw.updatedAt;
-    const scheduledTurnUid = raw.currentTurnUid;
-
-    const timer = setTimeout(() => {
-      botTimersByGameId.delete(gameId);
-      const latest = sawtnaStore.getRawGame(gameId);
-      if (
-        !latest ||
-        latest.status !== 'playing' ||
-        latest.currentTurnUid !== scheduledTurnUid ||
-        latest.updatedAt !== scheduledUpdatedAt
-      ) {
-        return;
-      }
-      const action = isPracticeBotUid(latest.currentTurnUid)
-        ? pickBotAction(latest, latest.currentTurnUid)
-        : { type: 'timeout', actionId: `timeout_${latest.id}_${Date.now()}` };
-      if (!action) return;
-      const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, action);
-      if (res.ok && res.game) {
-        broadcastGameUpdate(gameId);
-        if (res.game.status === 'finished' && res.game.scope === 'room' && res.game.roomId) {
-          emitRoomState(res.game.roomId);
-        }
-      }
-    }, waitMs);
-    botTimersByGameId.set(gameId, timer);
-    return;
-  }
-
   if (raw.gameType === 'domino') {
     const dst = raw.state as {
       phase?: 'playing' | 'round_summary';
@@ -2023,7 +1986,7 @@ async function startServer(): Promise<void> {
   app.get('/api/game-leagues/:gameType', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const gt = String(req.params.gameType || '') as RoomGameType;
-    if (!['uno', 'domino', 'snakes_ladders', 'chess', 'shadow_threads'].includes(gt)) {
+    if (!['uno', 'domino', 'snakes_ladders', 'chess'].includes(gt)) {
       res.status(400).json({ ok: false, error: 'نوع اللعبة غير صالح.' });
       return;
     }
@@ -2246,7 +2209,7 @@ async function startServer(): Promise<void> {
   app.post('/api/online-games/matchmake', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const { gameType, mode, maxPlayers, teamMode, matchMode, targetPoints, stakeCurrency, entryFee } = (req.body || {}) as {
-      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
+      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
       mode?: 'matchmake' | 'create_public';
       maxPlayers?: 2 | 4;
       teamMode?: 'solo' | 'teams';
@@ -2286,7 +2249,7 @@ async function startServer(): Promise<void> {
   app.post('/api/online-games/practice', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const { gameType, maxPlayers, teamMode, matchMode, targetPoints } = (req.body || {}) as {
-      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
+      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
       maxPlayers?: 2 | 4;
       teamMode?: 'solo' | 'teams';
       matchMode?: 'single_round' | 'points';
@@ -2318,7 +2281,7 @@ async function startServer(): Promise<void> {
     const uid = getUidFromReq(req);
     const { gameType, friendUid, maxPlayers, teamMode, matchMode, targetPoints, stakeCurrency, entryFee } =
       (req.body || {}) as {
-        gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
+        gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
         friendUid: string;
         maxPlayers?: 2 | 4;
         teamMode?: 'solo' | 'teams';

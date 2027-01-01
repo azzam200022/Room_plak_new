@@ -125,12 +125,6 @@ const ROOM_3D_GAMES: Array<{
     subtitle: '108 بطاقات بألوان وأدوار وتفاعلات ثلاثية الأبعاد',
     playersRange: '2-4 لاعبين',
   },
-  {
-    type: 'shadow_threads',
-    title: 'خيوط الظل',
-    subtitle: '5 حلقات ذهبية، تحرك عكس عقارب الساعة وعبور الجسور نحو الملاذ الأخير',
-    playersRange: '2-4 لاعبين',
-  },
 ];
 
 export function GameTableModal({

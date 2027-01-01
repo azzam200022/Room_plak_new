@@ -27,6 +27,7 @@ import {
   Settings,
   Smile,
   Sparkles,
+  Swords,
   Trophy,
   UserPlus,
   Users,
@@ -55,7 +56,6 @@ import { fetchPublicProfileApi } from '../services/apiClient';
 import { gameSoundFx } from '../three/soundFx';
 import { UnoRoom } from './UnoRoom';
 import { ChessRoom } from './ChessRoom';
-import { ShadowThreadsBoard } from '../../games/shadow_threads/ShadowThreadsBoard';
 import { GameStickerPicker } from './GameStickerPicker';
 import { PinnedThrowBadge, ThrowableActionBar, ThrowableStageOverlay } from './ThrowableStageOverlay';
 import { isEmojiOnlyReaction } from './CosmeticVisuals';
@@ -199,7 +199,6 @@ const GAME_TITLES: Record<RoomGameType, string> = {
   snakes_ladders: 'الحية والدرج 3D',
   chess: 'الشطرنج 3D',
   uno: 'أونو 3D',
-  shadow_threads: 'خيوط الظل',
 };
 
 const UNO_COLOR_STYLES: Record<
@@ -1620,199 +1619,6 @@ export function GamePlayArenaOverlay({
     setSfxMuted(next);
     gameSoundFx.setMuted(next);
   };
-
-  // Render the dedicated 2D Royal Purple & Gold «خيوط الظل» board
-  if (game.gameType === 'shadow_threads' && game.status !== 'waiting') {
-    return (
-      <div className="fixed inset-0 z-[70]">
-        <ShadowThreadsBoard
-          game={game}
-          currentUser={currentUser}
-          isSpectating={spectatorMode}
-          spectatorCount={spectatorCount}
-          spectators={spectators}
-          wsReady={wsReady}
-          busy={busy}
-          errorMsg={errorMsg}
-          micActive={Boolean(mySeat && !mySeat.isMuted)}
-          micEnabled={Boolean(onToggleMic)}
-          isDeafened={sfxMuted}
-          canToggleDeafen
-          activeSpeakerUids={activeSpeakerUids}
-          agoraHasActiveSpeaker={agoraHasActiveSpeaker}
-          unreadChatCount={unreadChatCount}
-          hasChatHandler={Boolean(onSendMatchChat)}
-          onPerformAction={onPerformAction}
-          onToggleMic={onToggleMic}
-          onToggleDeafen={handleToggleSfx}
-          onToggleChat={() => setChatOpen((v) => !v)}
-          onSelectPlayer={openPlayerProfile}
-          onPlayAgain={onPlayAgain}
-          onLeaveRoom={handleRequestExitOrForfeit}
-        />
-
-        {/* In-Match Live Chat Drawer for Shadow Threads */}
-        {chatOpen && onSendMatchChat && (
-          <div
-            data-testid="shadow-chat-drawer"
-            dir="rtl"
-            className="pointer-events-auto fixed inset-x-2 bottom-20 z-[82] mx-auto w-full max-w-[380px] rounded-3xl border border-amber-300/40 bg-[#15082e]/97 p-3 shadow-[0_24px_60px_rgba(4,4,16,0.94)] backdrop-blur-md"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
-              <div className="flex items-center gap-2">
-                <MessageCircle className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                <h3 className="font-display text-xs font-extrabold text-white">دردشة خيوط الظل</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setChatOpen(false)}
-                aria-label="إغلاق الدردشة"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-            <div className="mt-2 max-h-44 space-y-1.5 overflow-y-auto px-0.5">
-              {matchChatMessages.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-purple-200/70">
-                  لا توجد رسائل بعد. ألقِ التحية على منافسيك!
-                </p>
-              ) : (
-                matchChatMessages.map((msg) => {
-                  const isMine = msg.senderUid === currentUser.uid;
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex items-start gap-2 ${isMine ? 'flex-row-reverse' : ''}`}
-                    >
-                      <Avatar
-                        src={msg.senderAvatar || ''}
-                        name={msg.senderName}
-                        size="xs"
-                      />
-                      <div
-                        className={`max-w-[78%] rounded-2xl px-2.5 py-1.5 text-[11.5px] ${
-                          isMine
-                            ? 'border border-amber-300/30 bg-violet-600/45 text-white'
-                            : 'border border-white/10 bg-white/[0.08] text-slate-100'
-                        }`}
-                      >
-                        {!isMine && (
-                          <p className="mb-0.5 text-[9.5px] font-extrabold text-amber-300">
-                            {msg.senderName}
-                          </p>
-                        )}
-                        {msg.stickerUrl ? (
-                          <img
-                            src={msg.stickerUrl}
-                            alt="ملصق"
-                            loading="lazy"
-                            decoding="async"
-                            className="h-20 w-20 object-contain"
-                          />
-                        ) : (
-                          <p className="break-words leading-snug">{msg.text}</p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSendChatSubmit();
-              }}
-              className="mt-2 flex items-center gap-1.5"
-            >
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="اكتب رسالة سريعة..."
-                className="min-h-[38px] flex-1 rounded-xl border border-amber-300/25 bg-white/10 px-3 text-xs text-white placeholder:text-purple-200/50 focus:border-amber-300 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={chatSending || !chatInput.trim()}
-                className="luxe-gold-btn inline-flex min-h-[38px] items-center justify-center rounded-xl px-3.5 text-xs font-extrabold disabled:opacity-45"
-              >
-                إرسال
-              </button>
-            </form>
-          </div>
-        )}
-
-        {confirmForfeitOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="تأكيد الخروج والانسحاب"
-            data-testid="forfeit-confirm-modal"
-            className="pointer-events-auto fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-            dir="rtl"
-          >
-            <div className="w-full max-w-sm rounded-3xl border-2 border-rose-400/55 bg-gradient-to-b from-[#2b1046] via-[#1b0933] to-[#110524] p-5 text-center text-white shadow-[0_24px_70px_rgba(4,2,14,0.92)]">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-rose-400/55 bg-rose-500/20 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.3)]">
-                <AlertTriangle className="h-7 w-7" aria-hidden="true" />
-              </div>
-
-              <h3 className="mt-3 font-display text-base font-black text-rose-100">
-                تنبيه: ستخسر هذه الجولة
-              </h3>
-              <p className="mt-2 text-xs leading-relaxed text-slate-200">
-                في حال الخروج أو الانسحاب الآن ستُحتسب هذه الجولة خسارة عليك ولن تحصل على مكافأة الفوز، وستظهر لك نتيجة المباراة مباشرة.
-              </p>
-              {game.players.length > 2 && (
-                <p className="mt-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-1.5 text-[11px] font-bold text-amber-200">
-                  سيستمر باقي اللاعبين في إكمال هذه الجولة تلقائياً.
-                </p>
-              )}
-
-              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  data-testid="confirm-forfeit-btn"
-                  onClick={() =>
-                    void (async () => {
-                      const res = await runAction({ type: 'forfeit' });
-                      setConfirmForfeitOpen(false);
-                      if (!res.ok) {
-                        onCloseView();
-                      }
-                    })()
-                  }
-                  className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg transition-transform active:scale-95 disabled:opacity-50"
-                >
-                  {busy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Flag className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>تأكيد الانسحاب (خسارة)</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={busy}
-                  data-testid="cancel-forfeit-btn"
-                  onClick={() => {
-                    gameSoundFx.playUiTap();
-                    setConfirmForfeitOpen(false);
-                  }}
-                  className="inline-flex min-h-[46px] items-center justify-center rounded-2xl border border-white/20 bg-white/10 px-3 text-xs font-extrabold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
-                >
-                  متابعة اللعب
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
 
   // Render the dedicated Portrait 9:16 «أونو • صوتنا» room for active or finished UNO matches
   if (game.gameType === 'uno' && game.status !== 'waiting') {
@@ -4284,25 +4090,129 @@ export function GamePlayArenaOverlay({
                     {GAME_TITLES[game.gameType]}
                     {summary?.reasonText ? ` · ${summary.reasonText}` : ''}
                   </p>
-                  {game.teamMode === 'teams' && game.players.length === 4 && (() => {
+                  {game.teamMode === 'teams' && game.players.length === 4 ? (() => {
                     const winP = game.players.find((p) => p.uid === game.winnerUid);
-                    if (!winP?.team) return null;
-                    return (
-                      <div className="mt-1.5 flex justify-center">
-                        <span
-                          className={`rounded-full border px-3 py-0.5 text-[10.5px] font-black ${
-                            winP.team === 1
-                              ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
-                              : 'border-sky-300/60 bg-sky-400/20 text-sky-200'
+                    const winTeam: 1 | 2 | null = isDraw
+                      ? null
+                      : winP?.team === 1 || winP?.team === 2
+                        ? winP.team
+                        : winP
+                          ? ((game.players.indexOf(winP) % 2) + 1) as 1 | 2
+                          : null;
+                    const getTeamNum = (uid: string): 1 | 2 => {
+                      const idx = game.players.findIndex((p) => p.uid === uid);
+                      const pl = idx >= 0 ? game.players[idx] : undefined;
+                      if (pl?.team === 1 || pl?.team === 2) return pl.team;
+                      return (Math.max(0, idx) % 2 === 0 ? 1 : 2);
+                    };
+                    const team1Outcomes = podiumOrder.filter((o) => getTeamNum(o.uid) === 1);
+                    const team2Outcomes = podiumOrder.filter((o) => getTeamNum(o.uid) === 2);
+
+                    const renderTeamPanel = (teamNum: 1 | 2, members: typeof podiumOrder) => {
+                      const isWinnerTeam = winTeam === teamNum;
+                      const isLoserTeam = winTeam !== null && winTeam !== teamNum;
+                      return (
+                        <div
+                          key={`team-panel-${teamNum}`}
+                          data-testid={isWinnerTeam ? 'match-winner-card' : `match-team-${teamNum}-panel`}
+                          className={`relative flex min-w-0 flex-1 flex-col items-center rounded-2xl border p-2.5 sm:p-3 ${
+                            isWinnerTeam
+                              ? 'border-amber-300/85 bg-gradient-to-b from-amber-500/25 via-emerald-950/35 to-[#160830] shadow-[0_0_26px_rgba(251,191,36,0.32)] ring-1 ring-amber-300/45'
+                              : isLoserTeam
+                                ? 'border-rose-400/40 bg-gradient-to-b from-rose-950/45 via-[#1a0a2d] to-[#0f061f] opacity-90'
+                                : 'border-white/20 bg-[#180a35]/80'
                           }`}
                         >
-                          الفريق الفائز: فريق {winP.team}
-                        </span>
+                          <div
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-black shadow ${
+                              isWinnerTeam
+                                ? 'bg-gradient-to-r from-amber-200 via-amber-400 to-yellow-500 text-[#281302]'
+                                : isLoserTeam
+                                  ? 'border border-rose-400/45 bg-rose-500/25 text-rose-200'
+                                  : teamNum === 1
+                                    ? 'bg-amber-400/20 text-amber-200'
+                                    : 'bg-sky-400/20 text-sky-200'
+                            }`}
+                          >
+                            {isWinnerTeam && <Crown className="h-3 w-3" aria-hidden="true" />}
+                            <span>
+                              {isWinnerTeam ? 'الفريق الفائز' : isLoserTeam ? 'الفريق الخاسر' : `فريق ${teamNum}`}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[10px] font-extrabold text-white/80">
+                            فريق {teamNum}
+                          </p>
+                          <div className="mt-2.5 flex w-full flex-col gap-2">
+                            {members.map((o) => {
+                              const isBot = o.uid.startsWith('bot_practice_');
+                              const isForf = Boolean(game.forfeitedUids?.includes(o.uid));
+                              return (
+                                <div
+                                  key={o.uid}
+                                  data-testid={isLoserTeam ? `match-loser-card-${o.uid}` : undefined}
+                                  className="flex flex-col items-center rounded-xl border border-white/10 bg-[#0d051f]/75 px-2 py-2"
+                                >
+                                  <div className="relative">
+                                    <div
+                                      className={`rounded-full p-[2px] ${
+                                        isWinnerTeam
+                                          ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-yellow-600 shadow-[0_0_14px_rgba(251,191,36,0.55)]'
+                                          : isLoserTeam
+                                            ? 'bg-rose-400/45'
+                                            : 'bg-white/25'
+                                      }`}
+                                    >
+                                      <Avatar
+                                        src={o.avatarUrl}
+                                        name={o.displayName}
+                                        size="sm"
+                                      />
+                                    </div>
+                                    {isWinnerTeam && (
+                                      <Crown
+                                        className="absolute -top-3 left-1/2 h-4 w-4 -translate-x-1/2 text-amber-300 drop-shadow"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                  </div>
+                                  <p className="mt-1.5 w-full truncate text-center text-[11px] font-black text-white">
+                                    {o.displayName}
+                                  </p>
+                                  <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-300/30 bg-[#1a0a36]/90 px-2 py-0.5">
+                                    <Coins className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+                                    <span className="font-mono-num text-[9.5px] font-black text-amber-200">
+                                      {isForf
+                                        ? 'منسحب'
+                                        : isBot && o.coinsDelta === 0
+                                          ? 'بوت'
+                                          : `+${o.coinsDelta.toLocaleString('en-US')}`}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    };
+
+                    return (
+                      <div
+                        data-testid="match-team-vs-result"
+                        className="relative mt-4 flex items-stretch gap-2.5"
+                      >
+                        {renderTeamPanel(1, team1Outcomes)}
+                        <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-2 border-amber-300 bg-gradient-to-b from-[#3d1773] via-[#210944] to-[#110426] shadow-[0_0_28px_rgba(251,191,36,0.7)]">
+                          <Swords className="h-4.5 w-4.5 text-amber-300" aria-hidden="true" />
+                          <span className="font-mono-num -mt-0.5 text-[9.5px] font-black tracking-tight text-amber-200">
+                            VS
+                          </span>
+                        </div>
+                        {renderTeamPanel(2, team2Outcomes)}
                       </div>
                     );
-                  })()}
-
-                  {/* Ranked Podium Columns (1st–4th) */}
+                  })() : (
+                  /* Ranked Podium Columns (1st–4th) */
                   <div
                     dir="ltr"
                     className={`mt-4 grid items-end gap-1.5 sm:gap-2 ${
@@ -4402,21 +4312,6 @@ export function GamePlayArenaOverlay({
                             <p className="w-full truncate text-center text-[11px] font-black text-white sm:text-xs">
                               {o.displayName}
                             </p>
-                            {game.teamMode === 'teams' && game.players.length === 4 && (() => {
-                              const teamVal = game.players.find((p) => p.uid === o.uid)?.team;
-                              if (!teamVal) return null;
-                              return (
-                                <span
-                                  className={`mt-0.5 rounded px-1.5 py-0.2 text-[9px] font-black ${
-                                    teamVal === 1
-                                      ? 'bg-amber-400/25 text-amber-200'
-                                      : 'bg-sky-400/25 text-sky-200'
-                                  }`}
-                                >
-                                  ف{teamVal}
-                                </span>
-                              );
-                            })()}
 
                             <div className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full border border-amber-300/35 bg-[#0f0624]/90 px-2 py-0.5 shadow">
                               <Coins className="h-3 w-3 shrink-0 text-amber-400" aria-hidden="true" />
@@ -4462,6 +4357,7 @@ export function GamePlayArenaOverlay({
                       );
                     })}
                   </div>
+                  )}
 
                   {/* Winner & Personal Outcome Message */}
                   <div className="mt-3 rounded-2xl border border-amber-300/25 bg-[#150830]/85 px-3 py-2 text-center">

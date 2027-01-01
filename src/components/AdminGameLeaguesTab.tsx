@@ -19,7 +19,6 @@ const GAME_OPTIONS: ReadonlyArray<{ type: RoomGameType; label: string }> = [
   { type: 'domino', label: 'الدومينو' },
   { type: 'snakes_ladders', label: 'الحية والدرج' },
   { type: 'chess', label: 'الشطرنج' },
-  { type: 'shadow_threads', label: 'خيوط الظل' },
 ];
 
 export function AdminGameLeaguesTab({
