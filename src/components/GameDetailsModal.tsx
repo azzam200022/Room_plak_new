@@ -26,6 +26,7 @@ export interface HubGameMeta {
 
 export interface GameLaunchConfig {
   maxPlayers: 2 | 4;
+  teamMode: 'solo' | 'teams';
   modeKey: string;
   matchMode?: DominoMatchMode;
   targetPoints?: number;
@@ -61,8 +62,7 @@ export const GAME_MODE_OPTIONS: Record<
     { key: 'points_201', label: '201 نقطة', matchMode: 'points', targetPoints: 201 },
   ],
   chess: [
-    { key: 'blitz_5', label: '5 دقائق' },
-    { key: 'rapid_10', label: '10 دقائق' },
+    { key: 'turn_30', label: '30 ثانية لكل دور' },
   ],
   uno: [
     { key: 'classic', label: 'كلاسيكي' },
@@ -101,6 +101,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
   onStartPractice,
 }) => {
   const [maxPlayers, setMaxPlayers] = useState<2 | 4>(2);
+  const [teamMode, setTeamMode] = useState<'solo' | 'teams'>('solo');
   const [modeKey, setModeKey] = useState<string>('classic');
   const [stakeCurrency, setStakeCurrency] = useState<CurrencyType>('coins');
   const [entryFee, setEntryFee] = useState<50 | 100 | 500 | 1000>(100);
@@ -110,10 +111,13 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
     if (!game) return;
     if (!game.supportsFour) {
       setMaxPlayers(2);
-    } else if (preferredPlayers === 4 || preferredPlayers === 2) {
-      setMaxPlayers(preferredPlayers);
+      setTeamMode('solo');
+    } else if (preferredPlayers === 4) {
+      setMaxPlayers(4);
+      setTeamMode('teams');
     } else {
       setMaxPlayers(2);
+      setTeamMode('solo');
     }
     const defaultMode =
       game.type === 'domino'
@@ -142,8 +146,12 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
   const modeOptions = GAME_MODE_OPTIONS[game.type];
   const selectedModeObj = modeOptions.find((m) => m.key === modeKey) ?? modeOptions[0];
 
+  const effectiveTeamMode: 'solo' | 'teams' =
+    effectivePlayers === 4 && teamMode === 'teams' ? 'teams' : 'solo';
+
   const currentConfig: GameLaunchConfig = {
     maxPlayers: effectivePlayers,
+    teamMode: effectiveTeamMode,
     modeKey: selectedModeObj.key,
     matchMode: selectedModeObj.matchMode,
     targetPoints: selectedModeObj.targetPoints,
@@ -213,7 +221,7 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 data-testid="modal-players-2"
@@ -221,8 +229,9 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
                   gameSoundFx.unlock();
                   gameSoundFx.playUiTap();
                   setMaxPlayers(2);
+                  setTeamMode('solo');
                 }}
-                className={`min-h-[40px] rounded-xl border text-xs font-black transition-all ${
+                className={`min-h-[40px] rounded-xl border px-1.5 text-[11px] font-black transition-all ${
                   effectivePlayers === 2
                     ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
                     : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
@@ -233,21 +242,47 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
 
               <button
                 type="button"
-                data-testid="modal-players-4"
+                data-testid="modal-players-4-teams"
                 onClick={() => {
                   gameSoundFx.unlock();
                   gameSoundFx.playUiTap();
                   setMaxPlayers(4);
+                  setTeamMode('teams');
                 }}
-                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border text-xs font-black transition-all ${
-                  effectivePlayers === 4
+                className={`inline-flex min-h-[40px] items-center justify-center rounded-xl border px-1.5 text-[11px] font-black transition-all ${
+                  effectivePlayers === 4 && effectiveTeamMode === 'teams'
                     ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
                     : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
                 }`}
               >
-                <span>2 ضد 2</span>
+                2 ضد 2 (فرق)
+              </button>
+
+              <button
+                type="button"
+                data-testid="modal-players-4-solo"
+                onClick={() => {
+                  gameSoundFx.unlock();
+                  gameSoundFx.playUiTap();
+                  setMaxPlayers(4);
+                  setTeamMode('solo');
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center rounded-xl border px-1.5 text-[11px] font-black transition-all ${
+                  effectivePlayers === 4 && effectiveTeamMode === 'solo'
+                    ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
+                    : 'border-white/15 bg-white/[0.05] text-purple-100 hover:bg-white/10'
+                }`}
+              >
+                4 لاعبين (فردي)
               </button>
             </div>
+            {effectivePlayers === 4 && (
+              <p className="mt-2 text-center text-[10.5px] font-semibold text-purple-200/85">
+                {effectiveTeamMode === 'teams'
+                  ? 'كل لاعبين متقابلين يشكلان فريقاً واحداً يتشاركان الفوز والجائزة.'
+                  : 'منافسة فردية بين 4 لاعبين بدون فرق — الفائز واحد فقط.'}
+              </p>
+            )}
           </div>
         )}
 
@@ -256,7 +291,11 @@ export const GameDetailsModal: React.FC<GameDetailsModalProps> = ({
           <p className="mb-2 text-xs font-extrabold text-amber-200">نظام اللعب</p>
           <div
             className={`grid gap-2 ${
-              modeOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+              modeOptions.length === 1
+                ? 'grid-cols-1'
+                : modeOptions.length === 3
+                  ? 'grid-cols-3'
+                  : 'grid-cols-2'
             }`}
           >
             {modeOptions.map((opt) => {

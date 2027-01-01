@@ -116,32 +116,52 @@ function broadcastToAdmins(payload: unknown): void {
   }
 }
 
-function broadcastGameRoomState(roomId: string, gameId: string): void {
-  const spectatorCount = getSpectatorCountForGame(gameId);
-  for (const [ws, peer] of peersBySocket.entries()) {
-    if (peer.roomId === roomId && ws.readyState === WebSocket.OPEN) {
-      const sanitized = sawtnaStore.getGameForViewer(gameId, peer.user.uid);
-      if (sanitized) {
-        ws.send(JSON.stringify({ type: 'game:state', roomId, game: sanitized, spectatorCount }));
-      }
-    }
-  }
-}
-
-function getSpectatorCountForGame(gameId: string): number {
+function getSpectatorsForGame(gameId: string): Array<{
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  avatarFrame?: string;
+}> {
   const raw = sawtnaStore.getRawGame(gameId);
   const playerUids = new Set((raw?.players ?? []).map((p) => p.uid));
-  const viewerUids = new Set<string>();
+  const byUid = new Map<
+    string,
+    { uid: string; displayName: string; avatarUrl: string; avatarFrame?: string }
+  >();
   for (const [ws, peer] of peersBySocket.entries()) {
     if (
       ws.readyState === WebSocket.OPEN &&
       peer.spectatingGameId === gameId &&
-      !playerUids.has(peer.user.uid)
+      !playerUids.has(peer.user.uid) &&
+      !byUid.has(peer.user.uid)
     ) {
-      viewerUids.add(peer.user.uid);
+      const liveUser = sawtnaStore.getUser(peer.user.uid);
+      byUid.set(peer.user.uid, {
+        uid: peer.user.uid,
+        displayName: liveUser?.displayName ?? peer.user.displayName,
+        avatarUrl: liveUser?.avatarUrl ?? peer.user.avatarUrl,
+        avatarFrame: liveUser?.equippedAvatarFrame,
+      });
     }
   }
-  return viewerUids.size;
+  return Array.from(byUid.values());
+}
+
+function getSpectatorCountForGame(gameId: string): number {
+  return getSpectatorsForGame(gameId).length;
+}
+
+function broadcastGameRoomState(roomId: string, gameId: string): void {
+  const spectators = getSpectatorsForGame(gameId);
+  const spectatorCount = spectators.length;
+  for (const [ws, peer] of peersBySocket.entries()) {
+    if (peer.roomId === roomId && ws.readyState === WebSocket.OPEN) {
+      const sanitized = sawtnaStore.getGameForViewer(gameId, peer.user.uid);
+      if (sanitized) {
+        ws.send(JSON.stringify({ type: 'game:state', roomId, game: sanitized, spectatorCount, spectators }));
+      }
+    }
+  }
 }
 
 function broadcastToGameViewers(
@@ -369,6 +389,46 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
     }
   }
 
+  if (raw.gameType === 'chess') {
+    const cst = raw.state as {
+      turnDeadlineAt?: number;
+      turnDurationMs?: number;
+    };
+    const isBotTurn = isPracticeBotUid(raw.currentTurnUid);
+    if (!isBotTurn) {
+      const now = Date.now();
+      const defaultDuration =
+        cst.turnDurationMs && cst.turnDurationMs >= 1000 ? cst.turnDurationMs : 30_000;
+      const deadline = cst.turnDeadlineAt ?? now + defaultDuration;
+      const waitMs = Math.max(250, deadline - now);
+      const scheduledUpdatedAt = raw.updatedAt;
+      const scheduledTurnUid = raw.currentTurnUid;
+      const timer = setTimeout(() => {
+        botTimersByGameId.delete(gameId);
+        const latest = sawtnaStore.getRawGame(gameId);
+        if (
+          !latest ||
+          latest.status !== 'playing' ||
+          latest.currentTurnUid !== scheduledTurnUid ||
+          latest.updatedAt !== scheduledUpdatedAt
+        ) {
+          return;
+        }
+        const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, {
+          type: 'timeout',
+        });
+        if (res.ok && res.game) {
+          broadcastGameUpdate(gameId);
+          if (res.game.status === 'finished' && res.game.scope === 'room' && res.game.roomId) {
+            emitRoomState(res.game.roomId);
+          }
+        }
+      }, waitMs);
+      botTimersByGameId.set(gameId, timer);
+      return;
+    }
+  }
+
   const isAutoHuman =
     (raw.gameType === 'domino' || raw.gameType === 'uno') &&
     Boolean((raw.state as { autoPlayByUid?: Record<string, boolean> }).autoPlayByUid?.[raw.currentTurnUid]);
@@ -413,7 +473,8 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
 function broadcastGameUpdate(gameId: string): void {
   const raw = sawtnaStore.getRawGame(gameId);
   if (!raw) return;
-  const spectatorCount = getSpectatorCountForGame(gameId);
+  const spectators = getSpectatorsForGame(gameId);
+  const spectatorCount = spectators.length;
   if (raw.scope === 'room' && raw.roomId) {
     broadcastGameRoomState(raw.roomId, gameId);
     for (const [ws, peer] of peersBySocket.entries()) {
@@ -424,7 +485,7 @@ function broadcastGameUpdate(gameId: string): void {
       ) {
         const sanitized = sawtnaStore.getGameForViewer(gameId, peer.user.uid);
         if (sanitized) {
-          ws.send(JSON.stringify({ type: 'spectate:state', game: sanitized, spectatorCount }));
+          ws.send(JSON.stringify({ type: 'spectate:state', game: sanitized, spectatorCount, spectators }));
         }
       }
     }
@@ -451,7 +512,7 @@ function broadcastGameUpdate(gameId: string): void {
     playerUids.add(player.uid);
     const sanitized = sawtnaStore.getGameForViewer(gameId, player.uid);
     if (sanitized) {
-      sendToUid(player.uid, { type: 'online-game:state', game: sanitized, spectatorCount });
+      sendToUid(player.uid, { type: 'online-game:state', game: sanitized, spectatorCount, spectators });
     }
   }
   for (const [ws, peer] of peersBySocket.entries()) {
@@ -462,7 +523,7 @@ function broadcastGameUpdate(gameId: string): void {
     ) {
       const sanitized = sawtnaStore.getGameForViewer(gameId, peer.user.uid);
       if (sanitized) {
-        ws.send(JSON.stringify({ type: 'spectate:state', game: sanitized, spectatorCount }));
+        ws.send(JSON.stringify({ type: 'spectate:state', game: sanitized, spectatorCount, spectators }));
       }
     }
   }
@@ -2184,10 +2245,11 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/matchmake', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, mode, maxPlayers, matchMode, targetPoints, stakeCurrency, entryFee } = (req.body || {}) as {
+    const { gameType, mode, maxPlayers, teamMode, matchMode, targetPoints, stakeCurrency, entryFee } = (req.body || {}) as {
       gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
       mode?: 'matchmake' | 'create_public';
       maxPlayers?: 2 | 4;
+      teamMode?: 'solo' | 'teams';
       matchMode?: 'single_round' | 'points';
       targetPoints?: number;
       stakeCurrency?: 'coins' | 'gems';
@@ -2198,7 +2260,7 @@ async function startServer(): Promise<void> {
       gameType,
       mode === 'create_public' ? 'create_public' : 'matchmake',
       maxPlayers,
-      { matchMode, targetPoints, stakeCurrency, entryFee }
+      { teamMode, matchMode, targetPoints, stakeCurrency, entryFee }
     );
     if (!result.ok || !result.game) {
       res.status(400).json(result);
@@ -2223,13 +2285,15 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/practice', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, maxPlayers, matchMode, targetPoints } = (req.body || {}) as {
+    const { gameType, maxPlayers, teamMode, matchMode, targetPoints } = (req.body || {}) as {
       gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
       maxPlayers?: 2 | 4;
+      teamMode?: 'solo' | 'teams';
       matchMode?: 'single_round' | 'points';
       targetPoints?: number;
     };
     const result = sawtnaStore.startOnlinePracticeGame(uid, gameType, maxPlayers, {
+      teamMode,
       matchMode,
       targetPoints,
     });
@@ -2252,11 +2316,12 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/challenge', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, friendUid, maxPlayers, matchMode, targetPoints, stakeCurrency, entryFee } =
+    const { gameType, friendUid, maxPlayers, teamMode, matchMode, targetPoints, stakeCurrency, entryFee } =
       (req.body || {}) as {
         gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'shadow_threads';
         friendUid: string;
         maxPlayers?: 2 | 4;
+        teamMode?: 'solo' | 'teams';
         matchMode?: 'single_round' | 'points';
         targetPoints?: number;
         stakeCurrency?: 'coins' | 'gems';
@@ -2267,7 +2332,7 @@ async function startServer(): Promise<void> {
       gameType,
       friendUid,
       maxPlayers,
-      { matchMode, targetPoints, stakeCurrency, entryFee }
+      { teamMode, matchMode, targetPoints, stakeCurrency, entryFee }
     );
     if (!result.ok || !result.game || !result.invite) {
       res.status(400).json(result);
@@ -2542,6 +2607,7 @@ async function startServer(): Promise<void> {
       req.body?.gameType,
       req.body?.maxPlayers,
       {
+        teamMode: req.body?.teamMode,
         matchMode: req.body?.matchMode,
         targetPoints: req.body?.targetPoints,
       }
@@ -2951,11 +3017,13 @@ async function startServer(): Promise<void> {
       res.status(404).json(result);
       return;
     }
+    const spectators = getSpectatorsForGame(req.params.gameId);
     res.json({
       ok: true,
       game: result.game,
       chatMessages: result.chatMessages ?? [],
-      spectatorCount: getSpectatorCountForGame(req.params.gameId),
+      spectatorCount: spectators.length,
+      spectators,
     });
   });
 
@@ -5000,19 +5068,23 @@ async function startServer(): Promise<void> {
           }
           peer.spectatingGameId = gameId;
           if (prevGameId && prevGameId !== gameId) {
+            const prevSpectators = getSpectatorsForGame(prevGameId);
             broadcastToGameViewers(prevGameId, {
               type: 'spectate:count',
               gameId: prevGameId,
-              spectatorCount: getSpectatorCountForGame(prevGameId),
+              spectatorCount: prevSpectators.length,
+              spectators: prevSpectators,
             });
           }
-          const spectatorCount = getSpectatorCountForGame(gameId);
+          const spectators = getSpectatorsForGame(gameId);
+          const spectatorCount = spectators.length;
           ws.send(
             JSON.stringify({
               type: 'spectate:sync',
               game: view.game,
               chatMessages: view.chatMessages ?? [],
               spectatorCount,
+              spectators,
             })
           );
           const gamePins = serializePinnedThrows(pinnedThrowsByGame.get(gameId));
@@ -5023,6 +5095,7 @@ async function startServer(): Promise<void> {
             type: 'spectate:count',
             gameId,
             spectatorCount,
+            spectators,
           });
           sawtnaStore.logActivity({
             category: 'game',
@@ -5038,10 +5111,12 @@ async function startServer(): Promise<void> {
           const prevGameId = peer.spectatingGameId;
           peer.spectatingGameId = null;
           if (prevGameId) {
+            const prevSpectators = getSpectatorsForGame(prevGameId);
             broadcastToGameViewers(prevGameId, {
               type: 'spectate:count',
               gameId: prevGameId,
-              spectatorCount: getSpectatorCountForGame(prevGameId),
+              spectatorCount: prevSpectators.length,
+              spectators: prevSpectators,
             });
           }
           return;
@@ -5078,10 +5153,12 @@ async function startServer(): Promise<void> {
         }
         peersBySocket.delete(ws);
         if (watchedGameId) {
+          const leftSpectators = getSpectatorsForGame(watchedGameId);
           broadcastToGameViewers(watchedGameId, {
             type: 'spectate:count',
             gameId: watchedGameId,
-            spectatorCount: getSpectatorCountForGame(watchedGameId),
+            spectatorCount: leftSpectators.length,
+            spectators: leftSpectators,
           });
         }
       }

@@ -39,13 +39,14 @@ interface StoreViewProps {
     itemId: string
   ) => Promise<{ ok: boolean; error?: string; deductedAmount?: number; remainingCoins?: number; remainingGems?: number; currency?: CurrencyType }>;
   onEquipCosmetic: (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back' | 'uno_board',
     itemId: string
   ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 type StoreTab =
   | 'vip'
+  | 'uno_boards'
   | 'domino_boards'
   | 'domino_backs'
   | 'entry_banners'
@@ -58,6 +59,7 @@ type StoreTab =
 
 const STORE_TABS: Array<{ id: StoreTab; label: string; icon: typeof Crown }> = [
   { id: 'vip', label: 'VIP', icon: Crown },
+  { id: 'uno_boards', label: 'أغلفة الأونو', icon: Palette },
   { id: 'domino_boards', label: 'أغلفة الدومينو', icon: Gamepad2 },
   { id: 'domino_backs', label: 'ظهر الدومينو', icon: Layers },
   { id: 'entry_banners', label: 'إشعارات الدخول', icon: DoorOpen },
@@ -108,6 +110,7 @@ export function StoreView({
   const liveStickerPacks = pickLiveCategory('sticker_pack');
   const liveDominoBoards = pickLiveCategory('domino_board');
   const liveDominoBacks = pickLiveCategory('domino_back');
+  const liveUnoBoards = pickLiveCategory('uno_board');
   const liveThemes =
     storeThemes && storeThemes.length > 0
       ? storeThemes.filter((t) => t.enabled !== false)
@@ -121,6 +124,7 @@ export function StoreView({
     if (cat === 'entry_banner') return currentUser.equippedEntryBanner;
     if (cat === 'domino_board') return currentUser.equippedDominoBoard;
     if (cat === 'domino_back') return currentUser.equippedDominoBack;
+    if (cat === 'uno_board') return currentUser.equippedUnoBoard;
     return undefined;
   };
 
@@ -293,9 +297,9 @@ export function StoreView({
         </div>
       )}
 
-      {/* Prominent Domino Skins Spotlight (always reachable directly from Store front) */}
-      {(subTab === 'vip' || subTab === 'domino_boards' || subTab === 'domino_backs') &&
-        (liveDominoBoards.length > 0 || liveDominoBacks.length > 0) && (
+      {/* Prominent Games Skins Spotlight (always reachable directly from Store front) */}
+      {(subTab === 'vip' || subTab === 'uno_boards' || subTab === 'domino_boards' || subTab === 'domino_backs') &&
+        (liveUnoBoards.length > 0 || liveDominoBoards.length > 0 || liveDominoBacks.length > 0) && (
           <section
             data-testid="store-domino-spotlight"
             className="studio-panel relative overflow-hidden rounded-3xl border border-[#f2ca68]/50 p-3.5"
@@ -358,6 +362,18 @@ export function StoreView({
             <div className="relative mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
+                onClick={() => setSubTab('uno_boards')}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[11px] font-black transition-all ${
+                  subTab === 'uno_boards'
+                    ? 'luxe-gold-btn'
+                    : 'border border-amber-300/40 bg-[#12062a]/85 text-amber-100 hover:border-amber-300/75'
+                }`}
+              >
+                <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>أغلفة الأونو ({liveUnoBoards.length})</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setSubTab('domino_boards')}
                 className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[11px] font-black transition-all ${
                   subTab === 'domino_boards'
@@ -366,7 +382,7 @@ export function StoreView({
                 }`}
               >
                 <Gamepad2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>أغلفة الطاولة ({liveDominoBoards.length})</span>
+                <span>أغلفة الدومينو ({liveDominoBoards.length})</span>
               </button>
               <button
                 type="button"
@@ -383,6 +399,51 @@ export function StoreView({
             </div>
           </section>
         )}
+
+      {/* 1a. Uno Table Interface Covers */}
+      {subTab === 'uno_boards' && (
+        <div className="grid grid-cols-2 gap-3" data-testid="store-uno-boards-grid">
+          {liveUnoBoards.map((item) => (
+            <div key={item.id} className="studio-card flex flex-col overflow-hidden rounded-2xl p-2.5">
+              <div
+                className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-amber-300/45 shadow-inner"
+                style={item.wallpaperCss ? { background: item.wallpaperCss } : undefined}
+              >
+                {item.imageUrl && (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.name}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-1.5 rounded-lg border border-[#e7b74a]/70"
+                />
+                {/* Crisp miniature Uno card fan preview over the cover */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15"
+                >
+                  <div className="relative h-14 w-16">
+                    <div className="absolute right-1 top-1 h-12 w-8 -rotate-12 rounded-[6px] border-2 border-white bg-gradient-to-b from-rose-500 to-rose-700 shadow-[0_4px_10px_rgba(0,0,0,0.65)]" />
+                    <div className="absolute left-1 top-1 h-12 w-8 rotate-12 rounded-[6px] border-2 border-white bg-gradient-to-b from-sky-500 to-blue-700 shadow-[0_4px_10px_rgba(0,0,0,0.65)]" />
+                    <div className="absolute left-1/2 top-0 flex h-12 w-8 -translate-x-1/2 items-center justify-center rounded-[6px] border-2 border-white bg-gradient-to-b from-amber-300 to-amber-500 text-xs font-black text-[#1d0b02] shadow-[0_6px_14px_rgba(0,0,0,0.75)]">
+                      7
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2 truncate px-0.5 text-xs font-extrabold text-white">{item.name}</p>
+              <p className="mt-0.5 line-clamp-2 px-0.5 text-[10px] leading-snug text-slate-300/90">
+                {item.description}
+              </p>
+              {renderCosmeticFooter(item)}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* 1b. Domino Table Board Covers */}
       {subTab === 'domino_boards' && (

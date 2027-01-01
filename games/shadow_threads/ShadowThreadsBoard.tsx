@@ -26,7 +26,12 @@ import type {
   ShadowPiece,
   ShadowThreadsState,
 } from './engine.ts';
-import type { RoomGamePlayer, RoomGameState, UserProfile } from '../../src/types';
+import type {
+  GameSpectatorInfo,
+  RoomGamePlayer,
+  RoomGameState,
+  UserProfile,
+} from '../../src/types';
 
 const MAP = mapData as unknown as ShadowMapDefinition;
 
@@ -517,6 +522,8 @@ export interface ShadowThreadsBoardProps {
   game: RoomGameState;
   currentUser: UserProfile;
   isSpectating?: boolean;
+  spectatorCount?: number;
+  spectators?: GameSpectatorInfo[];
   wsReady?: boolean;
   busy?: boolean;
   errorMsg?: string;
@@ -544,6 +551,8 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
   game,
   currentUser,
   isSpectating = false,
+  spectatorCount = 0,
+  spectators = [],
   wsReady = true,
   busy = false,
   errorMsg = '',
@@ -572,6 +581,7 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
 
   const [selectedPieceId, setSelectedPieceId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [spectatorsOpen, setSpectatorsOpen] = useState(false);
   const [rollingVisual, setRollingVisual] = useState(false);
   const [spriteFrame, setSpriteFrame] = useState(0);
   const [displayDieValue, setDisplayDieValue] = useState<number>(st.lastRoll ?? 3);
@@ -1129,9 +1139,73 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
           >
             <Settings className="h-4 w-4" aria-hidden="true" />
           </button>
-          <div className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-300/45 bg-[#2a1252]/90 px-2.5 text-xs font-extrabold text-amber-100">
-            <Users className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-            <span className="font-mono-num">{game.players.length}</span>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSpectatorsOpen((v) => !v)}
+              aria-label="المشاهدون"
+              data-testid="shadow-spectators-btn"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-2.5 text-xs font-extrabold transition-colors ${
+                spectatorsOpen
+                  ? 'border-amber-200 bg-amber-400/25 text-amber-100'
+                  : 'border-amber-300/45 bg-[#2a1252]/90 text-amber-100 hover:border-amber-200'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+              <span className="font-mono-num">
+                {spectators.length > 0 ? spectators.length : spectatorCount}
+              </span>
+            </button>
+            {spectatorsOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-11 z-40 w-56 rounded-2xl border border-amber-300/45 bg-[#1b0b38]/97 p-3 text-xs text-white shadow-2xl"
+                dir="rtl"
+              >
+                <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                  <span className="font-extrabold text-amber-200">
+                    المشاهدون ({spectators.length > 0 ? spectators.length : spectatorCount})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSpectatorsOpen(false)}
+                    aria-label="إغلاق"
+                    className="text-purple-200/70 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {spectators.length === 0 ? (
+                  <p className="py-2.5 text-center text-[11px] font-semibold text-purple-200/75">
+                    {spectatorCount > 0
+                      ? `يوجد ${spectatorCount} مشاهد يتابع المباراة الآن`
+                      : 'لا يوجد مشاهدون حالياً'}
+                  </p>
+                ) : (
+                  <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
+                    {spectators.map((spec) => (
+                      <div
+                        key={spec.uid}
+                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-2 py-1.5"
+                      >
+                        {spec.avatarUrl ? (
+                          <img
+                            src={spec.avatarUrl}
+                            alt={spec.displayName}
+                            className="h-6 w-6 shrink-0 rounded-full object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-400/20 text-[10px] font-black text-amber-200">
+                            {spec.displayName.slice(0, 1)}
+                          </span>
+                        )}
+                        <span className="truncate text-[11px] font-bold">{spec.displayName}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1981,73 +2055,125 @@ export const ShadowThreadsBoard: React.FC<ShadowThreadsBoardProps> = ({
         </footer>
       </main>
 
-      {/* Finished Victory Overlay */}
-      {game.status === 'finished' && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="نتيجة مباراة خيوط الظل"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-        >
-          <div className="flex w-full max-w-[340px] flex-col items-center gap-3 rounded-3xl border-2 border-amber-300/65 bg-gradient-to-b from-[#331663] via-[#1f0b40] to-[#120526] p-6 text-center shadow-2xl">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-amber-200 bg-amber-400/20 text-amber-300">
-              <Crown className="h-7 w-7" />
-            </div>
-            <h2 className="font-display text-xl font-black text-amber-200">
-              {winnerPlayer?.uid === myUid
-                ? 'أحسنت! فزت بالمباراة'
-                : `فاز ${winnerPlayer?.displayName ?? 'المنافس'}`}
-            </h2>
-            <p className="text-xs font-bold text-purple-100/85">
-              أول لاعب يدخل قطعه الثلاث (3/3) إلى الملاذ الأخير يحسم خيوط الظل.
-            </p>
-            <div className="mt-1 grid w-full grid-cols-1 gap-1.5">
-              {game.players.map((p) => {
-                const m = playersMeta[p.uid];
-                const col = m?.color ?? st.playerColors?.[p.uid] ?? 'green';
-                const theme = COLOR_THEME[col];
-                return (
-                  <div
-                    key={p.uid}
-                    className="flex items-center justify-between rounded-xl border border-amber-300/25 bg-black/25 px-3 py-2 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-3 w-3 rounded-full"
-                        style={{ background: theme.primary }}
-                      />
-                      <span className="font-bold text-white">{p.displayName}</span>
+      {/* Finished / Forfeit Victory Overlay */}
+      {(game.status === 'finished' || Boolean(game.forfeitedUids?.includes(myUid))) && (() => {
+        const forfeitedSet = new Set(game.forfeitedUids ?? []);
+        const isViewerForfeited = forfeitedSet.has(myUid);
+        const isTeamsMode = game.teamMode === 'teams' && game.players.length === 4;
+        const winnerTeam =
+          isTeamsMode && winnerPlayer ? winnerPlayer.team : undefined;
+        const myPlayer = game.players.find((p) => p.uid === myUid);
+        const didMyTeamWin =
+          isTeamsMode &&
+          typeof winnerTeam === 'number' &&
+          myPlayer?.team === winnerTeam &&
+          !isViewerForfeited;
+        const didIWin =
+          !isViewerForfeited &&
+          (winnerPlayer?.uid === myUid || didMyTeamWin);
+        const summary =
+          (isViewerForfeited && game.status !== 'finished'
+            ? game.forfeitResults?.[myUid]
+            : undefined) ?? game.matchResult;
+        const myOutcome = summary?.outcomes?.find((o) => o.uid === myUid);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="نتيجة مباراة خيوط الظل"
+            data-testid="shadow-result-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          >
+            <div className="flex w-full max-w-[340px] flex-col items-center gap-3 rounded-3xl border-2 border-amber-300/65 bg-gradient-to-b from-[#331663] via-[#1f0b40] to-[#120526] p-6 text-center shadow-2xl">
+              <div className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-amber-200 bg-amber-400/20 text-amber-300">
+                <Crown className="h-7 w-7" />
+              </div>
+              <h2 className="font-display text-xl font-black text-amber-200">
+                {isViewerForfeited
+                  ? 'انسحبت من المباراة'
+                  : didIWin
+                    ? isTeamsMode
+                      ? `مبروك! فاز فريقك (فريق ${winnerTeam})`
+                      : 'أحسنت! فزت بالمباراة'
+                    : isTeamsMode && winnerTeam
+                      ? `فاز فريق ${winnerTeam}`
+                      : winnerPlayer
+                        ? `فاز ${winnerPlayer.displayName}`
+                        : 'انتهت المباراة'}
+              </h2>
+              <p className="text-xs font-bold text-purple-100/85">
+                {isViewerForfeited
+                  ? game.status !== 'finished'
+                    ? 'تم احتساب الجولة خسارة عليك، ويستمر باقي اللاعبين.'
+                    : 'تم احتساب هذه الجولة خسارة بسبب الانسحاب.'
+                  : myOutcome?.message ||
+                    'أول لاعب يدخل قطعه الثلاث (3/3) إلى الملاذ الأخير يحسم خيوط الظل.'}
+              </p>
+              <div className="mt-1 grid w-full grid-cols-1 gap-1.5">
+                {game.players.map((p) => {
+                  const m = playersMeta[p.uid];
+                  const col = m?.color ?? st.playerColors?.[p.uid] ?? 'green';
+                  const theme = COLOR_THEME[col];
+                  const pForfeited = forfeitedSet.has(p.uid);
+                  return (
+                    <div
+                      key={p.uid}
+                      className="flex items-center justify-between rounded-xl border border-amber-300/25 bg-black/25 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full"
+                          style={{ background: theme.primary }}
+                        />
+                        <span className="truncate font-bold text-white">{p.displayName}</span>
+                        {isTeamsMode && p.team && (
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-black ${
+                              p.team === 1
+                                ? 'bg-amber-400/25 text-amber-200'
+                                : 'bg-sky-400/25 text-sky-200'
+                            }`}
+                          >
+                            ف{p.team}
+                          </span>
+                        )}
+                        {pForfeited && (
+                          <span className="shrink-0 text-[9.5px] font-black text-rose-300">
+                            منسحب
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono-num shrink-0 font-black text-amber-200">
+                        {m?.finishedCount ?? 0}/3
+                      </span>
                     </div>
-                    <span className="font-mono-num font-black text-amber-200">
-                      {m?.finishedCount ?? 0}/3
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-2 flex w-full items-center gap-2">
-              {onPlayAgain && (
+                  );
+                })}
+              </div>
+              <div className="mt-2 flex w-full items-center gap-2">
+                {onPlayAgain && (
+                  <button
+                    type="button"
+                    onClick={() => void onPlayAgain(game)}
+                    className="luxe-gold-btn inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl text-xs font-black"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>العب مجدداً</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => void onPlayAgain(game)}
-                  className="luxe-gold-btn inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl text-xs font-black"
+                  onClick={onLeaveRoom}
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-amber-300/45 bg-white/10 text-xs font-extrabold text-amber-100 hover:bg-white/15"
                 >
-                  <RotateCcw className="h-4 w-4" />
-                  <span>العب مجدداً</span>
+                  <LogOut className="h-4 w-4" />
+                  <span>خروج</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={onLeaveRoom}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-amber-300/45 bg-white/10 text-xs font-extrabold text-amber-100 hover:bg-white/15"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>خروج</span>
-              </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Compact Settings / Rules Modal */}
       {settingsOpen && (

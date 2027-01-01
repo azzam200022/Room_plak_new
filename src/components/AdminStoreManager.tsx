@@ -52,6 +52,7 @@ const CATEGORY_META: Array<{
   { id: 'chat_frame', label: 'إطارات الدردشة', icon: MessageSquare },
   { id: 'chat_wallpaper', label: 'خلفية الدردشة', icon: ImageIcon },
   { id: 'sticker_pack', label: 'الملصقات', icon: Sticker },
+  { id: 'uno_board', label: 'أغلفة الأونو', icon: Palette },
   { id: 'domino_board', label: 'أغلفة الدومينو', icon: Palette },
   { id: 'domino_back', label: 'ظهر الدومينو', icon: Sparkles },
   { id: 'room_theme', label: 'خلفية الغرف', icon: Palette },

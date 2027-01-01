@@ -65,13 +65,11 @@ interface ChessRoomProps {
 }
 
 const FILES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
-const DEFAULT_CLOCK_SECONDS = 300; // 05:00 per side for visual match clock
+const CHESS_TURN_SECONDS = 30; // 30 seconds per move
 
 function formatClock(totalSeconds: number): string {
-  const clamped = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const clamped = Math.max(0, Math.ceil(totalSeconds));
+  return `${clamped}ث`;
 }
 
 function getInitials(name: string): string {
@@ -241,10 +239,7 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
   const [hintCollapsed, setHintCollapsed] = useState(false);
   const [is3DTilt, setIs3DTilt] = useState(true);
   const [audioSnap, setAudioSnap] = useState(() => unoAudioManager.getSnapshot());
-  const [clocks, setClocks] = useState<{ w: number; b: number }>({
-    w: DEFAULT_CLOCK_SECONDS,
-    b: DEFAULT_CLOCK_SECONDS,
-  });
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(CHESS_TURN_SECONDS);
 
   const chessState = game.state as unknown as ChessBoardSnapshot & {
     inCheck?: 'w' | 'b' | null;
@@ -252,7 +247,10 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
     moveHistory?: string[];
     capturedByWhite?: string[];
     capturedByBlack?: string[];
-    outcome?: 'ongoing' | 'checkmate' | 'stalemate' | 'resigned';
+    turnStartsAt?: number;
+    turnDurationMs?: number;
+    turnDeadlineAt?: number;
+    outcome?: 'ongoing' | 'checkmate' | 'stalemate' | 'resigned' | 'timeout';
   };
 
   const board = chessState.board ?? [];
@@ -308,26 +306,31 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
     unoAudioManager.setMicMuted(!isMyMicOn);
   }, [isMyMicOn]);
 
-  // Reset clocks cleanly on a brand new game
+  // 30-second per-turn countdown synced with server turnDeadlineAt (resets every move)
   useEffect(() => {
-    if (moveHistoryCount === 0 && game.status === 'playing') {
-      setClocks({ w: DEFAULT_CLOCK_SECONDS, b: DEFAULT_CLOCK_SECONDS });
+    if (game.status !== 'playing') {
+      setTurnSecondsLeft(0);
+      return;
     }
-  }, [game.id, moveHistoryCount, game.status]);
+    const durationMs =
+      chessState.turnDurationMs && chessState.turnDurationMs >= 1000
+        ? chessState.turnDurationMs
+        : CHESS_TURN_SECONDS * 1000;
+    const serverRefNow = game.updatedAt || Date.now();
+    const rawRemMs = chessState.turnDeadlineAt
+      ? Math.max(0, chessState.turnDeadlineAt - serverRefNow)
+      : durationMs;
+    const startPerf = performance.now();
+    const deadlinePerf = startPerf + Math.min(durationMs, rawRemMs);
 
-  // Smooth per-turn countdown clock
-  useEffect(() => {
-    if (game.status !== 'playing') return;
-    const timer = window.setInterval(() => {
-      setClocks((prev) => {
-        const next = { ...prev };
-        if (turnColor === 'w' && next.w > 0) next.w -= 1;
-        if (turnColor === 'b' && next.b > 0) next.b -= 1;
-        return next;
-      });
-    }, 1000);
+    const tick = () => {
+      const rem = Math.max(0, (deadlinePerf - performance.now()) / 1000);
+      setTurnSecondsLeft(Math.ceil(rem));
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
-  }, [game.status, turnColor]);
+  }, [game.id, game.status, game.updatedAt, turnColor, moveHistoryCount, chessState.turnDeadlineAt, chessState.turnDurationMs]);
 
   // Legal target squares for currently selected piece
   const legalTargets = useMemo(() => {
@@ -426,8 +429,10 @@ export const ChessRoom: React.FC<ChessRoomProps> = ({
   const speakerSet = useMemo(() => new Set(activeSpeakerUids), [activeSpeakerUids]);
   const meSpeaking = Boolean(mePlayer && speakerSet.has(mePlayer.uid));
   const oppSpeaking = Boolean(opponentPlayer && speakerSet.has(opponentPlayer.uid));
-  const myTimeStr = formatClock(clocks[myColor]);
-  const oppTimeStr = formatClock(clocks[oppColor]);
+  const myTimeStr =
+    game.status === 'playing' && turnColor === myColor ? formatClock(turnSecondsLeft) : `${CHESS_TURN_SECONDS}ث`;
+  const oppTimeStr =
+    game.status === 'playing' && turnColor === oppColor ? formatClock(turnSecondsLeft) : `${CHESS_TURN_SECONDS}ث`;
   const myCaptured = myColor === 'w' ? chessState.capturedByWhite ?? [] : chessState.capturedByBlack ?? [];
   const oppCaptured = oppColor === 'w' ? chessState.capturedByWhite ?? [] : chessState.capturedByBlack ?? [];
 

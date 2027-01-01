@@ -14,7 +14,13 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { CosmeticItem, DominoMatchMode, GameChatMessage, RoomGamePlayer } from '../types';
+import type {
+  CosmeticItem,
+  DominoMatchMode,
+  GameChatMessage,
+  GameSpectatorInfo,
+  RoomGamePlayer,
+} from '../types';
 import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { Avatar } from './Avatar';
 import { GamePlayerAvatarCard } from './GamePlayerAvatarCard';
@@ -99,6 +105,7 @@ export interface DominoBoardLuxuryProps {
   players?: DominoPlayerCardData[];
   activePopover?: 'none' | 'ranks' | 'players' | 'settings';
   spectatorCount?: number;
+  spectators?: GameSpectatorInfo[];
   sfxMuted?: boolean;
   isAutoPlay?: boolean;
   reactionsOpen?: boolean;
@@ -441,15 +448,16 @@ export function computeSerpentineDominoLayout(
 
     if (phase === 'right') {
       if (rowUsedWidth >= rowWidthBudget && idx > 0) {
-        // 90° L-turn DOWN attached flush to the right edge of the last horizontal tile
+        // 90° L-turn DOWN attached flush to the right edge of the last horizontal tile;
+        // its middle dividing line aligns dead-center with rowCenterY of the preceding tile.
         orientation = 'vertical';
         w = S;
         h = L;
         turnAnchorX = cursorX;
         x = turnAnchorX;
-        y = rowCenterY - S / 2;
-        firstPip = lv; // top half kisses previous tile's right half
-        secondPip = rv; // bottom half points down
+        y = rowCenterY - L / 2;
+        firstPip = lv;
+        secondPip = rv;
         turnBottomY = y + h;
         phase = 'turn_right_1';
       } else {
@@ -519,15 +527,16 @@ export function computeSerpentineDominoLayout(
       }
     } else if (phase === 'left') {
       if (rowUsedWidth >= rowWidthBudget) {
-        // 90° L-turn DOWN attached flush to the left edge of the last horizontal tile
+        // 90° L-turn DOWN attached flush to the left edge of the last horizontal tile;
+        // its middle dividing line aligns dead-center with rowCenterY of the preceding tile.
         orientation = 'vertical';
         w = S;
         h = L;
         turnAnchorX = cursorX - S;
         x = turnAnchorX;
-        y = rowCenterY - S / 2;
-        firstPip = lv; // top half kisses previous tile's left half
-        secondPip = rv; // bottom half points down
+        y = rowCenterY - L / 2;
+        firstPip = lv;
+        secondPip = rv;
         turnBottomY = y + h;
         phase = 'turn_left_1';
       } else {
@@ -766,6 +775,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
   players = [],
   activePopover = 'none',
   spectatorCount = 0,
+  spectators = [],
   sfxMuted = false,
   isAutoPlay = false,
   reactionsOpen = false,
@@ -851,9 +861,9 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
 
   const fitScale = useMemo(() => {
     if (chain.length === 0) return 1;
-    const scaleX = (stageSize.width - 12) / layout.width;
-    const scaleY = (stageSize.height - 12) / layout.height;
-    return Math.max(0.45, Math.min(1.26, Math.min(scaleX, scaleY)));
+    const scaleX = (stageSize.width - 10) / layout.width;
+    const scaleY = (stageSize.height - 10) / layout.height;
+    return Math.max(0.36, Math.min(1.24, Math.min(scaleX, scaleY)));
   }, [chain.length, layout.width, layout.height, stageSize.width, stageSize.height]);
 
   // Flipped (face-down) Domino tile racks showing each opponent's equipped Store tile-back skin (no pips visible)
@@ -1272,14 +1282,19 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                 <button
                   type="button"
                   onClick={() => onTogglePopover('players')}
-                  aria-label="قائمة اللاعبين والمشاهدين"
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border backdrop-blur-sm transition-all sm:h-9 sm:w-9 ${
+                  aria-label="المشاهدون"
+                  className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border backdrop-blur-sm transition-all sm:h-9 sm:w-9 ${
                     activePopover === 'players'
                       ? 'border-amber-200 bg-amber-400/25 text-amber-200'
                       : 'border-[#e3b94b]/65 bg-[#1b0a38]/82 text-amber-300'
                   }`}
                 >
                   <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  {spectatorCount > 0 && (
+                    <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black text-[#1c0738] shadow">
+                      {spectatorCount > 99 ? '99+' : spectatorCount}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1354,7 +1369,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-extrabold text-amber-200">
-                    المتنافسون ({players.length}) · المشاهدون ({spectatorCount})
+                    المشاهدون ({spectators.length > 0 ? spectators.length : spectatorCount})
                   </span>
                   <button
                     type="button"
@@ -1365,28 +1380,30 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {players.map((item) => (
-                    <button
-                      key={item.player.uid}
-                      type="button"
-                      disabled={item.isSelf}
-                      onClick={() => {
-                        onClosePopover?.();
-                        onPlayerClick?.(item.player, item.isSelf);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-75"
-                    >
-                      <Avatar
-                        src={item.player.avatarUrl}
-                        name={item.player.displayName}
-                        size="xs"
-                        avatarFrameId={item.player.avatarFrame}
-                      />
-                      <span>{item.player.displayName}</span>
-                    </button>
-                  ))}
-                </div>
+                {spectators.length === 0 ? (
+                  <p className="py-2 text-center text-[11px] font-semibold text-purple-200/75">
+                    {spectatorCount > 0
+                      ? `يوجد ${spectatorCount} مشاهد يتابع المباراة الآن`
+                      : 'لا يوجد مشاهدون حالياً'}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {spectators.map((spec) => (
+                      <div
+                        key={spec.uid}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-white"
+                      >
+                        <Avatar
+                          src={spec.avatarUrl}
+                          name={spec.displayName}
+                          size="xs"
+                          avatarFrameId={spec.avatarFrame}
+                        />
+                        <span>{spec.displayName}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

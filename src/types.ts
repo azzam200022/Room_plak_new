@@ -69,6 +69,7 @@ export interface UserProfile {
   equippedEntryBanner?: string;
   equippedDominoBoard?: string;
   equippedDominoBack?: string;
+  equippedUnoBoard?: string;
   favoriteRoomIds?: string[];
   isOnline?: boolean;
   currentRoomId?: string | null;
@@ -375,7 +376,8 @@ export type CosmeticCategory =
   | 'entry_banner'
   | 'sticker_pack'
   | 'domino_board'
-  | 'domino_back';
+  | 'domino_back'
+  | 'uno_board';
 
 export interface CosmeticItem {
   id: string;
@@ -666,10 +668,18 @@ export interface RoomGamePlayer {
   tempAvatarFrameExpiresAt?: number;
   dominoBoardCover?: string;
   dominoTileBack?: string;
+  unoBoardCover?: string;
   bio?: string;
   seat: number;
   team?: number;
   color?: 'red' | 'green' | 'yellow' | 'blue' | 'white' | 'black';
+}
+
+export interface GameSpectatorInfo {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  avatarFrame?: string;
 }
 
 export interface MatchPlayerOutcome {
@@ -706,6 +716,7 @@ export interface RoomGameState {
   invitedUids?: string[];
   gameType: RoomGameType;
   maxPlayers?: 2 | 4;
+  teamMode?: 'solo' | 'teams';
   matchMode?: DominoMatchMode;
   targetPoints?: number;
   entryFee?: number;

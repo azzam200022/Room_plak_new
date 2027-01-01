@@ -40,6 +40,7 @@ import type {
   DominoRoundRecord,
   FriendshipRecord,
   GameChatMessage,
+  GameSpectatorInfo,
   GiftItem,
   PinnedThrowState,
   PublicUserProfile,
@@ -138,6 +139,7 @@ export interface GamePlayArenaOverlayProps {
   giftCatalog?: GiftItem[];
   matchChatMessages?: GameChatMessage[];
   spectatorCount?: number;
+  spectators?: GameSpectatorInfo[];
   isSpectating?: boolean;
   wsReady?: boolean;
   agoraHasActiveSpeaker?: boolean;
@@ -604,6 +606,7 @@ export function GamePlayArenaOverlay({
   giftCatalog = [],
   matchChatMessages = [],
   spectatorCount = 0,
+  spectators = [],
   isSpectating = false,
   wsReady = true,
   agoraHasActiveSpeaker = false,
@@ -1465,9 +1468,9 @@ export function GamePlayArenaOverlay({
     .filter((p) => p.uid !== snlBottomPlayer?.uid)
     .slice(0, 3);
 
-  const runAction = async (action: Record<string, unknown>) => {
+  const runAction = async (action: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> => {
     gameSoundFx.unlock();
-    if (inFlightRef.current) return;
+    if (inFlightRef.current) return { ok: false };
     inFlightRef.current = true;
     setBusy(true);
     setErrorMsg('');
@@ -1477,6 +1480,7 @@ export function GamePlayArenaOverlay({
         setErrorMsg(res.error);
         gameSoundFx.playErrorBuzz();
       }
+      return res;
     } finally {
       inFlightRef.current = false;
       setBusy(false);
@@ -1625,6 +1629,8 @@ export function GamePlayArenaOverlay({
           game={game}
           currentUser={currentUser}
           isSpectating={spectatorMode}
+          spectatorCount={spectatorCount}
+          spectators={spectators}
           wsReady={wsReady}
           busy={busy}
           errorMsg={errorMsg}
@@ -1737,6 +1743,73 @@ export function GamePlayArenaOverlay({
             </form>
           </div>
         )}
+
+        {confirmForfeitOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تأكيد الخروج والانسحاب"
+            data-testid="forfeit-confirm-modal"
+            className="pointer-events-auto fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            dir="rtl"
+          >
+            <div className="w-full max-w-sm rounded-3xl border-2 border-rose-400/55 bg-gradient-to-b from-[#2b1046] via-[#1b0933] to-[#110524] p-5 text-center text-white shadow-[0_24px_70px_rgba(4,2,14,0.92)]">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-rose-400/55 bg-rose-500/20 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.3)]">
+                <AlertTriangle className="h-7 w-7" aria-hidden="true" />
+              </div>
+
+              <h3 className="mt-3 font-display text-base font-black text-rose-100">
+                تنبيه: ستخسر هذه الجولة
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-slate-200">
+                في حال الخروج أو الانسحاب الآن ستُحتسب هذه الجولة خسارة عليك ولن تحصل على مكافأة الفوز، وستظهر لك نتيجة المباراة مباشرة.
+              </p>
+              {game.players.length > 2 && (
+                <p className="mt-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                  سيستمر باقي اللاعبين في إكمال هذه الجولة تلقائياً.
+                </p>
+              )}
+
+              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="confirm-forfeit-btn"
+                  onClick={() =>
+                    void (async () => {
+                      const res = await runAction({ type: 'forfeit' });
+                      setConfirmForfeitOpen(false);
+                      if (!res.ok) {
+                        onCloseView();
+                      }
+                    })()
+                  }
+                  className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg transition-transform active:scale-95 disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Flag className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>تأكيد الانسحاب (خسارة)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="cancel-forfeit-btn"
+                  onClick={() => {
+                    gameSoundFx.playUiTap();
+                    setConfirmForfeitOpen(false);
+                  }}
+                  className="inline-flex min-h-[46px] items-center justify-center rounded-2xl border border-white/20 bg-white/10 px-3 text-xs font-extrabold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+                >
+                  متابعة اللعب
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1753,6 +1826,9 @@ export function GamePlayArenaOverlay({
           matchChatMessages={matchChatMessages}
           wsReady={wsReady}
           isSpectating={spectatorMode}
+          boardCoverId={
+            amInGame ? currentUser.equippedUnoBoard : game.players[0]?.unoBoardCover
+          }
           agoraHasActiveSpeaker={agoraHasActiveSpeaker}
           activeSpeakerUids={activeSpeakerUids}
           pinnedThrowsByUid={pinnedThrowsByUid}
@@ -2026,8 +2102,11 @@ export function GamePlayArenaOverlay({
                   data-testid="confirm-forfeit-btn"
                   onClick={() =>
                     void (async () => {
-                      await runAction({ type: 'forfeit' });
+                      const res = await runAction({ type: 'forfeit' });
                       setConfirmForfeitOpen(false);
+                      if (!res.ok) {
+                        onCloseView();
+                      }
                     })()
                   }
                   className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg transition-transform active:scale-95 disabled:opacity-50"
@@ -2547,8 +2626,11 @@ export function GamePlayArenaOverlay({
                   data-testid="confirm-forfeit-btn"
                   onClick={() =>
                     void (async () => {
-                      await runAction({ type: 'forfeit' });
+                      const res = await runAction({ type: 'forfeit' });
                       setConfirmForfeitOpen(false);
+                      if (!res.ok) {
+                        onCloseView();
+                      }
                     })()
                   }
                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg"
@@ -2573,8 +2655,8 @@ export function GamePlayArenaOverlay({
           </div>
         )}
 
-        {/* Finished Match Royal Result Modal */}
-        {isFinished && (
+        {/* Finished / Forfeit Match Royal Result Modal */}
+        {(isFinished || isViewerForfeited) && (
           <div
             role="dialog"
             aria-modal="true"
@@ -2588,16 +2670,26 @@ export function GamePlayArenaOverlay({
                 <Trophy className="h-8 w-8 text-amber-300" aria-hidden="true" />
               </div>
               <h3 className="mt-3 font-display text-lg font-black text-amber-200">
-                {isDraw ? 'تعادل متكافئ!' : isWinner ? 'مبروك! فزت بالمباراة' : 'انتهت الجولة'}
+                {isViewerForfeited
+                  ? 'انسحبت من المباراة'
+                  : isDraw
+                    ? 'تعادل متكافئ!'
+                    : isWinner
+                      ? 'مبروك! فزت بالمباراة'
+                      : 'خسرت الجولة'}
               </h3>
               <p className="mt-1.5 text-xs text-purple-100/90">
-                {chessOutcome === 'checkmate'
-                  ? 'كش مات حاسمة على الرقعة الملكية.'
-                  : chessOutcome === 'resigned'
-                    ? 'انتهت المباراة بالانسحاب.'
-                    : chessOutcome === 'stalemate'
-                      ? 'تعادل بسبب عدم توفر نقلات قانونية.'
-                      : 'مواجهة شطرنج رائعة!'}
+                {isViewerForfeited
+                  ? 'تم احتساب مباراة الشطرنج خسارة بسبب الانسحاب.'
+                  : chessOutcome === 'checkmate'
+                    ? 'كش مات حاسمة على الرقعة الملكية.'
+                    : chessOutcome === 'timeout'
+                      ? 'انتهى وقت الدور (30 ثانية).'
+                      : chessOutcome === 'resigned'
+                        ? 'انتهت المباراة بالانسحاب.'
+                        : chessOutcome === 'stalemate'
+                          ? 'تعادل بسبب عدم توفر نقلات قانونية.'
+                          : 'مواجهة شطرنج رائعة!'}
               </p>
               <div className="mt-4 flex flex-col gap-2">
                 {onPlayAgain && (
@@ -2611,10 +2703,15 @@ export function GamePlayArenaOverlay({
                 )}
                 <button
                   type="button"
-                  onClick={onCloseView}
+                  onClick={() => {
+                    if (!spectatorMode && (game.scope === 'online' || game.hostUid === currentUser.uid)) {
+                      void onCloseGame(game.id).catch(() => undefined);
+                    }
+                    onCloseView();
+                  }}
                   className="min-h-[42px] w-full rounded-2xl border border-white/20 bg-white/10 text-xs font-bold text-white hover:bg-white/20"
                 >
-                  العودة للغرفة
+                  {game.scope === 'online' ? 'خروج' : 'العودة للغرفة'}
                 </button>
               </div>
             </div>
@@ -2910,6 +3007,7 @@ export function GamePlayArenaOverlay({
               players={playerCards}
               activePopover={snlPopover}
               spectatorCount={spectatorCount}
+              spectators={spectators}
               sfxMuted={sfxMuted}
               isAutoPlay={isMyDominoAuto}
               reactionsOpen={snlReactionsOpen}
@@ -3087,14 +3185,19 @@ export function GamePlayArenaOverlay({
                   <button
                     type="button"
                     onClick={() => setSnlPopover((p) => (p === 'players' ? 'none' : 'players'))}
-                    aria-label="قائمة اللاعبين والمشاهدين"
-                    className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-all ${
+                    aria-label="المشاهدون"
+                    className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-all ${
                       snlPopover === 'players'
                         ? 'border-amber-200 bg-amber-400/25 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
                         : 'border-amber-300/65 bg-gradient-to-b from-[#2b1352] to-[#170933] text-amber-300 hover:border-amber-200'
                     }`}
                   >
                     <Users className="h-4 w-4" aria-hidden="true" />
+                    {spectatorCount > 0 && (
+                      <span className="font-mono-num absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black text-[#1c0738] shadow">
+                        {spectatorCount > 99 ? '99+' : spectatorCount}
+                      </span>
+                    )}
                   </button>
 
                   <button
@@ -3159,7 +3262,7 @@ export function GamePlayArenaOverlay({
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-extrabold text-amber-200">
-                          المتنافسون ({game.players.length}) · المشاهدون ({spectatorCount})
+                          المشاهدون ({spectators.length > 0 ? spectators.length : spectatorCount})
                         </span>
                         <button
                           type="button"
@@ -3170,28 +3273,30 @@ export function GamePlayArenaOverlay({
                           <X className="h-4 w-4" />
                         </button>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {game.players.map((p) => (
-                          <button
-                            key={p.uid}
-                            type="button"
-                            disabled={p.uid === currentUser.uid}
-                            onClick={() => {
-                              setSnlPopover('none');
-                              openPlayerProfile(p);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-75"
-                          >
-                            <Avatar
-                              src={p.avatarUrl}
-                              name={p.displayName}
-                              size="xs"
-                              avatarFrameId={p.uid === currentUser.uid ? currentUser.equippedAvatarFrame : p.avatarFrame}
-                            />
-                            <span>{p.displayName}</span>
-                          </button>
-                        ))}
-                      </div>
+                      {spectators.length === 0 ? (
+                        <p className="py-2 text-center text-[11px] font-semibold text-purple-200/75">
+                          {spectatorCount > 0
+                            ? `يوجد ${spectatorCount} مشاهد يتابع المباراة الآن`
+                            : 'لا يوجد مشاهدون حالياً'}
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {spectators.map((spec) => (
+                            <div
+                              key={spec.uid}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-white"
+                            >
+                              <Avatar
+                                src={spec.avatarUrl}
+                                name={spec.displayName}
+                                size="xs"
+                                avatarFrameId={spec.avatarFrame}
+                              />
+                              <span>{spec.displayName}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -4179,6 +4284,23 @@ export function GamePlayArenaOverlay({
                     {GAME_TITLES[game.gameType]}
                     {summary?.reasonText ? ` · ${summary.reasonText}` : ''}
                   </p>
+                  {game.teamMode === 'teams' && game.players.length === 4 && (() => {
+                    const winP = game.players.find((p) => p.uid === game.winnerUid);
+                    if (!winP?.team) return null;
+                    return (
+                      <div className="mt-1.5 flex justify-center">
+                        <span
+                          className={`rounded-full border px-3 py-0.5 text-[10.5px] font-black ${
+                            winP.team === 1
+                              ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
+                              : 'border-sky-300/60 bg-sky-400/20 text-sky-200'
+                          }`}
+                        >
+                          الفريق الفائز: فريق {winP.team}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {/* Ranked Podium Columns (1st–4th) */}
                   <div
@@ -4280,6 +4402,21 @@ export function GamePlayArenaOverlay({
                             <p className="w-full truncate text-center text-[11px] font-black text-white sm:text-xs">
                               {o.displayName}
                             </p>
+                            {game.teamMode === 'teams' && game.players.length === 4 && (() => {
+                              const teamVal = game.players.find((p) => p.uid === o.uid)?.team;
+                              if (!teamVal) return null;
+                              return (
+                                <span
+                                  className={`mt-0.5 rounded px-1.5 py-0.2 text-[9px] font-black ${
+                                    teamVal === 1
+                                      ? 'bg-amber-400/25 text-amber-200'
+                                      : 'bg-sky-400/25 text-sky-200'
+                                  }`}
+                                >
+                                  ف{teamVal}
+                                </span>
+                              );
+                            })()}
 
                             <div className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full border border-amber-300/35 bg-[#0f0624]/90 px-2 py-0.5 shadow">
                               <Coins className="h-3 w-3 shrink-0 text-amber-400" aria-hidden="true" />
@@ -4918,8 +5055,11 @@ export function GamePlayArenaOverlay({
                   data-testid="confirm-forfeit-btn"
                   onClick={() =>
                     void (async () => {
-                      await runAction({ type: 'forfeit' });
+                      const res = await runAction({ type: 'forfeit' });
                       setConfirmForfeitOpen(false);
+                      if (!res.ok) {
+                        onCloseView();
+                      }
                     })()
                   }
                   className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rose-300/60 bg-gradient-to-b from-rose-500 to-rose-700 px-3 text-xs font-black text-white shadow-lg transition-transform active:scale-95 disabled:opacity-50"

@@ -51,6 +51,7 @@ import type {
   FeedStory,
   FriendshipRecord,
   GameChatMessage,
+  GameSpectatorInfo,
   GiftEvent,
   GiftItem,
   GiftPreferences,
@@ -320,6 +321,7 @@ function AppShell() {
   const [spectatingGame, setSpectatingGame] = useState<RoomGameState | null>(null);
   const [gameChatByGameId, setGameChatByGameId] = useState<Record<string, GameChatMessage[]>>({});
   const [spectatorCountByGameId, setSpectatorCountByGameId] = useState<Record<string, number>>({});
+  const [spectatorsByGameId, setSpectatorsByGameId] = useState<Record<string, GameSpectatorInfo[]>>({});
 
   const [activeTab, setActiveTab] = useState<AppTab>('rooms');
   const [selectedCategory, setSelectedCategory] = useState<RoomCategory>('الكل');
@@ -941,6 +943,12 @@ function AppShell() {
               const countVal = data.spectatorCount;
               setSpectatorCountByGameId((prev) => ({ ...prev, [game.id]: countVal }));
             }
+            if (Array.isArray(data.spectators)) {
+              setSpectatorsByGameId((prev) => ({
+                ...prev,
+                [game.id]: data.spectators as GameSpectatorInfo[],
+              }));
+            }
           } else if (type === 'game:closed' && data.roomId) {
             const rid = String(data.roomId);
             setActiveGamesByRoom((prev) => {
@@ -991,6 +999,12 @@ function AppShell() {
               const countVal = data.spectatorCount;
               setSpectatorCountByGameId((prev) => ({ ...prev, [g.id]: countVal }));
             }
+            if (Array.isArray(data.spectators)) {
+              setSpectatorsByGameId((prev) => ({
+                ...prev,
+                [g.id]: data.spectators as GameSpectatorInfo[],
+              }));
+            }
             if (searchingOnlineGameIdRef.current === g.id && g.status === 'playing') {
               setSearchingOnlineGameId(null);
               setActiveOnlineGameId(g.id);
@@ -1030,6 +1044,12 @@ function AppShell() {
               const countVal = data.spectatorCount;
               setSpectatorCountByGameId((prev) => ({ ...prev, [g.id]: countVal }));
             }
+            if (Array.isArray(data.spectators)) {
+              setSpectatorsByGameId((prev) => ({
+                ...prev,
+                [g.id]: data.spectators as GameSpectatorInfo[],
+              }));
+            }
           } else if (type === 'spectate:state' && data.game) {
             const g = data.game as RoomGameState;
             setSpectatingGame((prev) => (prev && prev.id === g.id ? g : prev));
@@ -1037,10 +1057,22 @@ function AppShell() {
               const countVal = data.spectatorCount;
               setSpectatorCountByGameId((prev) => ({ ...prev, [g.id]: countVal }));
             }
+            if (Array.isArray(data.spectators)) {
+              setSpectatorsByGameId((prev) => ({
+                ...prev,
+                [g.id]: data.spectators as GameSpectatorInfo[],
+              }));
+            }
           } else if (type === 'spectate:count' && data.gameId && typeof data.spectatorCount === 'number') {
             const gid = String(data.gameId);
             const countVal = data.spectatorCount;
             setSpectatorCountByGameId((prev) => ({ ...prev, [gid]: countVal }));
+            if (Array.isArray(data.spectators)) {
+              setSpectatorsByGameId((prev) => ({
+                ...prev,
+                [gid]: data.spectators as GameSpectatorInfo[],
+              }));
+            }
           } else if (type === 'spectate:closed' && data.gameId) {
             const gid = String(data.gameId);
             setSpectatingGame((prev) => {
@@ -1298,6 +1330,12 @@ function AppShell() {
               ...prev,
               [watchedGameId]: view.spectatorCount,
             }));
+            if (Array.isArray(view.spectators)) {
+              setSpectatorsByGameId((prev) => ({
+                ...prev,
+                [watchedGameId]: view.spectators ?? [],
+              }));
+            }
             setSpectatingGame((prev) =>
               prev && prev.id === watchedGameId ? view.game : prev
             );
@@ -1331,6 +1369,12 @@ function AppShell() {
           ...prev,
           [watchedGameId]: view.spectatorCount,
         }));
+        if (Array.isArray(view.spectators)) {
+          setSpectatorsByGameId((prev) => ({
+            ...prev,
+            [watchedGameId]: view.spectators ?? [],
+          }));
+        }
       })
       .catch(() => {});
 
@@ -2247,6 +2291,9 @@ function AppShell() {
       setSpectatingGame(view.game);
       setGameChatByGameId((prev) => ({ ...prev, [gameId]: view.chatMessages }));
       setSpectatorCountByGameId((prev) => ({ ...prev, [gameId]: view.spectatorCount }));
+      if (Array.isArray(view.spectators)) {
+        setSpectatorsByGameId((prev) => ({ ...prev, [gameId]: view.spectators ?? [] }));
+      }
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'game:watch', gameId }));
       }
@@ -2477,7 +2524,7 @@ function AppShell() {
   };
 
   const handleEquipCosmetic = async (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back' | 'uno_board',
     itemId: string
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
@@ -2685,6 +2732,7 @@ function AppShell() {
     matchConfig?: {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
       stakeCurrency?: 'coins' | 'gems';
       entryFee?: number;
     }
@@ -2728,7 +2776,11 @@ function AppShell() {
   const handlePracticeOnlineGame = async (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
+    }
   ) => {
     try {
       const res = await startOnlinePracticeGameApi(
@@ -2760,6 +2812,7 @@ function AppShell() {
     matchConfig?: {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
       stakeCurrency?: 'coins' | 'gems';
       entryFee?: number;
     }
@@ -4025,6 +4078,11 @@ function AppShell() {
                 ? spectatorCountByGameId[activeGamesByRoom[activeRoom.id].id] ?? 0
                 : 0
             }
+            spectators={
+              activeGamesByRoom[activeRoom.id]?.id
+                ? spectatorsByGameId[activeGamesByRoom[activeRoom.id].id] ?? []
+                : []
+            }
             wsReady={wsReady}
             agoraHasActiveSpeaker={agoraHasActiveSpeaker}
             activeSpeakerUids={Array.from(
@@ -4117,12 +4175,15 @@ function AppShell() {
                   activeRoom.id,
                   finishedGame.gameType,
                   finishedGame.maxPlayers,
-                  finishedGame.gameType === 'domino'
-                    ? {
-                        matchMode: finishedGame.matchMode,
-                        targetPoints: finishedGame.targetPoints,
-                      }
-                    : undefined
+                  {
+                    ...(finishedGame.gameType === 'domino'
+                      ? {
+                          matchMode: finishedGame.matchMode,
+                          targetPoints: finishedGame.targetPoints,
+                        }
+                      : {}),
+                    teamMode: finishedGame.teamMode,
+                  }
                 );
                 let nextGame = created.game;
                 if (wasPractice) {
@@ -4177,6 +4238,7 @@ function AppShell() {
             giftCatalog={giftCatalog}
             matchChatMessages={gameChatByGameId[activeOnlineGame.id] ?? []}
             spectatorCount={spectatorCountByGameId[activeOnlineGame.id] ?? 0}
+            spectators={spectatorsByGameId[activeOnlineGame.id] ?? []}
             wsReady={wsReady}
             agoraHasActiveSpeaker={agoraHasActiveSpeaker}
             activeSpeakerUids={isMicSpeaking ? [currentUser.uid] : []}
@@ -4247,13 +4309,15 @@ function AppShell() {
                 p.uid.startsWith('bot_practice_')
               );
               const targetMax = finishedGame.maxPlayers ?? (finishedGame.gameType === 'chess' ? 2 : 4);
-              const matchConfig =
-                finishedGame.gameType === 'domino'
+              const matchConfig = {
+                ...(finishedGame.gameType === 'domino'
                   ? {
                       matchMode: finishedGame.matchMode,
                       targetPoints: finishedGame.targetPoints,
                     }
-                  : undefined;
+                  : {}),
+                teamMode: finishedGame.teamMode,
+              };
               setOnlineGames((prev) => prev.filter((g) => g.id !== finishedGame.id));
               if (wasPractice) {
                 await handlePracticeOnlineGame(finishedGame.gameType, targetMax, matchConfig);
@@ -4343,6 +4407,7 @@ function AppShell() {
           giftCatalog={giftCatalog}
           matchChatMessages={gameChatByGameId[spectatingGame.id] ?? []}
           spectatorCount={spectatorCountByGameId[spectatingGame.id] ?? 0}
+          spectators={spectatorsByGameId[spectatingGame.id] ?? []}
           isSpectating
           wsReady={wsReady}
           agoraHasActiveSpeaker={agoraHasActiveSpeaker}

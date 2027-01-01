@@ -55,6 +55,7 @@ import {
 import { unoAudioManager, type UnoAudioStateSnapshot } from '../audioManager';
 import { GameStickerPicker } from './GameStickerPicker';
 import { PinnedThrowBadge } from './ThrowableStageOverlay';
+import unoTableFeltBg from '../assets/images/uno_table_felt_bg_1798770733411.jpg';
 
 export interface UnoRoomProps {
   game: RoomGameState;
@@ -67,6 +68,7 @@ export interface UnoRoomProps {
   activeSpeakerUids?: string[];
   mutedUids?: string[];
   pinnedThrowsByUid?: Record<string, PinnedThrowState>;
+  boardCoverId?: string;
   onToggleMic?: () => void;
   onOpenGifts?: () => void;
   onSelectPlayer?: (player: RoomGameState['players'][number]) => void;
@@ -737,6 +739,7 @@ export function UnoRoom({
   activeSpeakerUids = [],
   mutedUids = [],
   pinnedThrowsByUid = {},
+  boardCoverId,
   onToggleMic,
   onOpenGifts,
   onSelectPlayer,
@@ -746,6 +749,37 @@ export function UnoRoom({
   onLeaveRoom,
 }: UnoRoomProps) {
   const unoState = game.state as unknown as UnoMatchState;
+  const activeBoardCover = useMemo(
+    () => (boardCoverId ? findCosmeticItem(boardCoverId) : undefined),
+    [boardCoverId]
+  );
+  const activeBoardImg =
+    activeBoardCover?.category === 'uno_board' && activeBoardCover.imageUrl
+      ? activeBoardCover.imageUrl
+      : unoTableFeltBg;
+  const activeBoardGradient =
+    activeBoardCover?.category === 'uno_board' && activeBoardCover.wallpaperCss
+      ? activeBoardCover.wallpaperCss
+      : 'radial-gradient(ellipse 92% 76% at 50% 48%, #441e82 0%, #250d4d 60%, #160730 100%)';
+  const isViewerForfeited = Boolean(game.forfeitedUids?.includes(currentUser.uid));
+  const showResultModal = game.status === 'finished' || isViewerForfeited;
+  const isTeamMatch = game.teamMode === 'teams';
+  const winnerPlayerObj = game.winnerUid
+    ? game.players.find((p) => p.uid === game.winnerUid) ?? null
+    : null;
+  const winningTeam =
+    isTeamMatch && typeof winnerPlayerObj?.team === 'number' ? winnerPlayerObj.team : null;
+  const viewerOutcomeObj = useMemo(() => {
+    const src = isViewerForfeited && game.status !== 'finished'
+      ? game.forfeitResults?.[currentUser.uid]
+      : game.matchResult;
+    return src?.outcomes?.find((o) => o.uid === currentUser.uid) ?? null;
+  }, [isViewerForfeited, game.status, game.forfeitResults, game.matchResult, currentUser.uid]);
+  const iWonUno =
+    game.status === 'finished' &&
+    (winningTeam !== null
+      ? game.players.find((p) => p.uid === currentUser.uid)?.team === winningTeam
+      : game.winnerUid === currentUser.uid);
   const myHand = useMemo(
     () => sortUnoHand(unoState.hands?.[currentUser.uid] ?? []),
     [unoState.hands, currentUser.uid]
@@ -1324,6 +1358,19 @@ export function UnoRoom({
     >
       {/* إطار الموبايل العمودي (Portrait 9:16 بدون تمرير أفقي) */}
       <div className="relative flex h-full w-full max-w-[430px] flex-col overflow-hidden overflow-x-hidden bg-[radial-gradient(ellipse_95%_65%_at_50%_40%,#3d1d73_0%,#1c0a3a_58%,#0f0420_100%)] shadow-[0_0_80px_rgba(124,58,237,0.32)]">
+        {/* خلفية أونو الملكية المخملية */}
+        <img
+          src={activeBoardImg}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_90%_70%_at_50%_42%,rgba(44,16,88,0.22)_0%,rgba(14,5,29,0.72)_100%)]"
+        />
         {/* إضاءة محيطية ملكية ناعمة */}
         <div
           aria-hidden="true"
@@ -1373,7 +1420,24 @@ export function UnoRoom({
           </div>
 
           {/* ═══ اللوحة المستطيلة تملأ كامل المساحة العلوية المتبقية ═══ */}
-          <div className="relative mx-2 flex min-h-0 flex-1 flex-col overflow-visible rounded-[20px] border-[2.5px] border-[#E7B74A] bg-[radial-gradient(ellipse_92%_76%_at_50%_48%,#441e82_0%,#250d4d_60%,#160730_100%)] shadow-[0_0_26px_rgba(244,190,68,0.22),0_20px_42px_rgba(0,0,0,0.78)]">
+          <div
+            data-testid="uno-board-surface"
+            data-uno-cover={activeBoardCover?.id || 'default'}
+            style={{ background: activeBoardGradient }}
+            className="relative mx-2 flex min-h-0 flex-1 flex-col overflow-visible rounded-[20px] border-[2.5px] border-[#E7B74A] shadow-[0_0_26px_rgba(244,190,68,0.22),0_20px_42px_rgba(0,0,0,0.78)]"
+          >
+            {/* نسيج خلفية طاولة أونو المخملي مقصوص بنعومة داخل الإطار الذهبي */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[17px]">
+              <img
+                src={activeBoardImg}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="h-full w-full object-cover opacity-90"
+              />
+              <div className="absolute inset-0 bg-[radial-gradient(ellipse_85%_72%_at_50%_46%,rgba(0,0,0,0.08)_0%,rgba(0,0,0,0.48)_100%)]" />
+            </div>
             {/* خط الإطار الذهبي الداخلي + الزخارف الملكية بالزوايا الأربع */}
             <div
               aria-hidden="true"
@@ -1455,6 +1519,17 @@ export function UnoRoom({
                             onSelectPlayer ? () => onSelectPlayer(topEntry.player) : undefined
                           }
                         />
+                        {isTeamMatch && typeof topEntry.player.team === 'number' && (
+                          <span
+                            className={`pointer-events-none absolute -top-2 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[8.5px] font-black shadow ${
+                              topEntry.player.team === 1
+                                ? 'border-amber-300/75 bg-amber-500/90 text-[#1d0b02]'
+                                : 'border-sky-300/75 bg-sky-500/90 text-[#051829]'
+                            }`}
+                          >
+                            فريق {topEntry.player.team}
+                          </span>
+                        )}
                       </div>
                     )}
 
@@ -1488,6 +1563,17 @@ export function UnoRoom({
                             onSelectPlayer ? () => onSelectPlayer(leftEntry.player) : undefined
                           }
                         />
+                        {isTeamMatch && typeof leftEntry.player.team === 'number' && (
+                          <span
+                            className={`pointer-events-none absolute -top-2 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[8.5px] font-black shadow ${
+                              leftEntry.player.team === 1
+                                ? 'border-amber-300/75 bg-amber-500/90 text-[#1d0b02]'
+                                : 'border-sky-300/75 bg-sky-500/90 text-[#051829]'
+                            }`}
+                          >
+                            فريق {leftEntry.player.team}
+                          </span>
+                        )}
                       </div>
                     )}
 
@@ -1521,6 +1607,17 @@ export function UnoRoom({
                             onSelectPlayer ? () => onSelectPlayer(rightEntry.player) : undefined
                           }
                         />
+                        {isTeamMatch && typeof rightEntry.player.team === 'number' && (
+                          <span
+                            className={`pointer-events-none absolute -top-2 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[8.5px] font-black shadow ${
+                              rightEntry.player.team === 1
+                                ? 'border-amber-300/75 bg-amber-500/90 text-[#1d0b02]'
+                                : 'border-sky-300/75 bg-sky-500/90 text-[#051829]'
+                            }`}
+                          >
+                            فريق {rightEntry.player.team}
+                          </span>
+                        )}
                       </div>
                     )}
                   </>
@@ -2335,8 +2432,8 @@ export function UnoRoom({
           </div>
         )}
 
-        {/* شاشة الفوز والترتيب الملكية */}
-        {game.status === 'finished' && (
+        {/* شاشة الفوز والترتيب والانسحاب الملكية */}
+        {showResultModal && (
           <div
             role="dialog"
             aria-modal="true"
@@ -2345,19 +2442,56 @@ export function UnoRoom({
             className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
           >
             <div className="w-full max-w-[360px] rounded-3xl border-2 border-amber-300/60 bg-gradient-to-b from-[#331964] via-[#1c0c3b] to-[#0f0622] p-5 text-center shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-200/60 bg-amber-400/20 text-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.45)]">
+              <div
+                className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border shadow-[0_0_24px_rgba(251,191,36,0.45)] ${
+                  isViewerForfeited && !iWonUno
+                    ? 'border-rose-300/60 bg-rose-500/20 text-rose-300'
+                    : iWonUno
+                      ? 'border-amber-200/60 bg-amber-400/20 text-amber-300'
+                      : 'border-violet-300/50 bg-violet-500/20 text-violet-200'
+                }`}
+              >
                 <Trophy className="h-8 w-8" aria-hidden="true" />
               </div>
               <h2 className="mt-3 font-display text-lg font-extrabold text-amber-200">
-                {game.winnerUid === currentUser.uid ? 'مبروك! فزت بالمباراة' : 'انتهت الجولة'}
+                {isViewerForfeited && !iWonUno
+                  ? 'انسحبت من الجولة (خسارة)'
+                  : iWonUno
+                    ? winningTeam !== null
+                      ? `مبروك! فاز فريقك (فريق ${winningTeam})`
+                      : 'مبروك! فزت بالمباراة'
+                    : game.status === 'finished'
+                      ? winningTeam !== null
+                        ? `انتهت الجولة — فاز فريق ${winningTeam}`
+                        : 'حظاً أوفر في الجولة القادمة'
+                      : 'انتهت جولتك'}
               </h2>
               <p className="mt-0.5 text-xs font-semibold text-purple-200/90">
-                الفائز: <strong className="text-amber-300">{game.winnerName || '—'}</strong>
+                {game.status === 'finished' ? (
+                  <>
+                    الفائز: <strong className="text-amber-300">{game.winnerName || '—'}</strong>
+                    {winningTeam !== null && (
+                      <span className="mr-1 text-sky-200">(فريق {winningTeam})</span>
+                    )}
+                  </>
+                ) : (
+                  'يستمر باقي اللاعبين في إكمال هذه الجولة.'
+                )}
               </p>
+              {viewerOutcomeObj && (
+                <p className="mt-1.5 rounded-xl border border-amber-300/25 bg-black/25 px-3 py-1 text-[11px] font-bold text-amber-200">
+                  {viewerOutcomeObj.coinsDelta > 0
+                    ? `المكافأة: +${viewerOutcomeObj.coinsDelta.toLocaleString('en-US')} ${viewerOutcomeObj.currency === 'gems' ? 'جوهرة' : 'ذهب'}`
+                    : viewerOutcomeObj.message}
+                </p>
+              )}
 
               <div className="mt-4 divide-y divide-white/10 rounded-2xl border border-white/10 bg-[#120729]/80">
                 {rankedForVictory.map((p, idx) => {
-                  const isWin = game.winnerUid === p.uid;
+                  const isForf = Boolean(game.forfeitedUids?.includes(p.uid));
+                  const isWin =
+                    game.status === 'finished' &&
+                    (winningTeam !== null ? p.team === winningTeam : game.winnerUid === p.uid);
                   const count = getPlayerCount(p.uid);
                   return (
                     <div
@@ -2369,12 +2503,23 @@ export function UnoRoom({
                           {idx + 1}
                         </span>
                         <span className="truncate font-bold text-white">{p.displayName}</span>
+                        {isTeamMatch && typeof p.team === 'number' && (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-black ${
+                              p.team === 1
+                                ? 'bg-amber-400/20 text-amber-200'
+                                : 'bg-sky-400/20 text-sky-200'
+                            }`}
+                          >
+                            ف{p.team}
+                          </span>
+                        )}
                         {isWin && (
                           <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
                         )}
                       </div>
                       <span className="font-mono-num shrink-0 text-[11px] text-purple-200">
-                        {isWin ? 'فائز ✓' : `${count} بطاقة`}
+                        {isForf ? 'منسحب' : isWin ? 'فائز ✓' : `${count} بطاقة`}
                       </span>
                     </div>
                   );

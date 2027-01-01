@@ -362,7 +362,7 @@ export function purchaseCosmeticApi(
 
 export function equipCosmeticApi(
   uid: string,
-  category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
+  category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back' | 'uno_board',
   itemId: string
 ) {
   return apiFetch<{
@@ -440,7 +440,7 @@ export function createGameApi(
   roomId: string,
   gameType: RoomGameType,
   maxPlayers?: 2 | 4,
-  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
 ) {
   return apiFetch<{ ok: true; game: RoomGameState }>(`/api/rooms/${encodeURIComponent(roomId)}/games`, uid, {
     method: 'POST',
@@ -483,6 +483,7 @@ export function fetchGameViewApi(uid: string, gameId: string) {
     game: RoomGameState;
     chatMessages: GameChatMessage[];
     spectatorCount: number;
+    spectators?: import('../types').GameSpectatorInfo[];
   }>(`/api/games/${encodeURIComponent(gameId)}/view`, uid);
 }
 
@@ -515,6 +516,7 @@ export function matchmakeOnlineGameApi(
   matchConfig?: {
     matchMode?: DominoMatchMode;
     targetPoints?: number;
+    teamMode?: 'solo' | 'teams';
     stakeCurrency?: 'coins' | 'gems';
     entryFee?: number;
   }
@@ -533,7 +535,7 @@ export function startOnlinePracticeGameApi(
   uid: string,
   gameType: RoomGameType,
   maxPlayers?: 2 | 4,
-  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
 ) {
   return apiFetch<{ ok: true; game: RoomGameState }>(
     '/api/online-games/practice',
@@ -563,6 +565,7 @@ export function challengeFriendGameApi(
   matchConfig?: {
     matchMode?: DominoMatchMode;
     targetPoints?: number;
+    teamMode?: 'solo' | 'teams';
     stakeCurrency?: CurrencyType;
     entryFee?: number;
   }

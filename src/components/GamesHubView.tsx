@@ -56,6 +56,7 @@ interface GamesHubViewProps {
     matchConfig?: {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
       stakeCurrency?: 'coins' | 'gems';
       entryFee?: number;
     }
@@ -63,7 +64,7 @@ interface GamesHubViewProps {
   onStartPractice: (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
   ) => Promise<void>;
   onChallengeFriend: (
     gameType: RoomGameType,
@@ -72,6 +73,7 @@ interface GamesHubViewProps {
     matchConfig?: {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
       stakeCurrency?: 'coins' | 'gems';
       entryFee?: number;
     }
@@ -1046,6 +1048,7 @@ export function GamesHubView({
           setModalBusyAction('matchmake');
           try {
             await onMatchmake(selectedGame.type, cfg.maxPlayers, {
+              teamMode: cfg.teamMode,
               ...(selectedGame.type === 'domino'
                 ? { matchMode: cfg.matchMode, targetPoints: cfg.targetPoints }
                 : {}),
@@ -1069,9 +1072,12 @@ export function GamesHubView({
             await onStartPractice(
               selectedGame.type,
               cfg.maxPlayers,
-              selectedGame.type === 'domino'
-                ? { matchMode: cfg.matchMode, targetPoints: cfg.targetPoints }
-                : undefined
+              {
+                teamMode: cfg.teamMode,
+                ...(selectedGame.type === 'domino'
+                  ? { matchMode: cfg.matchMode, targetPoints: cfg.targetPoints }
+                  : {}),
+              }
             );
             setSelectedGameType(null);
           } finally {
@@ -1146,6 +1152,7 @@ export function GamesHubView({
                             friend.uid,
                             config.maxPlayers,
                             {
+                              teamMode: config.teamMode,
                               ...(gameType === 'domino'
                                 ? { matchMode: config.matchMode, targetPoints: config.targetPoints }
                                 : {}),

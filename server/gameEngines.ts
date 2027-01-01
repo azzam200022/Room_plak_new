@@ -1029,6 +1029,20 @@ export interface ChessCastlingRights {
   bQ: boolean;
 }
 
+export const CHESS_TURN_DURATION_MS = 30_000;
+
+function makeChessTurnTiming(now: number): {
+  turnStartsAt: number;
+  turnDurationMs: number;
+  turnDeadlineAt: number;
+} {
+  return {
+    turnStartsAt: now,
+    turnDurationMs: CHESS_TURN_DURATION_MS,
+    turnDeadlineAt: now + CHESS_TURN_DURATION_MS,
+  };
+}
+
 export interface ChessState {
   board: (ChessPieceCode | null)[][];
   turnColor: 'w' | 'b';
@@ -1039,7 +1053,10 @@ export interface ChessState {
   moveHistory: string[];
   capturedByWhite?: ChessPieceCode[];
   capturedByBlack?: ChessPieceCode[];
-  outcome: 'ongoing' | 'checkmate' | 'stalemate' | 'resigned';
+  turnStartsAt?: number;
+  turnDurationMs?: number;
+  turnDeadlineAt?: number;
+  outcome: 'ongoing' | 'checkmate' | 'stalemate' | 'resigned' | 'timeout';
 }
 
 function initialChessBoard(): (ChessPieceCode | null)[][] {
@@ -1081,6 +1098,7 @@ export function createChessGame(
       moveHistory: [],
       capturedByWhite: [],
       capturedByBlack: [],
+      ...makeChessTurnTiming(now),
       outcome: 'ongoing',
     } satisfies ChessState as unknown as Record<string, unknown>,
     createdAt: now,
@@ -1391,6 +1409,33 @@ export function applyChessAction(
     };
   }
 
+  if (action.type === 'timeout') {
+    if (game.currentTurnUid !== actorUid) {
+      return { ok: false, error: 'انتهت المهلة ليست لهذا اللاعب.' };
+    }
+    const other = game.players.find((p) => p.uid !== actorUid);
+    const now = Date.now();
+    const updated: RoomGameState = {
+      ...game,
+      status: 'finished',
+      winnerUid: other?.uid,
+      winnerName: other?.displayName ?? 'المنافس',
+      state: {
+        ...st,
+        turnStartsAt: now,
+        turnDurationMs: 0,
+        turnDeadlineAt: now,
+        outcome: 'timeout',
+      } satisfies ChessState as unknown as Record<string, unknown>,
+      updatedAt: now,
+    };
+    return {
+      ok: true,
+      game: updated,
+      eventText: `انتهى وقت دور ${actorPlayer.displayName} (30 ثانية) — فاز ${other?.displayName ?? 'المنافس'}!`,
+    };
+  }
+
   if (action.type !== 'move' || !action.from || !action.to) {
     return { ok: false, error: 'بيانات الحركة غير مكتملة.' };
   }
@@ -1430,6 +1475,7 @@ export function applyChessAction(
     moveHistory: [...st.moveHistory, notation],
     capturedByWhite: nextCapturedWhite,
     capturedByBlack: nextCapturedBlack,
+    ...makeChessTurnTiming(Date.now()),
     outcome: 'ongoing',
   };
 
@@ -2028,36 +2074,48 @@ export function createGameSession(
     visibility?: 'public' | 'friends' | 'private';
     invitedUids?: string[];
     maxPlayers?: 2 | 4;
+    teamMode?: 'solo' | 'teams';
     matchMode?: DominoMatchMode;
     targetPoints?: number;
   }
 ): RoomGameState {
   const scope: GameScope = options?.scope ?? (options?.roomId ? 'room' : 'online');
   const maxPlayers = normalizeMaxPlayers(gameType, options?.maxPlayers);
+  const teamMode: 'solo' | 'teams' =
+    maxPlayers === 4 && options?.teamMode === 'teams' ? 'teams' : 'solo';
+  const hostWithTeam: RoomGamePlayer = {
+    ...host,
+    team: teamMode === 'teams' ? 1 : undefined,
+  };
   let base: RoomGameState;
   switch (gameType) {
     case 'domino':
-      base = createDominoGame(id, scope, host, options?.roomId, {
+      base = createDominoGame(id, scope, hostWithTeam, options?.roomId, {
         matchMode: options?.matchMode,
         targetPoints: options?.targetPoints,
       });
       break;
     case 'snakes_ladders':
-      base = createSnakesLaddersGame(id, scope, host, options?.roomId);
+      base = createSnakesLaddersGame(id, scope, hostWithTeam, options?.roomId);
       break;
     case 'chess':
-      base = createChessGame(id, scope, host, options?.roomId);
+      base = createChessGame(id, scope, hostWithTeam, options?.roomId);
       break;
     case 'uno':
-      base = createUnoGame(id, scope, host, options?.roomId);
+      base = createUnoGame(id, scope, hostWithTeam, options?.roomId);
       break;
     case 'shadow_threads':
-      base = createShadowThreadsGame(id, scope, host, options?.roomId);
+      base = createShadowThreadsGame(id, scope, hostWithTeam, options?.roomId);
       break;
   }
   return {
     ...base,
+    players: base.players.map((p, idx) => ({
+      ...p,
+      team: teamMode === 'teams' ? (idx % 2 === 0 ? 1 : 2) : undefined,
+    })),
     maxPlayers,
+    teamMode,
     visibility: options?.visibility,
     invitedUids: options?.invitedUids,
   };
@@ -2070,12 +2128,14 @@ export function createRoomGame(
   host: RoomGamePlayer,
   maxPlayers?: 2 | 4,
   matchMode?: DominoMatchMode,
-  targetPoints?: number
+  targetPoints?: number,
+  teamMode?: 'solo' | 'teams'
 ): RoomGameState {
   return createGameSession(id, gameType, host, {
     scope: 'room',
     roomId,
     maxPlayers,
+    teamMode,
     matchMode,
     targetPoints,
   });
@@ -2104,7 +2164,8 @@ export function joinRoomGame(
         ? assignShadowColor(seat)
         : PLAYER_COLORS[seat % PLAYER_COLORS.length];
 
-  const newPlayer: RoomGamePlayer = { ...player, seat, color };
+  const team = game.teamMode === 'teams' ? (seat % 2 === 0 ? 1 : 2) : undefined;
+  const newPlayer: RoomGamePlayer = { ...player, seat, color, team };
   const nextPlayers = [...game.players, newPlayer];
   let nextState = { ...game.state };
 
@@ -2223,6 +2284,11 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
       game.players,
       firstTurnUid
     ) as unknown as Record<string, unknown>;
+  } else if (game.gameType === 'chess') {
+    nextState = {
+      ...nextState,
+      ...makeChessTurnTiming(Date.now()),
+    };
   }
 
   return {
@@ -2259,8 +2325,15 @@ export function applyForfeitAction(
   const remainingActive = game.players.filter((p) => !nextForfeitedUids.includes(p.uid));
   const remainingHumans = remainingActive.filter((p) => !p.uid.startsWith('bot_practice_'));
 
-  // End match for everyone if <= 1 active player remains OR only bots remain
-  const shouldFinishAll = remainingActive.length <= 1 || remainingHumans.length === 0;
+  // End match for everyone if <= 1 active player remains OR only bots remain OR (in 2v2 teams) only 1 team remains
+  const remainingTeams =
+    game.teamMode === 'teams'
+      ? new Set(remainingActive.map((p) => p.team).filter((t): t is number => typeof t === 'number'))
+      : null;
+  const shouldFinishAll =
+    remainingActive.length <= 1 ||
+    remainingHumans.length === 0 ||
+    (remainingTeams !== null && remainingTeams.size <= 1);
 
   if (shouldFinishAll) {
     const rankedRemaining = [...remainingActive].sort((a, b) => {
@@ -2270,7 +2343,11 @@ export function applyForfeitAction(
       return diff !== 0 ? diff : a.seat - b.seat;
     });
     const winner = rankedRemaining[0] ?? game.players.find((p) => p.uid !== actorUid) ?? actor;
-    const eventText = `${actor.displayName} انسحب من الجولة — فاز ${winner.displayName}!`;
+    const teamSuffix =
+      game.teamMode === 'teams' && typeof winner.team === 'number'
+        ? ` (فريق ${winner.team})`
+        : '';
+    const eventText = `${actor.displayName} انسحب من الجولة — فاز ${winner.displayName}${teamSuffix}!`;
     const nextState: Record<string, unknown> = {
       ...game.state,
       lastEvent: eventText,
@@ -2574,19 +2651,32 @@ export function buildMatchSummaryResult(
     return diff !== 0 ? diff : a.seat - b.seat;
   });
 
+  const winnerPlayer = game.winnerUid
+    ? game.players.find((p) => p.uid === game.winnerUid)
+    : undefined;
+  const winningTeam =
+    game.teamMode === 'teams' && typeof winnerPlayer?.team === 'number'
+      ? winnerPlayer.team
+      : null;
+
   const isMultiTable = game.players.length > 2;
   const outcomes: MatchPlayerOutcome[] = orderedPlayers.map((player, idx) => {
     const rank = idx + 1;
     const isBot = player.uid.startsWith('bot_practice_');
     const isForfeited = forfeitedSet.has(player.uid);
+    const isWinnerBySelfOrTeam =
+      !isDraw &&
+      (winningTeam !== null
+        ? player.team === winningTeam
+        : !isForfeited && player.uid === game.winnerUid);
     const result: MatchPlayerOutcome['result'] = isDraw
       ? 'draw'
-      : !isForfeited && player.uid === game.winnerUid
+      : isWinnerBySelfOrTeam
         ? 'winner'
         : 'loser';
 
     let coinsDelta = 0;
-    if (!isBot && !isForfeited) {
+    if (!isBot && (!isForfeited || winningTeam !== null && player.team === winningTeam)) {
       if (result === 'winner') {
         coinsDelta = baseWinCoins;
       } else if (result === 'draw') {

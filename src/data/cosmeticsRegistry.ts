@@ -730,6 +730,64 @@ export const DOMINO_BACKS_CATALOG: CosmeticItem[] = [
   },
 ];
 
+export const UNO_BOARDS_CATALOG: CosmeticItem[] = [
+  {
+    id: 'uno_board_royal_amethyst',
+    category: 'uno_board',
+    name: 'غلاف البنفسجي الملكي',
+    description: 'مخمل أرجواني دمشقي بنقوش ذهبية ناعمة — الطابع الكلاسيكي الفاخر للأونو',
+    price: 1800,
+    accentHex: '#C084FC',
+    imageUrl: '/src/assets/images/uno_table_felt_bg_1798770733411.jpg',
+    wallpaperCss:
+      'radial-gradient(ellipse 92% 76% at 50% 48%, #441e82 0%, #250d4d 60%, #160730 100%)',
+  },
+  {
+    id: 'uno_board_royal_emerald',
+    category: 'uno_board',
+    name: 'غلاف الزمرد الملكي',
+    description: 'مخمل أخضر زمردي فاخر بتطريز ذهبي دقيق يبرز ألوان الأوراق بوضوح',
+    price: 2400,
+    accentHex: '#10B981',
+    imageUrl: '/src/assets/images/uno_board_emerald_royal_1798788082755.jpg',
+    wallpaperCss:
+      'radial-gradient(ellipse 92% 76% at 50% 48%, #0f6b47 0%, #073f29 60%, #042116 100%)',
+  },
+  {
+    id: 'uno_board_sapphire_velvet',
+    category: 'uno_board',
+    name: 'غلاف الياقوت السماوي',
+    description: 'مخمل أزرق ليلي بزخارف نجمية ذهبية مصقولة لهدوء وأناقة عالية',
+    price: 2800,
+    accentHex: '#38BDF8',
+    imageUrl: '/src/assets/images/uno_board_sapphire_velvet_1798788082306.jpg',
+    wallpaperCss:
+      'radial-gradient(ellipse 92% 76% at 50% 48%, #163b78 0%, #0b2048 60%, #050f24 100%)',
+  },
+  {
+    id: 'uno_board_crimson_gold',
+    category: 'uno_board',
+    name: 'غلاف المخمل القرمزي',
+    description: 'عنابي قرمزي دافئ مع نقوش باروكية بلمسة ذهبية وردية فخمة',
+    price: 2200,
+    accentHex: '#F43F5E',
+    imageUrl: '/src/assets/images/uno_board_crimson_gold_1798788084052.jpg',
+    wallpaperCss:
+      'radial-gradient(ellipse 92% 76% at 50% 48%, #6d142c 0%, #3d0919 60%, #1d040c 100%)',
+  },
+  {
+    id: 'uno_board_obsidian_gold',
+    category: 'uno_board',
+    name: 'غلاف الأوبسيديان والذهب',
+    description: 'شامواه أسود داكن بخطوط آرت ديكو ذهبية فاخرة لأقصى تباين للبطاقات',
+    price: 3200,
+    accentHex: '#FBBF24',
+    imageUrl: '/src/assets/images/uno_board_obsidian_gold_1798788083826.jpg',
+    wallpaperCss:
+      'radial-gradient(ellipse 92% 76% at 50% 48%, #2a2433 0%, #16121d 60%, #0b090f 100%)',
+  },
+];
+
 export const ALL_COSMETICS_CATALOG: CosmeticItem[] = [
   ...AVATAR_FRAMES_CATALOG,
   ...VERIFY_BADGES_CATALOG,
@@ -739,6 +797,7 @@ export const ALL_COSMETICS_CATALOG: CosmeticItem[] = [
   ...STICKER_PACKS_CATALOG,
   ...DOMINO_BOARDS_CATALOG,
   ...DOMINO_BACKS_CATALOG,
+  ...UNO_BOARDS_CATALOG,
 ];
 
 let liveCosmeticsCatalog: CosmeticItem[] = ALL_COSMETICS_CATALOG;

@@ -107,7 +107,7 @@ interface ProfileViewProps {
   onUserUpdated?: (user: UserProfile) => void;
   storeCosmetics?: CosmeticItem[];
   onEquipCosmetic?: (
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back' | 'uno_board',
     itemId: string
   ) => Promise<{ ok: boolean; error?: string }>;
   onUpdateFriendPrivacy?: (patch: {

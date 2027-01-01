@@ -1179,6 +1179,7 @@ class SawtnaStore {
           tempAvatarFrameExpiresAt: hasActiveTemp ? live!.tempAvatarFrameExpiresAt : undefined,
           dominoBoardCover: live ? live.equippedDominoBoard : p.dominoBoardCover,
           dominoTileBack: live ? live.equippedDominoBack : p.dominoTileBack,
+          unoBoardCover: live ? live.equippedUnoBoard : p.unoBoardCover,
           bio: live ? live.bio : p.bio,
         };
       }),
@@ -4628,6 +4629,7 @@ class SawtnaStore {
     else if (item.category === 'entry_banner') user.equippedEntryBanner = item.id;
     else if (item.category === 'domino_board') user.equippedDominoBoard = item.id;
     else if (item.category === 'domino_back') user.equippedDominoBack = item.id;
+    else if (item.category === 'uno_board') user.equippedUnoBoard = item.id;
 
     this.persistNow();
     return {
@@ -4642,7 +4644,7 @@ class SawtnaStore {
 
   equipCosmetic(
     uid: string,
-    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back',
+    category: 'avatar_frame' | 'verify_badge' | 'chat_frame' | 'chat_wallpaper' | 'entry_banner' | 'domino_board' | 'domino_back' | 'uno_board',
     itemId: string
   ): { ok: boolean; user?: UserProfile; error?: string } {
     const user = this.data.users[uid];
@@ -4684,6 +4686,7 @@ class SawtnaStore {
     else if (category === 'entry_banner') user.equippedEntryBanner = cleanId || undefined;
     else if (category === 'domino_board') user.equippedDominoBoard = cleanId || undefined;
     else if (category === 'domino_back') user.equippedDominoBack = cleanId || undefined;
+    else if (category === 'uno_board') user.equippedUnoBoard = cleanId || undefined;
 
     this.persistNow();
     return { ok: true, user: this.decorateUser(user) };
@@ -5186,7 +5189,7 @@ class SawtnaStore {
     hostUid: string,
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
   ): { ok: boolean; game?: RoomGameState; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -5220,7 +5223,8 @@ class SawtnaStore {
       player,
       normalizedMax,
       dominoCfg?.matchMode,
-      dominoCfg?.targetPoints
+      dominoCfg?.targetPoints,
+      matchConfig?.teamMode
     );
     this.data.gamesById[id] = game;
     this.data.activeGameIdByRoom[roomId] = id;
@@ -5244,6 +5248,7 @@ class SawtnaStore {
     matchConfig?: {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
       stakeCurrency?: CurrencyType;
       entryFee?: number;
     }
@@ -5290,6 +5295,9 @@ class SawtnaStore {
       return (g.targetPoints ?? 101) === dominoCfg.targetPoints;
     };
 
+    const requestedTeamMode: 'solo' | 'teams' =
+      targetMax === 4 && matchConfig?.teamMode === 'teams' ? 'teams' : 'solo';
+
     // Return existing active online match (excluding solo bot practice tables and matches the player already forfeited)
     const existingMine = Object.values(this.data.gamesById).find(
       (g) =>
@@ -5301,6 +5309,7 @@ class SawtnaStore {
         g.players.some((p) => p.uid === uid) &&
         !(g.forfeitedUids ?? []).includes(uid) &&
         getEffectiveMaxPlayers(g) === targetMax &&
+        (g.teamMode ?? 'solo') === requestedTeamMode &&
         matchesDominoConfig(g)
     );
     if (existingMine) {
@@ -5317,6 +5326,7 @@ class SawtnaStore {
             (g.visibility ?? 'public') === 'public' &&
             !g.players.some((p) => p.uid === uid) &&
             getEffectiveMaxPlayers(g) === targetMax &&
+            (g.teamMode ?? 'solo') === requestedTeamMode &&
             g.players.length < getEffectiveMaxPlayers(g) &&
             matchesDominoConfig(g)
         )
@@ -5384,6 +5394,7 @@ class SawtnaStore {
         scope: 'online',
         visibility: 'public',
         maxPlayers: targetMax,
+        teamMode: requestedTeamMode,
         ...(dominoCfg ?? {}),
       }),
       stakeCurrency,
@@ -5398,7 +5409,7 @@ class SawtnaStore {
     uid: string,
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
   ): { ok: boolean; game?: RoomGameState; error?: string } {
     if (!this.isValidGameType(gameType)) {
       return { ok: false, error: 'نوع اللعبة غير صالح.' };
@@ -5436,6 +5447,7 @@ class SawtnaStore {
       scope: 'online',
       visibility: 'private',
       maxPlayers: targetMax,
+      teamMode: targetMax === 4 && matchConfig?.teamMode === 'teams' ? 'teams' : 'solo',
       ...(dominoCfg ?? {}),
     });
 
@@ -5518,6 +5530,7 @@ class SawtnaStore {
     matchConfig?: {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
       stakeCurrency?: CurrencyType;
       entryFee?: number;
     }
@@ -5585,6 +5598,7 @@ class SawtnaStore {
         visibility: 'friends',
         invitedUids: [targetFriendUid],
         maxPlayers: normalizedMax,
+        teamMode: normalizedMax === 4 && matchConfig?.teamMode === 'teams' ? 'teams' : 'solo',
         ...(dominoCfg ?? {}),
       }),
       stakeCurrency,
@@ -6131,7 +6145,13 @@ class SawtnaStore {
     }
 
     const room = game.roomId ? this.data.rooms[game.roomId] : undefined;
-    if (game.hostUid !== actorUid && room?.hostId !== actorUid && !this.isAppAdmin(actorUid)) {
+    const isHostOrAdmin =
+      game.hostUid === actorUid || room?.hostId === actorUid || this.isAppAdmin(actorUid);
+    if (!isHostOrAdmin) {
+      // Allow non-host participants to dismiss a finished/forfeited room game without closing it for others
+      if (game.status === 'finished' || forfeitedSet.has(actorUid)) {
+        return { ok: true, scope: 'room', roomId: game.roomId, closedTable: false };
+      }
       return { ok: false, error: 'صلاحية إغلاق الطاولة لمضيف اللعبة أو الغرفة فقط.' };
     }
     if (game.roomId) {
@@ -6335,6 +6355,7 @@ class SawtnaStore {
       'sticker_pack',
       'domino_board',
       'domino_back',
+      'uno_board',
     ]);
     if (!validCategories.has(payload.category)) {
       return { ok: false, error: 'فئة المنتج غير صالحة.' };

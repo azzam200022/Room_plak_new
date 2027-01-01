@@ -123,46 +123,37 @@ function NewsMediaCard({ post }: { post: FeedPost }) {
   if (!showImage) {
     return (
       <div
-        className={`relative flex h-[170px] w-full flex-col items-center justify-center gap-2 overflow-hidden px-6 text-center ${
+        className={`relative flex h-[78px] w-[96px] shrink-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border border-amber-300/20 text-center sm:h-[86px] sm:w-[112px] ${
           isIraq
-            ? 'bg-[radial-gradient(ellipse_85%_80%_at_50%_30%,#14532d_0%,#171033_65%,#0d051f_100%)]'
+            ? 'bg-[radial-gradient(ellipse_90%_90%_at_50%_30%,#14532d_0%,#171033_70%,#0d051f_100%)]'
             : isSports
-              ? 'bg-[radial-gradient(ellipse_85%_80%_at_50%_30%,#92400e_0%,#1c1033_65%,#0d051f_100%)]'
-              : 'bg-[radial-gradient(ellipse_85%_80%_at_50%_30%,#1e3a8a_0%,#190f38_65%,#0d051f_100%)]'
+              ? 'bg-[radial-gradient(ellipse_90%_90%_at_50%_30%,#92400e_0%,#1c1033_70%,#0d051f_100%)]'
+              : 'bg-[radial-gradient(ellipse_90%_90%_at_50%_30%,#1e3a8a_0%,#190f38_70%,#0d051f_100%)]'
         }`}
       >
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-300/35 bg-black/25 text-amber-200">
-          {isIraq ? (
-            <Newspaper className="h-6 w-6" />
-          ) : isSports ? (
-            <Trophy className="h-6 w-6" />
-          ) : (
-            <Globe className="h-6 w-6" />
-          )}
-        </div>
-        <span className="text-xs font-extrabold tracking-wide text-amber-100/95">
-          {isIraq ? 'أخبار العراق' : isSports ? 'أخبار الرياضة' : 'أخبار عالمية'}
-        </span>
-        {post.newsSourceName && (
-          <span className="text-[11px] font-medium text-purple-100/75">{post.newsSourceName}</span>
+        {isIraq ? (
+          <Newspaper className="h-5 w-5 text-emerald-300" />
+        ) : isSports ? (
+          <Trophy className="h-5 w-5 text-amber-300" />
+        ) : (
+          <Globe className="h-5 w-5 text-sky-300" />
         )}
+        <span className="text-[9.5px] font-extrabold text-amber-100/90">
+          {isIraq ? 'العراق' : isSports ? 'رياضة' : 'عالمي'}
+        </span>
       </div>
     );
   }
 
   return (
-    <div className="relative max-h-[300px] w-full overflow-hidden bg-[#100422]">
+    <div className="relative h-[78px] w-[96px] shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#100422] sm:h-[86px] sm:w-[112px]">
       <img
         src={post.mediaUrl}
         alt={post.newsTitle || post.caption || 'صورة الخبر'}
         loading="lazy"
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
-        className="h-full max-h-[300px] w-full object-cover"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/25 to-transparent"
+        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
       />
     </div>
   );
@@ -879,6 +870,7 @@ export function SocialFeedView({
 }: SocialFeedViewProps) {
   const [filter, setFilter] = useState<FeedFilter>('all');
   const [newsScopeFilter, setNewsScopeFilter] = useState<NewsScopeFilter>('all');
+  const [expandedNewsIds, setExpandedNewsIds] = useState<Record<string, boolean>>({});
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const [savedPosts, setSavedPosts] = useState<FeedPost[] | null>(null);
@@ -1976,49 +1968,54 @@ export function SocialFeedView({
                 className="studio-panel overflow-hidden rounded-2xl border border-amber-300/20"
               >
                 {/* Author Header */}
-                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                <div
+                  className={`flex items-center justify-between gap-2 ${
+                    isNews ? 'px-3 pt-2.5 pb-1' : 'px-3.5 py-2.5'
+                  }`}
+                >
                   {isNews ? (
-                    <div className="flex min-w-0 items-center gap-2.5 text-right">
+                    <div className="flex min-w-0 items-center gap-2 text-right">
                       <img
                         src={post.authorAvatar}
                         alt={post.authorName}
                         referrerPolicy="no-referrer"
-                        className="h-10 w-10 shrink-0 rounded-full border border-amber-300/55 bg-[#190933] object-cover"
+                        className="h-7 w-7 shrink-0 rounded-full border border-amber-300/45 bg-[#190933] object-cover"
                       />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1">
-                          <span className="truncate text-xs font-black text-amber-100">
-                            {post.authorName}
-                          </span>
-                          {post.authorVerifyBadge && (
-                            <UserVerifyBadge badgeId={post.authorVerifyBadge} size="sm" />
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold text-purple-200/75">
-                          <span
-                            className={
-                              post.newsScope === 'iraq'
-                                ? 'font-extrabold text-emerald-300'
-                                : post.newsScope === 'sports'
-                                  ? 'font-extrabold text-amber-300'
-                                  : 'font-extrabold text-sky-300'
-                            }
-                          >
-                            {post.newsScope === 'iraq'
-                              ? 'العراق'
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px]">
+                        <span className="truncate font-black text-amber-100">
+                          {post.authorName}
+                        </span>
+                        {post.authorVerifyBadge && (
+                          <UserVerifyBadge badgeId={post.authorVerifyBadge} size="sm" />
+                        )}
+                        <span aria-hidden="true" className="text-purple-200/45">·</span>
+                        <span
+                          className={
+                            post.newsScope === 'iraq'
+                              ? 'font-extrabold text-emerald-300'
                               : post.newsScope === 'sports'
-                                ? 'رياضة'
-                                : 'عالمي'}
-                          </span>
-                          {post.newsSourceName && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{post.newsSourceName}</span>
-                            </>
-                          )}
-                          <span aria-hidden="true">·</span>
-                          <span>{formatRelativeTime(post.createdAt)}</span>
-                        </div>
+                                ? 'font-extrabold text-amber-300'
+                                : 'font-extrabold text-sky-300'
+                          }
+                        >
+                          {post.newsScope === 'iraq'
+                            ? 'العراق'
+                            : post.newsScope === 'sports'
+                              ? 'رياضة'
+                              : 'عالمي'}
+                        </span>
+                        {post.newsSourceName && (
+                          <>
+                            <span aria-hidden="true" className="text-purple-200/45">·</span>
+                            <span className="truncate font-medium text-purple-200/75">
+                              {post.newsSourceName}
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true" className="text-purple-200/45">·</span>
+                        <span className="font-medium text-purple-200/65">
+                          {formatRelativeTime(post.createdAt)}
+                        </span>
                       </div>
                     </div>
                   ) : (
@@ -2131,51 +2128,72 @@ export function SocialFeedView({
                   </div>
                 </div>
 
-                {/* Media */}
+                {/* Compact Horizontal News Body OR Standard Post Media + Caption */}
                 {isNews ? (
-                  <NewsMediaCard post={post} />
-                ) : !isVideo ? (
-                  <div className="relative max-h-[420px] w-full overflow-hidden bg-[#100422]">
-                    <img
-                      src={post.mediaUrl}
-                      alt={post.caption || 'منشور'}
-                      loading="lazy"
-                      className="h-full max-h-[420px] w-full object-cover"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedNewsIds((prev) => ({ ...prev, [post.id]: !prev[post.id] }))
+                    }
+                    className="group flex w-full items-start gap-2.5 px-3 pt-1 pb-2 text-right transition-colors hover:bg-white/[0.03]"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      {post.newsTitle && (
+                        <h3
+                          className={`text-[13px] font-black leading-snug text-amber-50 transition-all ${
+                            expandedNewsIds[post.id] ? '' : 'line-clamp-2'
+                          }`}
+                        >
+                          {post.newsTitle}
+                        </h3>
+                      )}
+                      {post.caption && (
+                        <p
+                          className={`text-[11.5px] leading-relaxed text-purple-100/80 transition-all ${
+                            expandedNewsIds[post.id] ? '' : 'line-clamp-2'
+                          }`}
+                        >
+                          {post.caption}
+                        </p>
+                      )}
+                      {post.caption && post.caption.length > 90 && (
+                        <span className="inline-block text-[10px] font-extrabold text-amber-300/90">
+                          {expandedNewsIds[post.id] ? 'عرض أقل' : 'عرض المزيد'}
+                        </span>
+                      )}
+                    </div>
+                    <NewsMediaCard post={post} />
+                  </button>
                 ) : (
-                  <FeedVideoPlayer
-                    post={post}
-                    isActive={activeInlineVideoId === post.id}
-                    muted={reelsMuted}
-                    soundBlocked={soundBlocked}
-                    onSoundBlocked={handleSoundBlocked}
-                    onToggleMute={() => setReelsMuted((m) => !m)}
-                    onUnlockAudio={handleUnlockAudio}
-                    onOpenReels={() => openReelsViewer(post.id)}
-                  />
-                )}
-
-                {/* News Title + Summary OR Regular Caption */}
-                {isNews ? (
-                  <div className="space-y-1.5 px-3.5 pt-3">
-                    {post.newsTitle && (
-                      <h3 className="text-sm font-black leading-snug text-amber-50">
-                        {post.newsTitle}
-                      </h3>
+                  <>
+                    {!isVideo ? (
+                      <div className="relative max-h-[420px] w-full overflow-hidden bg-[#100422]">
+                        <img
+                          src={post.mediaUrl}
+                          alt={post.caption || 'منشور'}
+                          loading="lazy"
+                          className="h-full max-h-[420px] w-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <FeedVideoPlayer
+                        post={post}
+                        isActive={activeInlineVideoId === post.id}
+                        muted={reelsMuted}
+                        soundBlocked={soundBlocked}
+                        onSoundBlocked={handleSoundBlocked}
+                        onToggleMute={() => setReelsMuted((m) => !m)}
+                        onUnlockAudio={handleUnlockAudio}
+                        onOpenReels={() => openReelsViewer(post.id)}
+                      />
                     )}
+
                     {post.caption && (
-                      <p className="text-xs leading-relaxed text-purple-100/85">
+                      <p className="px-3.5 pt-2.5 text-xs leading-relaxed text-purple-50 whitespace-pre-line">
                         {post.caption}
                       </p>
                     )}
-                  </div>
-                ) : (
-                  post.caption && (
-                    <p className="px-3.5 pt-2.5 text-xs leading-relaxed text-purple-50 whitespace-pre-line">
-                      {post.caption}
-                    </p>
-                  )
+                  </>
                 )}
 
                 {/* Actions Row */}

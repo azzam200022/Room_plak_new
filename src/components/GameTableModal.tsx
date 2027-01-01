@@ -5,6 +5,7 @@ import type {
   DominoMatchMode,
   FriendshipRecord,
   GameChatMessage,
+  GameSpectatorInfo,
   GiftItem,
   PinnedThrowState,
   RoomGameState,
@@ -41,13 +42,14 @@ interface GameTableModalProps {
   giftCatalog?: GiftItem[];
   matchChatMessages?: GameChatMessage[];
   spectatorCount?: number;
+  spectators?: GameSpectatorInfo[];
   wsReady?: boolean;
   agoraHasActiveSpeaker?: boolean;
   activeSpeakerUids?: string[];
   onCreateGame: (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number }
+    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
   ) => Promise<{ ok: boolean; error?: string }>;
   onJoinGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
   onStartGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -149,6 +151,7 @@ export function GameTableModal({
   giftCatalog = [],
   matchChatMessages = [],
   spectatorCount = 0,
+  spectators = [],
   wsReady = true,
   agoraHasActiveSpeaker = false,
   activeSpeakerUids = [],
@@ -172,6 +175,7 @@ export function GameTableModal({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [selectedMaxPlayers, setSelectedMaxPlayers] = useState<2 | 4>(2);
+  const [selectedTeamMode, setSelectedTeamMode] = useState<'solo' | 'teams'>('solo');
   const [dominoMatchMode, setDominoMatchMode] = useState<DominoMatchMode>('points');
   const [dominoTargetPoints, setDominoTargetPoints] = useState<101 | 201>(101);
 
@@ -189,6 +193,7 @@ export function GameTableModal({
         giftCatalog={giftCatalog}
         matchChatMessages={matchChatMessages}
         spectatorCount={spectatorCount}
+        spectators={spectators}
         wsReady={wsReady}
         agoraHasActiveSpeaker={agoraHasActiveSpeaker}
         activeSpeakerUids={activeSpeakerUids}
@@ -360,26 +365,36 @@ export function GameTableModal({
             <Users className="h-4 w-4 text-amber-300" aria-hidden="true" />
             <span>سعة الطاولة</span>
           </span>
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
-            {([2, 4] as const).map((cnt) => (
-              <button
-                key={cnt}
-                type="button"
-                data-testid={`room-select-players-${cnt}`}
-                onClick={() => {
-                  gameSoundFx.unlock();
-                  gameSoundFx.playUiTap();
-                  setSelectedMaxPlayers(cnt);
-                }}
-                className={`min-h-[32px] rounded-lg px-3 text-xs font-black transition-all ${
-                  selectedMaxPlayers === cnt
-                    ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-[#190934] shadow'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {cnt === 2 ? 'لاعبان (2)' : '4 لاعبين'}
-              </button>
-            ))}
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+            {(
+              [
+                { max: 2 as const, team: 'solo' as const, label: 'لاعبان', testId: 'room-select-players-2' },
+                { max: 4 as const, team: 'teams' as const, label: '2 ضد 2', testId: 'room-select-players-4-teams' },
+                { max: 4 as const, team: 'solo' as const, label: '4 فردي', testId: 'room-select-players-4-solo' },
+              ]
+            ).map((opt) => {
+              const active = selectedMaxPlayers === opt.max && selectedTeamMode === opt.team;
+              return (
+                <button
+                  key={opt.testId}
+                  type="button"
+                  data-testid={opt.testId}
+                  onClick={() => {
+                    gameSoundFx.unlock();
+                    gameSoundFx.playUiTap();
+                    setSelectedMaxPlayers(opt.max);
+                    setSelectedTeamMode(opt.team);
+                  }}
+                  className={`min-h-[32px] whitespace-nowrap rounded-lg px-2 text-[11px] font-black transition-all ${
+                    active
+                      ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-[#190934] shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -457,9 +472,12 @@ export function GameTableModal({
                     const res = await onCreateGame(
                       card.type,
                       effectiveMax,
-                      card.type === 'domino'
-                        ? { matchMode: dominoMatchMode, targetPoints: dominoTargetPoints }
-                        : undefined
+                      {
+                        teamMode: effectiveMax === 4 ? selectedTeamMode : 'solo',
+                        ...(card.type === 'domino'
+                          ? { matchMode: dominoMatchMode, targetPoints: dominoTargetPoints }
+                          : {}),
+                      }
                     );
                     setBusy(false);
                     if (!res.ok && res.error) setErrorMsg(res.error);
