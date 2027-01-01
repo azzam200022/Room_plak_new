@@ -1717,6 +1717,99 @@
   will-change: transform;
 }
 
+/* ===== Uno Draw Card Curved Flight & Deck Pulse ===== */
+@keyframes uno-draw-arc-self {
+  0% {
+    transform: translate(-50%, -50%) translate3d(0px, 0px, 0) scale(0.84) rotate(0deg);
+    opacity: 1;
+  }
+  28% {
+    transform: translate(-50%, -50%) translate3d(calc(var(--uno-dx) * 0.24), calc(var(--uno-dy) * 0.16 - 56px), 0) scale(1.32) rotate(-14deg);
+    opacity: 1;
+  }
+  72% {
+    transform: translate(-50%, -50%) translate3d(calc(var(--uno-dx) * 0.82), calc(var(--uno-dy) * 0.78 - 20px), 0) scale(1.16) rotate(calc(var(--uno-rot) * 0.75));
+    opacity: 1;
+  }
+  88% {
+    transform: translate(-50%, -50%) translate3d(var(--uno-dx), var(--uno-dy), 0) scale(1.06) rotate(var(--uno-rot));
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(var(--uno-dx), var(--uno-dy), 0) scale(1.02) rotate(var(--uno-rot));
+    opacity: 0;
+  }
+}
+
+@keyframes uno-draw-arc-opp {
+  0% {
+    transform: translate(-50%, -50%) translate3d(0px, 0px, 0) scale(0.86) rotate(0deg);
+    opacity: 1;
+  }
+  32% {
+    transform: translate(-50%, -50%) translate3d(calc(var(--uno-dx) * 0.3), calc(var(--uno-dy) * 0.24 - 38px), 0) scale(1.18) rotate(-10deg);
+    opacity: 1;
+  }
+  80% {
+    transform: translate(-50%, -50%) translate3d(var(--uno-dx), var(--uno-dy), 0) scale(0.76) rotate(var(--uno-rot));
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(var(--uno-dx), var(--uno-dy), 0) scale(0.66) rotate(var(--uno-rot));
+    opacity: 0;
+  }
+}
+
+@keyframes uno-draw-pile-ring {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes uno-draw-badge-pop {
+  0% {
+    transform: translate(-50%, 6px) scale(0.5);
+    opacity: 0;
+  }
+  20% {
+    transform: translate(-50%, -18px) scale(1.18);
+    opacity: 1;
+  }
+  75% {
+    transform: translate(-50%, -34px) scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -48px) scale(0.92);
+    opacity: 0;
+  }
+}
+
+.anim-uno-draw-self {
+  animation: uno-draw-arc-self 0.86s cubic-bezier(0.2, 0.78, 0.28, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-uno-draw-opp {
+  animation: uno-draw-arc-opp 0.72s cubic-bezier(0.2, 0.78, 0.28, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-uno-draw-ring {
+  animation: uno-draw-pile-ring 0.56s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.anim-uno-draw-badge {
+  animation: uno-draw-badge-pop 0.95s cubic-bezier(0.18, 0.84, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -778,6 +778,7 @@ export function UnoRoom({
   const [flyingCards, setFlyingCards] = useState<FlyingDrawnCard[]>([]);
   const [newlyDrawnCardIds, setNewlyDrawnCardIds] = useState<Record<string, true>>({});
   const [drawPilePulse, setDrawPilePulse] = useState(false);
+  const [drawPulseCount, setDrawPulseCount] = useState<{ id: number; count: number; isSelf: boolean } | null>(null);
   const [turnSecondsLeft, setTurnSecondsLeft] = useState(
     game.status === 'playing' ? UNO_TURN_DURATION_SECONDS : 0
   );
@@ -1158,7 +1159,7 @@ export function UnoRoom({
 
     const addedCards = myHand.filter((c) => !prevHandIds.has(c.id));
     const isInitialBulkDeal = prevHandIds.size === 0 && addedCards.length >= 5;
-    const selfDrawn = isInitialBulkDeal ? [] : addedCards.slice(0, 4);
+    const selfDrawn = isInitialBulkDeal ? [] : addedCards.slice(0, 6);
 
     const oppDraws: Array<{ slot: 'left' | 'top' | 'right'; count: number }> = [];
     for (const entry of opponentsList) {
@@ -1166,8 +1167,8 @@ export function UnoRoom({
       const prevCount = prevOppCounts[uid] ?? 0;
       const nextCount = currentOpponentCounts[uid] ?? 0;
       const diff = nextCount - prevCount;
-      if (prevCount > 0 && diff > 0 && diff <= 4) {
-        oppDraws.push({ slot: entry.slot, count: Math.min(diff, 3) });
+      if (prevCount > 0 && diff > 0 && diff <= 6) {
+        oppDraws.push({ slot: entry.slot, count: Math.min(diff, 4) });
       }
     }
 
@@ -1183,25 +1184,31 @@ export function UnoRoom({
 
     if (selfDrawn.length > 0) {
       const handRect = handFanRef.current?.getBoundingClientRect();
-      const targetBaseX = handRect ? handRect.left + handRect.width / 2 : startX + 35;
-      const targetBaseY = handRect ? handRect.top + handRect.height * 0.42 : startY + 210;
+      const targetBaseX = handRect ? handRect.left + handRect.width / 2 : window.innerWidth / 2;
+      const targetBaseY = handRect ? handRect.top + handRect.height * 0.44 : startY + 185;
 
       selfDrawn.forEach((card, i) => {
-        const spread = (i - (selfDrawn.length - 1) / 2) * 26;
+        const spread = (i - (selfDrawn.length - 1) / 2) * 32;
         batch.push({
           id: `fly_self_${card.id}_${nowStamp}_${i}`,
           startX,
           startY,
           dx: targetBaseX + spread - startX,
           dy: targetBaseY - startY,
-          endRotate: (i - (selfDrawn.length - 1) / 2) * 8 - 4,
+          endRotate: (i - (selfDrawn.length - 1) / 2) * 7 - 3,
           isSelf: true,
-          delayMs: i * 95,
+          delayMs: i * 140,
           phase: 'start',
         });
       });
 
-      // تمييز الأوراق الجديدة عند وصولها إلى اليد
+      setDrawPulseCount({ id: nowStamp, count: selfDrawn.length, isSelf: true });
+      const badgeClearTimer = window.setTimeout(() => {
+        setDrawPulseCount((prev) => (prev?.id === nowStamp ? null : prev));
+      }, 980);
+      drawAnimTimersRef.current.push(badgeClearTimer);
+
+      // تمييز الأوراق الجديدة عند وصولها إلى اليد لفترة أوضح
       setNewlyDrawnCardIds((prev) => {
         const next = { ...prev };
         for (const c of selfDrawn) next[c.id] = true;
@@ -1213,7 +1220,7 @@ export function UnoRoom({
           for (const c of selfDrawn) delete next[c.id];
           return next;
         });
-      }, 1350);
+      }, 1900 + selfDrawn.length * 140);
       drawAnimTimersRef.current.push(highlightClearTimer);
     }
 
@@ -1227,34 +1234,34 @@ export function UnoRoom({
           id: `fly_opp_${slot}_${nowStamp}_${i}`,
           startX,
           startY,
-          dx: targetX - startX + (i - (count - 1) / 2) * 10,
+          dx: targetX - startX + (i - (count - 1) / 2) * 12,
           dy: targetY - startY,
           endRotate: (i - (count - 1) / 2) * 14,
           isSelf: false,
-          delayMs: i * 85,
+          delayMs: i * 120,
           phase: 'start',
         });
+      }
+      if (selfDrawn.length === 0) {
+        setDrawPulseCount({ id: nowStamp, count, isSelf: false });
+        const oppBadgeTimer = window.setTimeout(() => {
+          setDrawPulseCount((prev) => (prev?.id === nowStamp ? null : prev));
+        }, 900);
+        drawAnimTimersRef.current.push(oppBadgeTimer);
       }
     });
 
     if (batch.length === 0) return;
 
     setDrawPilePulse(true);
-    const pulseTimer = window.setTimeout(() => setDrawPilePulse(false), 380);
+    const pulseTimer = window.setTimeout(() => setDrawPilePulse(false), 580);
     drawAnimTimersRef.current.push(pulseTimer);
 
     const spawnedIds = new Set(batch.map((b) => b.id));
-    setFlyingCards((prev) => [...prev.slice(-8), ...batch]);
-
-    const flightStartTimer = window.setTimeout(() => {
-      setFlyingCards((prev) =>
-        prev.map((fc) => (spawnedIds.has(fc.id) ? { ...fc, phase: 'end' } : fc))
-      );
-    }, 24);
-    drawAnimTimersRef.current.push(flightStartTimer);
+    setFlyingCards((prev) => [...prev.slice(-10), ...batch]);
 
     const maxCleanupMs =
-      Math.max(...batch.map((b) => b.delayMs + (b.isSelf ? 660 : 540))) + 110;
+      Math.max(...batch.map((b) => b.delayMs + (b.isSelf ? 880 : 740))) + 140;
     const cleanupTimer = window.setTimeout(() => {
       setFlyingCards((prev) => prev.filter((fc) => !spawnedIds.has(fc.id)));
     }, maxCleanupMs);
@@ -1336,33 +1343,10 @@ export function UnoRoom({
         )}
 
         {/* ═══════════════════════════════════════════════════════════
-            1) زر الإعدادات فقط في أعلى اليسار (تمت إزالة الشريط العلوي والمؤقت)
+            1) المحتوى الرئيسي: طاولة كاملة تأخذ المساحة العلوية + الإعدادات فوقها
+               + المنافسون أعلى ويمين ويسار + كومة السحب في الزاوية
             ═══════════════════════════════════════════════════════════ */}
-        <header className="relative z-30 flex shrink-0 items-center justify-end px-2.5 pt-[max(0.4rem,env(safe-area-inset-top))] pb-1">
-          <button
-            type="button"
-            data-testid="uno-settings-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowSettings(true);
-            }}
-            aria-label="إعدادات الصوت واللعبة"
-            className="h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110"
-          >
-            <img
-              src={UNO_UI_V3_ASSETS.iconSettings}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-contain drop-shadow-md"
-            />
-          </button>
-        </header>
-
-        {/* ═══════════════════════════════════════════════════════════
-            2) المحتوى الرئيسي: اللوحة المستطيلة الملكية + الأزرار + اليد
-            ═══════════════════════════════════════════════════════════ */}
-        <main className="relative flex min-h-0 flex-1 flex-col overflow-visible">
+        <main className="relative flex min-h-0 flex-1 flex-col overflow-visible pt-[max(0.4rem,env(safe-area-inset-top))]">
           {/* التفاعلات الطائرة */}
           <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center overflow-hidden">
             {reactions.map((rx) => (
@@ -1388,12 +1372,12 @@ export function UnoRoom({
             ))}
           </div>
 
-          {/* ═══ اللوحة المستطيلة بإطار ذهبي مزدوج وزخارف الزوايا ═══ */}
-          <div className="relative mx-2.5 flex min-h-[290px] flex-1 max-h-[455px] flex-col justify-between overflow-visible rounded-[18px] border-[2.5px] border-[#E7B74A] bg-[radial-gradient(ellipse_88%_72%_at_50%_54%,#441e82_0%,#250d4d_60%,#160730_100%)] px-2 pt-2.5 pb-3 shadow-[0_0_26px_rgba(244,190,68,0.22),0_20px_42px_rgba(0,0,0,0.78)]">
+          {/* ═══ اللوحة المستطيلة تملأ كامل المساحة العلوية المتبقية ═══ */}
+          <div className="relative mx-2 flex min-h-0 flex-1 flex-col overflow-visible rounded-[20px] border-[2.5px] border-[#E7B74A] bg-[radial-gradient(ellipse_92%_76%_at_50%_48%,#441e82_0%,#250d4d_60%,#160730_100%)] shadow-[0_0_26px_rgba(244,190,68,0.22),0_20px_42px_rgba(0,0,0,0.78)]">
             {/* خط الإطار الذهبي الداخلي + الزخارف الملكية بالزوايا الأربع */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-[4px] rounded-[13px] border border-[#F5CF6B]/45"
+              className="pointer-events-none absolute inset-[4px] rounded-[15px] border border-[#F5CF6B]/45"
             />
             <RoyalCornerFlourish position="tl" />
             <RoyalCornerFlourish position="tr" />
@@ -1403,192 +1387,224 @@ export function UnoRoom({
             {/* توهج قوسي خفيف في خلفية اللوحة */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-6 top-[40%] h-40 rounded-full bg-[radial-gradient(ellipse_65%_50%_at_50%_50%,rgba(244,190,68,0.12),transparent_72%)]"
+              className="pointer-events-none absolute inset-x-8 top-[34%] h-48 rounded-full bg-[radial-gradient(ellipse_65%_50%_at_50%_50%,rgba(244,190,68,0.14),transparent_72%)]"
             />
 
-            {/* الصف العلوي: جميع الخصوم جنباً إلى جنب داخل اللوحة المستطيلة */}
+            {/* زر الإعدادات عائم مباشرة فوق الطاولة (أعلى اليسار) */}
+            <button
+              type="button"
+              data-testid="uno-settings-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowSettings(true);
+              }}
+              aria-label="إعدادات الصوت واللعبة"
+              className="absolute top-2.5 left-2.5 z-40 h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110"
+            >
+              <img
+                src={UNO_UI_V3_ASSETS.iconSettings}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.75)]"
+              />
+            </button>
+
+            {/* مقاعد المنافسين حول الطاولة: أعلى — يسار — يمين */}
             <section
               aria-label="الخصوم على الطاولة"
               data-testid="uno-opponents-arc"
               dir="ltr"
-              className={`relative z-20 flex w-full shrink-0 items-start gap-1 px-1 pt-0.5 ${
-                opponentsList.length === 1
-                  ? 'justify-end pe-1.5'
-                  : 'justify-around'
-              }`}
+              className="pointer-events-none absolute inset-0 z-20"
             >
-              {(['left', 'top', 'right'] as const).map((slot, slotIndex) => {
-                const entry = opponentsList.find((o) => o.slot === slot);
-                if (!entry) return null;
-                const { player } = entry;
-                const count = getPlayerCount(player.uid);
+              {(() => {
+                const topEntry = opponentsList.find((o) => o.slot === 'top');
+                const leftEntry = opponentsList.find((o) => o.slot === 'left');
+                const rightEntry = opponentsList.find((o) => o.slot === 'right');
                 const isOneVsOne = opponentsList.length === 1;
+
                 return (
-                  <div
-                    key={player.uid}
-                    data-testid={isOneVsOne ? 'uno-seat-top-right' : `uno-seat-${slot}`}
-                    ref={(el) => {
-                      podiumRefs.current[slot] = el;
-                    }}
-                    className={
-                      isOneVsOne
-                        ? 'flex shrink-0 justify-end'
-                        : 'flex flex-1 justify-center'
-                    }
-                  >
-                    <OpponentPortrait
-                      player={player}
-                      cardCount={count}
-                      isActiveTurn={
-                        game.currentTurnUid === player.uid && game.status === 'playing'
-                      }
-                      unoCalled={Boolean(unoState.unoCalledBy?.[player.uid])}
-                      isSpeaking={isPlayerSpeaking(player.uid)}
-                      isMuted={isOpponentMuted(player.uid)}
-                      isAuto={Boolean(unoState.autoPlayByUid?.[player.uid])}
-                      isForfeited={Boolean(game.forfeitedUids?.includes(player.uid))}
-                      testId={`uno-podium-${slot}`}
-                      timerSeconds={turnSecondsLeft}
-                      timerProgress={turnProgress}
-                      slotIndex={slotIndex}
-                      pinnedThrow={pinnedThrowsByUid[player.uid] ?? null}
-                      onSelect={onSelectPlayer ? () => onSelectPlayer(player) : undefined}
-                    />
-                  </div>
+                  <>
+                    {/* المنافس العلوي (في الوسط بالأعلى) */}
+                    {topEntry && (
+                      <div
+                        data-testid={isOneVsOne ? 'uno-seat-top-right' : 'uno-seat-top'}
+                        ref={(el) => {
+                          podiumRefs.current.top = el;
+                        }}
+                        className="pointer-events-auto absolute top-2 left-1/2 -translate-x-1/2"
+                      >
+                        <OpponentPortrait
+                          player={topEntry.player}
+                          cardCount={getPlayerCount(topEntry.player.uid)}
+                          isActiveTurn={
+                            game.currentTurnUid === topEntry.player.uid &&
+                            game.status === 'playing'
+                          }
+                          unoCalled={Boolean(unoState.unoCalledBy?.[topEntry.player.uid])}
+                          isSpeaking={isPlayerSpeaking(topEntry.player.uid)}
+                          isMuted={isOpponentMuted(topEntry.player.uid)}
+                          isAuto={Boolean(unoState.autoPlayByUid?.[topEntry.player.uid])}
+                          isForfeited={Boolean(game.forfeitedUids?.includes(topEntry.player.uid))}
+                          testId="uno-podium-top"
+                          timerSeconds={turnSecondsLeft}
+                          timerProgress={turnProgress}
+                          slotIndex={1}
+                          pinnedThrow={pinnedThrowsByUid[topEntry.player.uid] ?? null}
+                          onSelect={
+                            onSelectPlayer ? () => onSelectPlayer(topEntry.player) : undefined
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {/* المنافس الأيسر */}
+                    {leftEntry && (
+                      <div
+                        data-testid="uno-seat-left"
+                        ref={(el) => {
+                          podiumRefs.current.left = el;
+                        }}
+                        className="pointer-events-auto absolute left-1.5 top-[42%] -translate-y-1/2"
+                      >
+                        <OpponentPortrait
+                          player={leftEntry.player}
+                          cardCount={getPlayerCount(leftEntry.player.uid)}
+                          isActiveTurn={
+                            game.currentTurnUid === leftEntry.player.uid &&
+                            game.status === 'playing'
+                          }
+                          unoCalled={Boolean(unoState.unoCalledBy?.[leftEntry.player.uid])}
+                          isSpeaking={isPlayerSpeaking(leftEntry.player.uid)}
+                          isMuted={isOpponentMuted(leftEntry.player.uid)}
+                          isAuto={Boolean(unoState.autoPlayByUid?.[leftEntry.player.uid])}
+                          isForfeited={Boolean(game.forfeitedUids?.includes(leftEntry.player.uid))}
+                          testId="uno-podium-left"
+                          timerSeconds={turnSecondsLeft}
+                          timerProgress={turnProgress}
+                          slotIndex={0}
+                          pinnedThrow={pinnedThrowsByUid[leftEntry.player.uid] ?? null}
+                          onSelect={
+                            onSelectPlayer ? () => onSelectPlayer(leftEntry.player) : undefined
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {/* المنافس الأيمن */}
+                    {rightEntry && (
+                      <div
+                        data-testid="uno-seat-right"
+                        ref={(el) => {
+                          podiumRefs.current.right = el;
+                        }}
+                        className="pointer-events-auto absolute right-1.5 top-[42%] -translate-y-1/2"
+                      >
+                        <OpponentPortrait
+                          player={rightEntry.player}
+                          cardCount={getPlayerCount(rightEntry.player.uid)}
+                          isActiveTurn={
+                            game.currentTurnUid === rightEntry.player.uid &&
+                            game.status === 'playing'
+                          }
+                          unoCalled={Boolean(unoState.unoCalledBy?.[rightEntry.player.uid])}
+                          isSpeaking={isPlayerSpeaking(rightEntry.player.uid)}
+                          isMuted={isOpponentMuted(rightEntry.player.uid)}
+                          isAuto={Boolean(unoState.autoPlayByUid?.[rightEntry.player.uid])}
+                          isForfeited={Boolean(game.forfeitedUids?.includes(rightEntry.player.uid))}
+                          testId="uno-podium-right"
+                          timerSeconds={turnSecondsLeft}
+                          timerProgress={turnProgress}
+                          slotIndex={2}
+                          pinnedThrow={pinnedThrowsByUid[rightEntry.player.uid] ?? null}
+                          onSelect={
+                            onSelectPlayer ? () => onSelectPlayer(rightEntry.player) : undefined
+                          }
+                        />
+                      </div>
+                    )}
+                  </>
                 );
-              })}
+              })()}
             </section>
 
-            {/* وسط اللوحة: كومة السحب ثلاثية الأبعاد (يسار) + حلقة الرمي والأسهم الذهبية (يمين) */}
+            {/* وسط اللوحة: حلقة البوصلة والرمي + مؤشر اللون النشط */}
             <section
               aria-label="وسط الطاولة"
               data-testid="uno-center-arena"
-              className="relative z-20 flex flex-1 flex-col items-center justify-center pt-1 pb-0.5"
+              className="relative z-10 flex flex-1 flex-col items-center justify-center pt-10 pb-6"
             >
-              <div dir="ltr" className="flex items-center justify-center gap-7 sm:gap-10">
-                {/* كومة السحب ثلاثية الأبعاد بأوراق UNO الكلاسيكية */}
-                <button
-                  ref={drawPileRef}
-                  type="button"
-                  data-testid="uno-draw-pile-btn"
-                  disabled={!isMyTurn || busy || unoState.phase === 'drawn_playable'}
-                  onClick={() => void runAction({ type: 'draw_card' })}
-                  aria-label={`سحب بطاقة (${unoState.drawPileCount ?? 0} متبقية)`}
-                  className={`group relative flex shrink-0 flex-col items-center transition-transform duration-200 ${
-                    drawPilePulse
-                      ? 'scale-95 drop-shadow-[0_0_18px_rgba(255,215,90,0.8)]'
-                      : isMyTurn && unoState.phase !== 'drawn_playable'
-                        ? 'cursor-pointer hover:scale-105 active:scale-95'
-                        : 'cursor-default'
-                  }`}
-                >
-                  <div className="relative h-[126px] w-[82px]">
-                    {isMyTurn && unoState.phase !== 'drawn_playable' && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -inset-2 rounded-2xl bg-amber-300/24 blur-md"
-                      />
-                    )}
-                    {/* حواف الورق المكدس ثلاثي الأبعاد */}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-[2px] bottom-0 top-[14px] rounded-[9px] border border-[#b99b70] bg-gradient-to-b from-[#efe7d9] via-[#d7cbb9] to-[#a79782] shadow-[0_12px_20px_rgba(0,0,0,0.82)]"
+              <div className="relative flex h-[126px] w-[126px] shrink-0 items-center justify-center">
+                {/* هالة اللون النشط */}
+                <span
+                  aria-hidden="true"
+                  style={{
+                    background: `radial-gradient(circle, ${colorMeta.glowRgba} 0%, transparent 72%)`,
+                  }}
+                  className="pointer-events-none absolute -inset-6 rounded-full opacity-95 blur-lg transition-colors duration-300"
+                />
+
+                {/* سهم الاتجاه العلوي */}
+                <img
+                  src={UNO_UI_V3_ASSETS.arrowRight}
+                  alt={
+                    direction === 1
+                      ? 'اتجاه اللعب مع عقارب الساعة'
+                      : 'اتجاه اللعب عكس عقارب الساعة'
+                  }
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  style={{
+                    transform: direction === -1 ? 'scaleX(-1)' : 'scaleX(1)',
+                  }}
+                  className="pointer-events-none absolute -top-[18px] left-1/2 h-[22px] w-[104px] -translate-x-1/2 object-contain drop-shadow-[0_0_10px_rgba(255,214,102,0.82)] transition-transform duration-500"
+                />
+
+                {/* سهم الاتجاه السفلي */}
+                <img
+                  src={UNO_UI_V3_ASSETS.arrowLeft}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  style={{
+                    transform: direction === -1 ? 'scaleX(-1)' : 'scaleX(1)',
+                  }}
+                  className="pointer-events-none absolute -bottom-[18px] left-1/2 h-[22px] w-[104px] -translate-x-1/2 object-contain drop-shadow-[0_0_10px_rgba(255,214,102,0.82)] transition-transform duration-500"
+                />
+
+                {/* حلقة الألوان الرباعية / البوصلة */}
+                <img
+                  src={UNO_UI_V3_ASSETS.colorRing}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  className="pointer-events-none relative h-[118px] w-[118px] object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.72)]"
+                />
+
+                {/* البطاقة العليا داخل الحلقة */}
+                <div className="absolute flex items-center justify-center">
+                  {unoState.topCard ? (
+                    <RoyalUnoCard
+                      card={unoState.topCard}
+                      playable={false}
+                      isMyTurn={false}
+                      size="pile"
+                      disabled
                     />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-[1px] bottom-[4px] top-[9px] rounded-[9px] border border-[#ccbca2] bg-gradient-to-b from-[#f6efe4] to-[#cec1ae]"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-[0.5px] bottom-[8px] top-[4.5px] rounded-[9px] border border-[#dfd2bc] bg-gradient-to-b from-[#fbf7ef] to-[#dcd0bd]"
-                    />
-                    {/* الورقة العلوية */}
-                    <div className="absolute inset-x-0 top-0 bottom-[11px] overflow-hidden rounded-[9px] shadow-[0_4px_10px_rgba(0,0,0,0.65)]">
+                  ) : (
+                    <div className="h-[76px] w-[52px] overflow-hidden rounded-[8px] shadow-xl">
                       <ClassicUnoCardBack className="h-full w-full" />
                     </div>
-                    {/* شارة العدد المتبقي */}
-                    <span className="font-mono-num absolute -bottom-1 left-1/2 z-10 min-w-[36px] -translate-x-1/2 rounded-full border border-[#E7B74A]/85 bg-[#120624]/96 px-2 py-0.5 text-center text-[11px] font-black text-amber-50 shadow-lg">
-                      {unoState.drawPileCount ?? 0}
-                    </span>
-                  </div>
-                  <span className="mt-2 rounded-full border border-[#E7B74A]/55 bg-[#120624]/92 px-3 py-0.5 text-[10.5px] font-extrabold text-amber-100 shadow-sm whitespace-nowrap">
-                    كومة السحب
-                  </span>
-                </button>
-
-                {/* حلقة البوصلة والاتجاه + بطاقة كومة الرمي */}
-                <div className="relative flex h-[112px] w-[112px] shrink-0 items-center justify-center">
-                  {/* هالة اللون النشط */}
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      background: `radial-gradient(circle, ${colorMeta.glowRgba} 0%, transparent 72%)`,
-                    }}
-                    className="pointer-events-none absolute -inset-5 rounded-full opacity-90 blur-lg transition-colors duration-300"
-                  />
-
-                  {/* سهم الاتجاه العلوي */}
-                  <img
-                    src={UNO_UI_V3_ASSETS.arrowRight}
-                    alt={
-                      direction === 1
-                        ? 'اتجاه اللعب مع عقارب الساعة'
-                        : 'اتجاه اللعب عكس عقارب الساعة'
-                    }
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    style={{
-                      transform: direction === -1 ? 'scaleX(-1)' : 'scaleX(1)',
-                    }}
-                    className="pointer-events-none absolute -top-[18px] left-1/2 h-[22px] w-[96px] -translate-x-1/2 object-contain drop-shadow-[0_0_10px_rgba(255,214,102,0.82)] transition-transform duration-500"
-                  />
-
-                  {/* سهم الاتجاه السفلي */}
-                  <img
-                    src={UNO_UI_V3_ASSETS.arrowLeft}
-                    alt=""
-                    aria-hidden="true"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    style={{
-                      transform: direction === -1 ? 'scaleX(-1)' : 'scaleX(1)',
-                    }}
-                    className="pointer-events-none absolute -bottom-[18px] left-1/2 h-[22px] w-[96px] -translate-x-1/2 object-contain drop-shadow-[0_0_10px_rgba(255,214,102,0.82)] transition-transform duration-500"
-                  />
-
-                  {/* حلقة الألوان الرباعية / البوصلة */}
-                  <img
-                    src={UNO_UI_V3_ASSETS.colorRing}
-                    alt=""
-                    aria-hidden="true"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="pointer-events-none relative h-[106px] w-[106px] object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.72)]"
-                  />
-
-                  {/* البطاقة العليا داخل الحلقة */}
-                  <div className="absolute flex items-center justify-center">
-                    {unoState.topCard ? (
-                      <RoyalUnoCard
-                        card={unoState.topCard}
-                        playable={false}
-                        isMyTurn={false}
-                        size="pile"
-                        disabled
-                      />
-                    ) : (
-                      <div className="h-[76px] w-[52px] overflow-hidden rounded-[8px] shadow-xl">
-                        <ClassicUnoCardBack className="h-full w-full" />
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
 
               {/* مؤشر اللون النشط أسفل الوسط */}
               <div
                 data-testid="uno-active-color-indicator"
-                className="mt-5 flex h-[30px] items-center gap-2 rounded-full border border-[#E7B74A]/45 bg-[#120624]/92 px-5 shadow-lg backdrop-blur-md"
+                className="mt-6 flex h-[30px] items-center gap-2 rounded-full border border-[#E7B74A]/45 bg-[#120624]/92 px-5 shadow-lg backdrop-blur-md"
                 style={{ boxShadow: `0 0 14px ${colorMeta.glowRgba}` }}
               >
                 <span
@@ -1601,6 +1617,74 @@ export function UnoRoom({
                 </span>
               </div>
             </section>
+
+            {/* كومة السحب في الزاوية السفلية اليمنى للطاولة */}
+            <div className="pointer-events-auto absolute bottom-3 right-3 z-30 flex flex-col items-center">
+              {drawPulseCount && (
+                <span
+                  key={drawPulseCount.id}
+                  aria-hidden="true"
+                  className="anim-uno-draw-badge pointer-events-none absolute -top-2 left-1/2 z-40 rounded-full border border-[#FFF1BD] bg-gradient-to-b from-[#FFE685] to-[#D98A14] px-2.5 py-0.5 font-mono-num text-[12px] font-black text-[#2a1201] shadow-[0_0_18px_rgba(255,212,96,0.95)] whitespace-nowrap"
+                >
+                  +{drawPulseCount.count}
+                </span>
+              )}
+
+              <button
+                ref={drawPileRef}
+                type="button"
+                data-testid="uno-draw-pile-btn"
+                disabled={!isMyTurn || busy || unoState.phase === 'drawn_playable'}
+                onClick={() => void runAction({ type: 'draw_card' })}
+                aria-label={`سحب بطاقة (${unoState.drawPileCount ?? 0} متبقية)`}
+                className={`group relative flex shrink-0 flex-col items-center transition-transform duration-200 ${
+                  drawPilePulse
+                    ? 'scale-105 -translate-y-1 drop-shadow-[0_0_24px_rgba(255,215,90,0.95)]'
+                    : isMyTurn && unoState.phase !== 'drawn_playable'
+                      ? 'cursor-pointer hover:scale-105 active:scale-95'
+                      : 'cursor-default'
+                }`}
+              >
+                <div className="relative h-[94px] w-[62px]">
+                  {isMyTurn && unoState.phase !== 'drawn_playable' && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -inset-2 rounded-2xl bg-amber-300/24 blur-md"
+                    />
+                  )}
+                  {drawPilePulse && (
+                    <span
+                      aria-hidden="true"
+                      className="anim-uno-draw-ring pointer-events-none absolute -inset-1 rounded-[12px] border-2 border-[#FFE58F] shadow-[0_0_20px_rgba(255,215,90,0.9)]"
+                    />
+                  )}
+                  {/* حواف الورق المكدس ثلاثي الأبعاد */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-[2px] bottom-0 top-[11px] rounded-[7px] border border-[#b99b70] bg-gradient-to-b from-[#efe7d9] via-[#d7cbb9] to-[#a79782] shadow-[0_10px_18px_rgba(0,0,0,0.82)]"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-[1px] bottom-[3.5px] top-[7.5px] rounded-[7px] border border-[#ccbca2] bg-gradient-to-b from-[#f6efe4] to-[#cec1ae]"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-[0.5px] bottom-[6.5px] top-[3.5px] rounded-[7px] border border-[#dfd2bc] bg-gradient-to-b from-[#fbf7ef] to-[#dcd0bd]"
+                  />
+                  {/* الورقة العلوية */}
+                  <div className="absolute inset-x-0 top-0 bottom-[9px] overflow-hidden rounded-[7px] shadow-[0_4px_10px_rgba(0,0,0,0.65)]">
+                    <ClassicUnoCardBack className="h-full w-full" />
+                  </div>
+                  {/* شارة العدد المتبقي */}
+                  <span className="font-mono-num absolute -bottom-1 left-1/2 z-10 min-w-[30px] -translate-x-1/2 rounded-full border border-[#E7B74A]/85 bg-[#120624]/96 px-1.5 py-0.5 text-center text-[10px] font-black text-amber-50 shadow-lg">
+                    {unoState.drawPileCount ?? 0}
+                  </span>
+                </div>
+                <span className="mt-1.5 rounded-full border border-[#E7B74A]/55 bg-[#120624]/92 px-2 py-0.5 text-[9.5px] font-extrabold text-amber-100 shadow-sm whitespace-nowrap">
+                  سحب
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* رسالة الخطأ الموقتة */}
@@ -1617,7 +1701,7 @@ export function UnoRoom({
           <div
             dir="ltr"
             onClick={(e) => e.stopPropagation()}
-            className="relative z-30 -mt-5 flex shrink-0 items-center justify-between gap-1.5 px-2"
+            className="relative z-30 -mt-3 flex shrink-0 items-center justify-between gap-1.5 px-2"
           >
             <div className="flex shrink-0 items-center gap-1.5">
               <SelfCrownPortrait
@@ -2322,49 +2406,39 @@ export function UnoRoom({
             </div>
           </div>
         )}
-        {/* طبقة الأوراق الطائرة من كومة السحب إلى اليد أو الخصم */}
+        {/* طبقة الأوراق الطائرة بقوس واضح ومضيء من كومة السحب إلى اليد أو الخصم */}
         {flyingCards.length > 0 && (
           <div
             aria-hidden="true"
             data-testid="uno-flying-cards-layer"
             className="pointer-events-none fixed inset-0 z-[70] overflow-hidden"
           >
-            {flyingCards.map((fc) => {
-              const durationMs = fc.isSelf ? 560 : 480;
-              const transform =
-                fc.phase === 'end'
-                  ? `translate3d(${fc.dx}px, ${fc.dy}px, 0) rotate(${fc.endRotate}deg) scale(${fc.isSelf ? 1.06 : 0.72})`
-                  : `translate3d(0px, 0px, 0) rotate(0deg) scale(${fc.isSelf ? 0.92 : 0.85})`;
-              return (
+            {flyingCards.map((fc) => (
+              <div
+                key={fc.id}
+                style={{
+                  left: `${fc.startX}px`,
+                  top: `${fc.startY}px`,
+                  ['--uno-dx' as string]: `${fc.dx}px`,
+                  ['--uno-dy' as string]: `${fc.dy}px`,
+                  ['--uno-rot' as string]: `${fc.endRotate}deg`,
+                  animationDelay: `${fc.delayMs}ms`,
+                }}
+                className={`fixed opacity-0 ${
+                  fc.isSelf ? 'anim-uno-draw-self' : 'anim-uno-draw-opp'
+                }`}
+              >
                 <div
-                  key={fc.id}
-                  style={{
-                    left: `${fc.startX}px`,
-                    top: `${fc.startY}px`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                  className="fixed"
+                  className={
+                    fc.isSelf
+                      ? 'relative h-[96px] w-[64px] rounded-[9px] ring-2 ring-[#FFE58F] shadow-[0_0_28px_rgba(255,214,96,0.95),0_18px_32px_rgba(0,0,0,0.85)]'
+                      : 'relative h-[62px] w-[42px] rounded-[6px] ring-1 ring-[#FFE58F]/90 shadow-[0_0_20px_rgba(255,214,96,0.85),0_10px_20px_rgba(0,0,0,0.78)]'
+                  }
                 >
-                  <div
-                    style={{
-                      transform,
-                      opacity: fc.phase === 'end' ? 0.15 : 1,
-                      transitionProperty: 'transform, opacity',
-                      transitionDuration: `${durationMs}ms, ${Math.round(durationMs * 0.42)}ms`,
-                      transitionDelay: `${fc.delayMs}ms, ${fc.delayMs + Math.round(durationMs * 0.62)}ms`,
-                      transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1), ease-out',
-                    }}
-                    className={
-                      fc.isSelf
-                        ? 'h-[94px] w-[62px] rounded-[8px] shadow-[0_0_24px_rgba(255,214,96,0.9),0_14px_26px_rgba(0,0,0,0.75)]'
-                        : 'h-[58px] w-[39px] rounded-[5px] shadow-[0_0_16px_rgba(255,214,96,0.7),0_8px_16px_rgba(0,0,0,0.7)]'
-                    }
-                  >
-                    <ClassicUnoCardBack className="h-full w-full" />
-                  </div>
+                  <ClassicUnoCardBack className="h-full w-full" />
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         )}
       </div>

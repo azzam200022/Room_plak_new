@@ -219,14 +219,14 @@ function BoardChainTile({
       style={{ width: `${width}px`, height: `${height}px` }}
       aria-label={`قطعة على الطاولة ${firstPip} و ${secondPip}`}
       className={[
-        'relative flex shrink-0 items-center justify-between overflow-hidden rounded-[8px]',
+        'relative flex shrink-0 items-center justify-between overflow-hidden rounded-[6px]',
         isHoriz ? 'flex-row' : 'flex-col',
         isDouble
-          ? 'border-[1.5px] border-[#d6ab4d] shadow-[0_2px_0_#a68443,0_4px_10px_rgba(6,2,16,0.68),0_0_12px_rgba(229,182,66,0.34),inset_0_1px_0_#ffffff]'
-          : 'border border-[#d8c196] shadow-[0_2px_0_#a98d5c,0_4px_10px_rgba(6,2,16,0.66),inset_0_1px_0_#ffffff]',
+          ? 'border-[1.5px] border-[#d6ab4d] shadow-[0_2px_0_#a68443,0_4px_9px_rgba(6,2,16,0.68),0_0_10px_rgba(229,182,66,0.34),inset_0_1px_0_#ffffff]'
+          : 'border border-[#ccb17e] shadow-[0_2px_0_#a98d5c,0_4px_9px_rgba(6,2,16,0.66),inset_0_1px_0_#ffffff]',
         'bg-[linear-gradient(158deg,#fffdf6_0%,#f7eed9_48%,#ecddc0_100%)]',
         highlightNew
-          ? 'ring-2 ring-[#ffe394] shadow-[0_2px_0_#a68443,0_0_20px_rgba(243,201,91,0.88)]'
+          ? 'z-10 ring-2 ring-[#ffe394] shadow-[0_2px_0_#a68443,0_0_20px_rgba(243,201,91,0.88)]'
           : '',
       ].join(' ')}
     >
@@ -358,29 +358,22 @@ export interface SerpentineLayoutResult {
 }
 
 /**
- * Uniform level-grid serpentine Domino layout.
- * Every tile shares exact identical dimensions (36×72), uniform column pitch,
- * and shared horizontal row baselines — zero protruding horizontal doubles,
- * zero floating bridge tiles, and zero connector lines rendered in the UI.
+ * Authentic flush-connected serpentine Domino layout.
+ * Adjacent tiles kiss edge-to-edge (0px gap) with matching pips touching,
+ * horizontal rows connected by crisp 90-degree vertical turn columns,
+ * and perpendicular doubles centered squarely on horizontal runs.
+ * Guaranteed zero bounding-box overlap for any sequence of tiles/doubles.
  */
 export function computeSerpentineDominoLayout(
   chain: DominoChainTileData[],
   openEnds: { left?: PipValue | null; right?: PipValue | null },
-  _stageWidth: number,
+  stageWidth: number,
   stageHeight?: number
 ): SerpentineLayoutResult {
-  const V_W = 36;
-  const V_H = 72;
-  const ROW_GAP = 6;
-  const COL_GAP = 10;
-  const ROW_STEP = V_H + ROW_GAP; // 78px uniform row pitch across all columns
-  const COL_STEP = V_W + COL_GAP; // 46px uniform column pitch across all rows
-  const SLOT_W = V_W;
-  const SLOT_H = 38;
-  const SLOT_GAP = 6;
-
-  const rawRows = Math.floor(((stageHeight ?? 360) - 70) / ROW_STEP);
-  const rowsPerCol = Math.max(3, Math.min(5, rawRows));
+  const L = 68; // long side (exact 2:1 domino geometry)
+  const S = 34; // short side
+  const SLOT_LEN = 38;
+  const SLOT_GAP = 4;
 
   const tiles: PlacedSerpentineTile[] = [];
   const dropSlots: DropSlotLayout[] = [];
@@ -390,100 +383,284 @@ export function computeSerpentineDominoLayout(
     return { tiles, dropSlots, connectors, width: 1, height: 1, offsetX: 0, offsetY: 0 };
   }
 
-  let col = 0;
-  let row = 0;
-  let dir: 1 | -1 = 1; // +1 = Top->Bottom, -1 = Bottom->Top
-  let lastCenterX = 0;
-  let lastAnchorY = 0;
-
-  // Left open-end slot aligns flush above column 0 row 0
-  if (openEnds.left !== null && openEnds.left !== undefined) {
-    dropSlots.push({
-      side: 'left',
-      x: -SLOT_W / 2,
-      y: -SLOT_H - SLOT_GAP,
-      w: SLOT_W,
-      h: SLOT_H,
-      value: clampPip(openEnds.left),
-    });
-  }
+  // Choose horizontal row target width so the chain folds cleanly into a balanced connected snake
+  // rather than staying as one long straight line.
+  const portraitStage = (stageHeight ?? 360) >= stageWidth;
+  const baseTilesPerRow =
+    stageWidth < 340
+      ? 3
+      : portraitStage && chain.length >= 4
+        ? 3
+        : stageWidth < 460
+          ? 4
+          : 5;
+  const rowWidthBudget = baseTilesPerRow * L;
 
   const pushConnector = (x1: number, y1: number, x2: number, y2: number) => {
     if (Math.abs(x1 - x2) < 1 && Math.abs(y1 - y2) < 1) return;
     connectors.push(`M ${x1} ${y1} L ${x2} ${y2}`);
   };
 
+  type Phase = 'right' | 'turn_right_1' | 'turn_right_2' | 'left' | 'turn_left_1' | 'turn_left_2';
+  let phase: Phase = 'right';
+  let rowCenterY = 0;
+  let cursorX = 0; // next flush attachment X when moving horizontally
+  let rowStartX = 0;
+  let rowUsedWidth = 0;
+  let turnAnchorX = 0; // left X of the vertical turn column
+  let turnBottomY = 0;
+  let prevCenterX = 0;
+  let prevCenterY = 0;
+
+  // Left open-end slot attaches flush to the left face of chain[0]
+  if (openEnds.left !== null && openEnds.left !== undefined) {
+    dropSlots.push({
+      side: 'left',
+      x: -SLOT_LEN - SLOT_GAP,
+      y: -S / 2,
+      w: SLOT_LEN,
+      h: S,
+      value: clampPip(openEnds.left),
+    });
+  }
+
   for (let idx = 0; idx < chain.length; idx++) {
     const placed = chain[idx];
     const isNewest = placed.isNewest ?? idx === chain.length - 1;
     const lv = clampPip(placed.leftVal);
     const rv = clampPip(placed.rightVal);
+    const isDouble = Boolean(placed.isDouble) || lv === rv;
 
-    const wrappedToNextCol =
-      idx > 0 && ((dir === 1 && row >= rowsPerCol) || (dir === -1 && row < 0));
-    if (wrappedToNextCol) {
-      col += 1;
-      dir = dir === 1 ? -1 : 1;
-      row = dir === -1 ? rowsPerCol - 1 : 0;
-    }
+    let x = 0;
+    let y = 0;
+    let w = L;
+    let h = S;
+    let orientation: 'horizontal' | 'vertical' = 'horizontal';
+    let firstPip: PipValue = lv;
+    let secondPip: PipValue = rv;
 
-    const colCenterX = col * COL_STEP;
-    const tileX = colCenterX - V_W / 2;
-    const tileY = row * ROW_STEP;
-    const firstPip = dir === -1 ? rv : lv;
-    const secondPip = dir === -1 ? lv : rv;
-
-    if (idx > 0) {
-      const entryY = dir === 1 ? tileY : tileY + V_H;
-      if (wrappedToNextCol) {
-        const turnY = dir === -1 ? tileY + V_H + ROW_GAP / 2 : tileY - ROW_GAP / 2;
-        pushConnector(lastCenterX, lastAnchorY, lastCenterX, turnY);
-        pushConnector(lastCenterX, turnY, colCenterX, turnY);
-        pushConnector(colCenterX, turnY, colCenterX, entryY);
+    if (phase === 'right') {
+      if (rowUsedWidth >= rowWidthBudget && idx > 0) {
+        // 90° L-turn DOWN attached flush to the right edge of the last horizontal tile
+        orientation = 'vertical';
+        w = S;
+        h = L;
+        turnAnchorX = cursorX;
+        x = turnAnchorX;
+        y = rowCenterY - S / 2;
+        firstPip = lv; // top half kisses previous tile's right half
+        secondPip = rv; // bottom half points down
+        turnBottomY = y + h;
+        phase = 'turn_right_1';
       } else {
-        pushConnector(lastCenterX, lastAnchorY, colCenterX, entryY);
+        const usePerpendicularDouble = isDouble && chain.length > 1;
+        if (usePerpendicularDouble) {
+          orientation = 'vertical';
+          w = S;
+          h = L;
+          x = cursorX;
+          y = rowCenterY - L / 2;
+          firstPip = lv;
+          secondPip = rv;
+          cursorX += S;
+          rowUsedWidth += S;
+        } else {
+          orientation = 'horizontal';
+          w = L;
+          h = S;
+          x = cursorX;
+          y = rowCenterY - S / 2;
+          firstPip = lv;
+          secondPip = rv;
+          cursorX += L;
+          rowUsedWidth += L;
+        }
+      }
+    } else if (phase === 'turn_right_1') {
+      // Second vertical link going flush downward to clear perpendicular doubles cleanly
+      orientation = 'vertical';
+      w = S;
+      h = L;
+      x = turnAnchorX;
+      y = turnBottomY;
+      firstPip = lv;
+      secondPip = rv;
+      turnBottomY = y + h;
+      phase = 'turn_right_2';
+    } else if (phase === 'turn_right_2') {
+      // Start next row heading LEFT, attached flush to left side of turn_right_2's bottom half
+      rowCenterY = turnBottomY - S / 2;
+      cursorX = turnAnchorX;
+      rowStartX = cursorX;
+      rowUsedWidth = 0;
+      phase = 'left';
+
+      const usePerpendicularDouble = isDouble;
+      if (usePerpendicularDouble) {
+        orientation = 'vertical';
+        w = S;
+        h = L;
+        x = cursorX - S;
+        y = rowCenterY - L / 2;
+        firstPip = lv;
+        secondPip = rv;
+        cursorX -= S;
+        rowUsedWidth += S;
+      } else {
+        orientation = 'horizontal';
+        w = L;
+        h = S;
+        x = cursorX - L;
+        y = rowCenterY - S / 2;
+        firstPip = rv; // outer left face
+        secondPip = lv; // right face touching previous tile
+        cursorX -= L;
+        rowUsedWidth += L;
+      }
+    } else if (phase === 'left') {
+      if (rowUsedWidth >= rowWidthBudget) {
+        // 90° L-turn DOWN attached flush to the left edge of the last horizontal tile
+        orientation = 'vertical';
+        w = S;
+        h = L;
+        turnAnchorX = cursorX - S;
+        x = turnAnchorX;
+        y = rowCenterY - S / 2;
+        firstPip = lv; // top half kisses previous tile's left half
+        secondPip = rv; // bottom half points down
+        turnBottomY = y + h;
+        phase = 'turn_left_1';
+      } else {
+        const usePerpendicularDouble = isDouble;
+        if (usePerpendicularDouble) {
+          orientation = 'vertical';
+          w = S;
+          h = L;
+          x = cursorX - S;
+          y = rowCenterY - L / 2;
+          firstPip = lv;
+          secondPip = rv;
+          cursorX -= S;
+          rowUsedWidth += S;
+        } else {
+          orientation = 'horizontal';
+          w = L;
+          h = S;
+          x = cursorX - L;
+          y = rowCenterY - S / 2;
+          firstPip = rv;
+          secondPip = lv;
+          cursorX -= L;
+          rowUsedWidth += L;
+        }
+      }
+    } else if (phase === 'turn_left_1') {
+      // Second vertical link going flush downward on the left edge
+      orientation = 'vertical';
+      w = S;
+      h = L;
+      x = turnAnchorX;
+      y = turnBottomY;
+      firstPip = lv;
+      secondPip = rv;
+      turnBottomY = y + h;
+      phase = 'turn_left_2';
+    } else {
+      // turn_left_2 -> Start next row heading RIGHT, attached flush to right side of turn_left_2's bottom half
+      rowCenterY = turnBottomY - S / 2;
+      cursorX = turnAnchorX + S;
+      rowStartX = cursorX;
+      rowUsedWidth = 0;
+      phase = 'right';
+
+      const usePerpendicularDouble = isDouble;
+      if (usePerpendicularDouble) {
+        orientation = 'vertical';
+        w = S;
+        h = L;
+        x = cursorX;
+        y = rowCenterY - L / 2;
+        firstPip = lv;
+        secondPip = rv;
+        cursorX += S;
+        rowUsedWidth += S;
+      } else {
+        orientation = 'horizontal';
+        w = L;
+        h = S;
+        x = cursorX;
+        y = rowCenterY - S / 2;
+        firstPip = lv;
+        secondPip = rv;
+        cursorX += L;
+        rowUsedWidth += L;
       }
     }
 
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    if (idx > 0) {
+      pushConnector(prevCenterX, prevCenterY, cx, cy);
+    }
+    prevCenterX = cx;
+    prevCenterY = cy;
+
     tiles.push({
       id: placed.id,
-      x: tileX,
-      y: tileY,
-      w: V_W,
-      h: V_H,
-      orientation: 'vertical',
+      x,
+      y,
+      w,
+      h,
+      orientation,
       firstPip,
       secondPip,
       highlightNew: isNewest,
     });
-
-    lastCenterX = colCenterX;
-    lastAnchorY = dir === 1 ? tileY + V_H : tileY;
-    row += dir;
   }
 
-  // Right open-end slot sits flush on the exact next grid cell without overlapping any tile
+  // Silence unused tracking var warning while keeping row origin clarity
+  void rowStartX;
+
+  // Right open-end slot sits flush immediately past the active tail face
   if (openEnds.right !== null && openEnds.right !== undefined) {
-    let slotCol = col;
-    let slotY: number;
-    if (dir === 1 && row >= rowsPerCol) {
-      slotCol = col + 1;
-      slotY = (rowsPerCol - 1) * ROW_STEP + (V_H - SLOT_H) / 2;
-    } else if (dir === -1 && row < 0) {
-      slotCol = col + 1;
-      slotY = (V_H - SLOT_H) / 2;
-    } else if (dir === 1) {
-      slotY = row * ROW_STEP;
+    const last = tiles[tiles.length - 1];
+    let sx = 0;
+    let sy = 0;
+    let sw = SLOT_LEN;
+    let sh = S;
+
+    if (phase === 'right') {
+      if (rowUsedWidth >= rowWidthBudget && tiles.length > 0) {
+        // Next tile will turn downward on the right
+        sx = cursorX + SLOT_GAP;
+        sy = rowCenterY - S / 2;
+        sw = SLOT_LEN;
+        sh = S;
+      } else {
+        sx = cursorX + SLOT_GAP;
+        sy = rowCenterY - S / 2;
+        sw = SLOT_LEN;
+        sh = S;
+      }
+    } else if (phase === 'left') {
+      sx = cursorX - SLOT_LEN - SLOT_GAP;
+      sy = rowCenterY - S / 2;
+      sw = SLOT_LEN;
+      sh = S;
     } else {
-      slotY = row * ROW_STEP + (V_H - SLOT_H);
+      // Currently mid-turn going downward: slot sits flush directly below the bottom tile
+      sx = last.x;
+      sy = last.y + last.h + SLOT_GAP;
+      sw = S;
+      sh = SLOT_LEN;
     }
-    const slotCenterX = slotCol * COL_STEP;
+
     dropSlots.push({
       side: 'right',
-      x: slotCenterX - SLOT_W / 2,
-      y: slotY,
-      w: SLOT_W,
-      h: SLOT_H,
+      x: sx,
+      y: sy,
+      w: sw,
+      h: sh,
       value: clampPip(openEnds.right),
     });
   }
@@ -505,7 +682,7 @@ export function computeSerpentineDominoLayout(
     maxY = Math.max(maxY, s.y + s.h);
   }
 
-  const pad = 10;
+  const pad = 12;
   return {
     tiles,
     dropSlots,
@@ -1028,7 +1205,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                         width: `${slot.w}px`,
                         height: `${slot.h}px`,
                       }}
-                      className={`absolute flex items-center justify-center rounded-xl border-2 border-dashed px-1 text-[12px] font-black transition-all ${
+                      className={`absolute flex items-center justify-center rounded-[7px] border-2 border-dashed px-1 text-[12px] font-black transition-all ${
                         active
                           ? 'border-[#ffe28a] bg-[#f3c95b]/30 text-[#fff6d6] shadow-[0_0_20px_rgba(243,201,91,0.6)] animate-pulse hover:scale-105 cursor-pointer'
                           : 'border-[#f3c95b]/50 bg-[#f3c95b]/10 text-[#ffe394]/85'
