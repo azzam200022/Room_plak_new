@@ -40,6 +40,7 @@ export interface UnoMatchState {
   phase?: 'play_or_draw' | 'drawn_playable';
   drawnCardId?: string | null;
   unoCalledBy?: Record<string, boolean>;
+  autoPlayByUid?: Record<string, boolean>;
   lastEvent?: string;
   turnStartsAt?: number;
   turnDurationMs?: number;

@@ -5,6 +5,7 @@ import {
   Bookmark,
   Camera,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
@@ -19,11 +20,16 @@ import {
   Loader2,
   Lock,
   MessageCircle,
+  Newspaper,
   Play,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Trophy,
   Upload,
   Users,
   Volume2,
@@ -48,6 +54,7 @@ import {
   fetchSavedFeedPostsApi,
   replyFeedStoryApi,
   sendFeedGiftApi,
+  syncFeedNewsApi,
   toggleFeedLikeApi,
   toggleFeedStoryLikeApi,
   toggleSaveFeedPostApi,
@@ -58,6 +65,14 @@ import { OwnerEmblem } from './OwnerEmblem';
 import { UserVerifyBadge } from './CosmeticVisuals';
 import { ReportContentModal, type ReportTargetRequest } from './ReportContentModal';
 import { formatUserCoins, hasUserUnlimitedCoins } from '../utils/ownerPrivileges';
+import {
+  LONG_VIDEO_INSPECT_MAX_BYTES,
+  LONG_VIDEO_MAX_SECONDS,
+  buildDefaultVideoSummaryCaption,
+  formatVideoDuration,
+  generateVideoSummaryCard,
+  probeVideoDuration,
+} from '../utils/videoSummary';
 
 interface FeedFriendOption {
   uid: string;
@@ -94,8 +109,361 @@ function getVisibilityMeta(vis?: FeedPostVisibility): {
   return { label: 'عام', Icon: Globe };
 }
 
-type FeedFilter = 'all' | 'image' | 'reel' | 'video' | 'saved';
+type FeedFilter = 'all' | 'news' | 'image' | 'reel' | 'video' | 'saved';
+type NewsScopeFilter = 'all' | 'iraq' | 'sports' | 'world';
 type ComposerTarget = 'image' | 'reel' | 'video' | 'story';
+
+function NewsMediaCard({ post }: { post: FeedPost }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const scope = post.newsScope;
+  const isIraq = scope === 'iraq';
+  const isSports = scope === 'sports';
+  const showImage = Boolean(post.mediaUrl && !imgFailed);
+
+  if (!showImage) {
+    return (
+      <div
+        className={`relative flex h-[170px] w-full flex-col items-center justify-center gap-2 overflow-hidden px-6 text-center ${
+          isIraq
+            ? 'bg-[radial-gradient(ellipse_85%_80%_at_50%_30%,#14532d_0%,#171033_65%,#0d051f_100%)]'
+            : isSports
+              ? 'bg-[radial-gradient(ellipse_85%_80%_at_50%_30%,#92400e_0%,#1c1033_65%,#0d051f_100%)]'
+              : 'bg-[radial-gradient(ellipse_85%_80%_at_50%_30%,#1e3a8a_0%,#190f38_65%,#0d051f_100%)]'
+        }`}
+      >
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-300/35 bg-black/25 text-amber-200">
+          {isIraq ? (
+            <Newspaper className="h-6 w-6" />
+          ) : isSports ? (
+            <Trophy className="h-6 w-6" />
+          ) : (
+            <Globe className="h-6 w-6" />
+          )}
+        </div>
+        <span className="text-xs font-extrabold tracking-wide text-amber-100/95">
+          {isIraq ? 'أخبار العراق' : isSports ? 'أخبار الرياضة' : 'أخبار عالمية'}
+        </span>
+        {post.newsSourceName && (
+          <span className="text-[11px] font-medium text-purple-100/75">{post.newsSourceName}</span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative max-h-[300px] w-full overflow-hidden bg-[#100422]">
+      <img
+        src={post.mediaUrl}
+        alt={post.newsTitle || post.caption || 'صورة الخبر'}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className="h-full max-h-[300px] w-full object-cover"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/25 to-transparent"
+      />
+    </div>
+  );
+}
+
+function FeedVideoPlayer({
+  post,
+  isActive,
+  muted,
+  soundBlocked,
+  onSoundBlocked,
+  onToggleMute,
+  onUnlockAudio,
+  onOpenReels,
+}: {
+  post: FeedPost;
+  isActive: boolean;
+  muted: boolean;
+  soundBlocked: boolean;
+  onSoundBlocked: () => void;
+  onToggleMute: () => void;
+  onUnlockAudio: () => void;
+  onOpenReels: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mutedRef = useRef(muted);
+  const soundBlockedRef = useRef(soundBlocked);
+  const isActiveRef = useRef(isActive);
+  const pausedByTapRef = useRef(false);
+  const playAttemptRef = useRef(0);
+
+  const [pausedByTap, setPausedByTap] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+
+  mutedRef.current = muted;
+  soundBlockedRef.current = soundBlocked;
+  isActiveRef.current = isActive;
+  pausedByTapRef.current = pausedByTap;
+
+  // Ensure older iOS/Android WebViews keep playback inline
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.setAttribute('webkit-playsinline', 'true');
+    vid.setAttribute('playsinline', 'true');
+  }, []);
+
+  // Keep muted property synchronized without restarting playback
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.muted = muted || soundBlocked;
+  }, [muted, soundBlocked]);
+
+  const attemptPlay = useCallback(async () => {
+    const vid = videoRef.current;
+    if (!vid || !isActiveRef.current || pausedByTapRef.current) return;
+
+    const attemptId = ++playAttemptRef.current;
+    const wantMuted = mutedRef.current || soundBlockedRef.current;
+    vid.muted = wantMuted;
+
+    try {
+      await vid.play();
+      if (playAttemptRef.current === attemptId) {
+        setAutoplayBlocked(false);
+        setLoadError(false);
+      }
+    } catch (err) {
+      if (playAttemptRef.current !== attemptId || !isActiveRef.current || pausedByTapRef.current) {
+        return;
+      }
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'AbortError') return;
+
+      // Browser blocked unmuted autoplay before gesture: immediately fall back to muted play
+      if (!vid.muted && (name === 'NotAllowedError' || name === 'SecurityError')) {
+        vid.muted = true;
+        onSoundBlocked();
+        try {
+          await vid.play();
+          if (playAttemptRef.current === attemptId) {
+            setAutoplayBlocked(false);
+          }
+          return;
+        } catch {
+          // Even muted autoplay was blocked (strict WebView / power saver mode)
+        }
+      }
+
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        setAutoplayBlocked(true);
+      }
+    }
+  }, [onSoundBlocked]);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+
+    if (!isActive || pausedByTap) {
+      playAttemptRef.current += 1;
+      vid.pause();
+      if (!isActive) {
+        setAutoplayBlocked(false);
+      }
+      return;
+    }
+
+    void attemptPlay();
+  }, [isActive, pausedByTap, attemptPlay]);
+
+  useEffect(() => {
+    if (!isActive) {
+      setPausedByTap(false);
+    }
+  }, [isActive]);
+
+  const effectiveMuted = muted || soundBlocked;
+
+  const handleRetryLoad = () => {
+    const vid = videoRef.current;
+    setLoadError(false);
+    setAutoplayBlocked(false);
+    setPausedByTap(false);
+    if (!vid) return;
+    vid.load();
+    void attemptPlay();
+  };
+
+  const handleVideoTap = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+
+    if (loadError) {
+      handleRetryLoad();
+      return;
+    }
+
+    if (autoplayBlocked || !isPlaying) {
+      setPausedByTap(false);
+      setAutoplayBlocked(false);
+      vid.muted = muted;
+      if (soundBlocked && !muted) {
+        onUnlockAudio();
+      }
+      void vid.play().catch(() => {
+        vid.muted = true;
+        onSoundBlocked();
+        void vid.play().catch(() => setAutoplayBlocked(true));
+      });
+      return;
+    }
+
+    if (soundBlocked && !muted) {
+      vid.muted = false;
+      onUnlockAudio();
+      void vid.play().catch(() => {});
+      return;
+    }
+
+    setPausedByTap(true);
+    vid.pause();
+  };
+
+  const handleMuteButton = () => {
+    const vid = videoRef.current;
+    if (soundBlocked && !muted) {
+      onUnlockAudio();
+      if (vid) {
+        vid.muted = false;
+        if (isActive && !pausedByTap) {
+          void vid.play().catch(() => {});
+        }
+      }
+      return;
+    }
+    const nextMuted = !muted;
+    onToggleMute();
+    if (vid) {
+      vid.muted = nextMuted;
+      if (isActive && !pausedByTap && vid.paused) {
+        void vid.play().catch(() => {});
+      }
+    }
+  };
+
+  const showPlayOverlay = !loadError && (pausedByTap || autoplayBlocked);
+
+  return (
+    <div
+      data-inline-video-id={post.id}
+      className={`relative w-full overflow-hidden bg-[#100422] ${
+        post.mediaKind === 'reel' ? 'aspect-[9/13] max-h-[500px]' : 'min-h-[220px] max-h-[420px]'
+      }`}
+    >
+      <video
+        ref={videoRef}
+        src={post.mediaUrl}
+        playsInline
+        loop
+        muted={effectiveMuted}
+        preload={isActive ? 'auto' : 'metadata'}
+        onClick={handleVideoTap}
+        onPlaying={() => {
+          setIsPlaying(true);
+          setAutoplayBlocked(false);
+          setLoadError(false);
+        }}
+        onPause={() => setIsPlaying(false)}
+        onCanPlay={() => {
+          if (isActiveRef.current && !pausedByTapRef.current && videoRef.current?.paused) {
+            void attemptPlay();
+          }
+        }}
+        onError={() => {
+          setIsPlaying(false);
+          setLoadError(true);
+        }}
+        className={`h-full w-full cursor-pointer ${
+          post.mediaKind === 'reel'
+            ? 'object-cover'
+            : 'min-h-[220px] max-h-[420px] object-contain'
+        }`}
+      />
+
+      {loadError && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#120526]/95 px-4 text-center">
+          <AlertTriangle className="h-7 w-7 text-amber-300" />
+          <p className="text-xs font-bold text-purple-100">تعذر تشغيل الفيديو حالياً</p>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleRetryLoad();
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-amber-300/50 bg-amber-400/20 px-4 text-xs font-extrabold text-amber-100 active:scale-95"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>إعادة المحاولة</span>
+          </button>
+        </div>
+      )}
+
+      {showPlayOverlay && (
+        <button
+          type="button"
+          onClick={handleVideoTap}
+          aria-label="تشغيل الفيديو"
+          className="absolute inset-0 flex items-center justify-center bg-black/25"
+        >
+          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/65 text-white shadow-lg backdrop-blur-sm transition-transform active:scale-95">
+            <Play className="h-8 w-8 fill-white pl-1" />
+          </span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenReels();
+        }}
+        className="absolute left-2.5 top-2.5 z-10 inline-flex min-h-[34px] items-center gap-1 rounded-full border border-amber-300/45 bg-black/65 px-2.5 py-1 text-[10px] font-extrabold text-amber-200 backdrop-blur-sm transition-transform active:scale-95"
+      >
+        <Clapperboard className="h-3 w-3" />
+        <span>وضع الريلز</span>
+      </button>
+
+      {isActive && soundBlocked && !muted && !loadError ? (
+        <button
+          type="button"
+          data-testid={`unmute-autoplay-${post.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleMuteButton();
+          }}
+          className="absolute bottom-3 right-3 z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-amber-300/70 bg-black/75 px-3.5 text-xs font-extrabold text-amber-100 backdrop-blur-md transition-transform active:scale-95"
+        >
+          <VolumeX className="h-4 w-4 text-amber-300" />
+          <span>تشغيل الصوت</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-testid={`toggle-mute-${post.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleMuteButton();
+          }}
+          aria-label={effectiveMuted ? 'تشغيل الصوت' : 'كتم الصوت'}
+          className="absolute bottom-2.5 right-2.5 z-10 flex h-[44px] w-[44px] items-center justify-center rounded-full border border-white/25 bg-black/60 text-white backdrop-blur-md transition-transform active:scale-95"
+        >
+          {effectiveMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5 text-amber-200" />}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function formatRelativeTime(timestamp: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
@@ -112,6 +480,9 @@ function ReelSlide({
   post,
   isActive,
   muted,
+  soundBlocked,
+  onSoundBlocked,
+  onUnlockAudio,
   currentUser,
   onToggleMute,
   onToggleLike,
@@ -126,6 +497,9 @@ function ReelSlide({
   post: FeedPost;
   isActive: boolean;
   muted: boolean;
+  soundBlocked: boolean;
+  onSoundBlocked: () => void;
+  onUnlockAudio: () => void;
   currentUser: UserProfile;
   onToggleMute: () => void;
   onToggleLike: (post: FeedPost) => void;
@@ -138,27 +512,125 @@ function ReelSlide({
   onVisitProfile: (uid: string) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mutedRef = useRef(muted);
+  const soundBlockedRef = useRef(soundBlocked);
+  const isActiveRef = useRef(isActive);
+  const pausedByTapRef = useRef(false);
+  const playAttemptRef = useRef(0);
+
   const [pausedByTap, setPausedByTap] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+
+  mutedRef.current = muted;
+  soundBlockedRef.current = soundBlocked;
+  isActiveRef.current = isActive;
+  pausedByTapRef.current = pausedByTap;
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.setAttribute('webkit-playsinline', 'true');
+    vid.setAttribute('playsinline', 'true');
+  }, []);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.muted = muted || soundBlocked;
+  }, [muted, soundBlocked]);
+
+  const attemptPlay = useCallback(async () => {
+    const vid = videoRef.current;
+    if (!vid || !isActiveRef.current || pausedByTapRef.current) return;
+    const attemptId = ++playAttemptRef.current;
+    vid.muted = mutedRef.current || soundBlockedRef.current;
+    try {
+      await vid.play();
+      if (playAttemptRef.current === attemptId) {
+        setAutoplayBlocked(false);
+        setLoadError(false);
+      }
+    } catch (err) {
+      if (playAttemptRef.current !== attemptId || !isActiveRef.current || pausedByTapRef.current) {
+        return;
+      }
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'AbortError') return;
+      if (!vid.muted && (name === 'NotAllowedError' || name === 'SecurityError')) {
+        vid.muted = true;
+        onSoundBlocked();
+        try {
+          await vid.play();
+          if (playAttemptRef.current === attemptId) {
+            setAutoplayBlocked(false);
+          }
+          return;
+        } catch {
+          // Even muted autoplay blocked
+        }
+      }
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        setAutoplayBlocked(true);
+      }
+    }
+  }, [onSoundBlocked]);
 
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
     if (isActive && !pausedByTap) {
-      vid.play().catch(() => {});
-    } else {
-      vid.pause();
+      void attemptPlay();
+      return;
     }
-  }, [isActive, pausedByTap]);
+    playAttemptRef.current += 1;
+    vid.pause();
+    if (!isActive) {
+      setPausedByTap(false);
+      setAutoplayBlocked(false);
+    }
+  }, [isActive, pausedByTap, attemptPlay]);
 
-  useEffect(() => {
-    if (!isActive) setPausedByTap(false);
-  }, [isActive]);
+  const effectiveMuted = muted || soundBlocked;
 
   const isMine = post.authorUid === currentUser.uid;
   const canDelete = isMine || Boolean(currentUser.isAdmin);
   const liked = Boolean(post.likedByMe ?? post.likeUids?.includes(currentUser.uid));
   const likesCount = post.likesCount ?? post.likeUids?.length ?? 0;
   const commentsCount = post.comments?.length ?? 0;
+
+  const handleReelTap = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (loadError) {
+      setLoadError(false);
+      setAutoplayBlocked(false);
+      vid.load();
+      void attemptPlay();
+      return;
+    }
+    if (autoplayBlocked || !isPlaying) {
+      setPausedByTap(false);
+      setAutoplayBlocked(false);
+      vid.muted = muted;
+      if (soundBlocked && !muted) onUnlockAudio();
+      void vid.play().catch(() => {
+        vid.muted = true;
+        onSoundBlocked();
+        void vid.play().catch(() => setAutoplayBlocked(true));
+      });
+      return;
+    }
+    if (soundBlocked && !muted) {
+      onUnlockAudio();
+      vid.muted = false;
+      void vid.play().catch(() => {});
+      return;
+    }
+    setPausedByTap(true);
+    vid.pause();
+  };
 
   return (
     <div
@@ -170,18 +642,70 @@ function ReelSlide({
         src={post.mediaUrl}
         loop
         playsInline
-        muted={muted}
-        preload="metadata"
-        onClick={() => setPausedByTap((p) => !p)}
+        muted={effectiveMuted}
+        preload={isActive ? 'auto' : 'metadata'}
+        onClick={handleReelTap}
+        onPlaying={() => {
+          setIsPlaying(true);
+          setAutoplayBlocked(false);
+          setLoadError(false);
+        }}
+        onPause={() => setIsPlaying(false)}
+        onCanPlay={() => {
+          if (isActiveRef.current && !pausedByTapRef.current && videoRef.current?.paused) {
+            void attemptPlay();
+          }
+        }}
+        onError={() => {
+          setIsPlaying(false);
+          setLoadError(true);
+        }}
         className="h-full w-full cursor-pointer object-cover"
       />
 
-      {pausedByTap && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
-          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm">
+      {loadError && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-black/90 px-4 text-center">
+          <AlertTriangle className="h-8 w-8 text-amber-300" />
+          <p className="text-sm font-bold text-white">تعذر تشغيل الريلز حالياً</p>
+          <button
+            type="button"
+            onClick={handleReelTap}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-300/60 bg-amber-400/20 px-4 text-xs font-extrabold text-amber-100"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>إعادة المحاولة</span>
+          </button>
+        </div>
+      )}
+
+      {isActive && soundBlocked && !muted && !loadError && (
+        <button
+          type="button"
+          onClick={() => {
+            onUnlockAudio();
+            if (videoRef.current) {
+              videoRef.current.muted = false;
+              void videoRef.current.play().catch(() => {});
+            }
+          }}
+          className="absolute right-4 top-20 z-20 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-amber-300/70 bg-black/75 px-3.5 text-xs font-extrabold text-amber-100 backdrop-blur-md active:scale-95"
+        >
+          <VolumeX className="h-4 w-4 text-amber-300" />
+          <span>تشغيل الصوت</span>
+        </button>
+      )}
+
+      {!loadError && (pausedByTap || autoplayBlocked) && (
+        <button
+          type="button"
+          onClick={handleReelTap}
+          aria-label="تشغيل الريلز"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-black/20"
+        >
+          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm">
             <Play className="h-8 w-8 fill-white pl-1" />
           </span>
-        </div>
+        </button>
       )}
 
       {/* Left vertical action rail (RTL friendly side) */}
@@ -249,11 +773,17 @@ function ReelSlide({
 
         <button
           type="button"
-          onClick={onToggleMute}
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white backdrop-blur-md"
-          aria-label={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
+          onClick={() => {
+            if (soundBlocked && !muted) {
+              onUnlockAudio();
+              return;
+            }
+            onToggleMute();
+          }}
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white backdrop-blur-md"
+          aria-label={effectiveMuted ? 'تشغيل الصوت' : 'كتم الصوت'}
         >
-          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          {effectiveMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
         </button>
 
         {isMine && (
@@ -348,6 +878,9 @@ export function SocialFeedView({
   onDeepLinkConsumed,
 }: SocialFeedViewProps) {
   const [filter, setFilter] = useState<FeedFilter>('all');
+  const [newsScopeFilter, setNewsScopeFilter] = useState<NewsScopeFilter>('all');
+  const [showFilterMenu, setShowFilterMenu] = useState(false);
+  const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const [savedPosts, setSavedPosts] = useState<FeedPost[] | null>(null);
   const [savedLoading, setSavedLoading] = useState(false);
   const [showComposer, setShowComposer] = useState(false);
@@ -356,12 +889,29 @@ export function SocialFeedView({
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string>('');
   const [mediaConfirmed, setMediaConfirmed] = useState(false);
+  const [videoAnalyzing, setVideoAnalyzing] = useState(false);
+  const [stagedVideoDurationSec, setStagedVideoDurationSec] = useState<number | null>(null);
+  const [stagedVideoSummary, setStagedVideoSummary] = useState<{
+    originalDurationSec: number;
+  } | null>(null);
+  const fileCheckSeqRef = useRef(0);
   const [composerCaption, setComposerCaption] = useState('');
   const [composerVisibility, setComposerVisibility] = useState<FeedPostVisibility>('public');
   const [composerAllowedUids, setComposerAllowedUids] = useState<string[]>([]);
   const [composerBusy, setComposerBusy] = useState(false);
   const [composerError, setComposerError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!showFilterMenu) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(ev.target as Node)) {
+        setShowFilterMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [showFilterMenu]);
 
   const [deleteConfirmPost, setDeleteConfirmPost] = useState<FeedPost | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -491,11 +1041,144 @@ export function SocialFeedView({
     setStoryInputFocused(false);
   }, [activeStoryIndex]);
 
-  // Full-screen swipeable reels/videos viewer
+  // Full-screen swipeable reels/videos viewer + shared scroll autoplay audio state (Sound ON by default)
   const [reelsViewerOpen, setReelsViewerOpen] = useState(false);
   const [activeReelId, setActiveReelId] = useState<string | null>(null);
   const [reelsMuted, setReelsMuted] = useState(false);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const [activeInlineVideoId, setActiveInlineVideoId] = useState<string | null>(null);
+  const [isTabVisible, setIsTabVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+  );
+  const [newsSyncBusy, setNewsSyncBusy] = useState(false);
+  const inlineRatiosRef = useRef<Record<string, number>>({});
   const reelsScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const handleSoundBlocked = useCallback(() => {
+    setSoundBlocked(true);
+  }, []);
+
+  const handleUnlockAudio = useCallback(() => {
+    setSoundBlocked(false);
+    setReelsMuted(false);
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      setIsTabVisible(document.visibilityState !== 'hidden');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Track which inline video/reel is currently centered in Moments scroll viewport
+  useEffect(() => {
+    if (reelsViewerOpen || activeStoryIndex !== null || !isTabVisible) {
+      setActiveInlineVideoId(null);
+      return;
+    }
+
+    let rafId = 0;
+
+    const pickMostVisible = () => {
+      const nodes = document.querySelectorAll<HTMLElement>('[data-inline-video-id]');
+      if (nodes.length === 0) {
+        setActiveInlineVideoId(null);
+        return;
+      }
+
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      const topSafe = Math.min(80, vh * 0.12);
+      const bottomSafe = vh - Math.min(90, vh * 0.14);
+      const viewportCenter = (topSafe + bottomSafe) / 2;
+
+      let bestId: string | null = null;
+      let bestScore = -Infinity;
+
+      nodes.forEach((el) => {
+        const id = el.dataset.inlineVideoId;
+        if (!id) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0) return;
+
+        const visibleTop = Math.max(rect.top, topSafe);
+        const visibleBottom = Math.min(rect.bottom, bottomSafe);
+        const visibleHeight = Math.max(0, visibleBottom - visibleTop);
+        const ratio = visibleHeight / rect.height;
+        const minNeeded = Math.min(160, rect.height * 0.35);
+
+        if (visibleHeight < minNeeded && ratio < 0.35) return;
+
+        const centerDist = Math.abs(rect.top + rect.height / 2 - viewportCenter);
+        const score = ratio * 100 - centerDist * 0.08;
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = id;
+        }
+      });
+
+      setActiveInlineVideoId((prev) => (prev === bestId ? prev : bestId));
+    };
+
+    const schedulePick = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        pickMostVisible();
+      });
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.inlineVideoId;
+          if (!id) continue;
+          if (entry.isIntersecting) {
+            inlineRatiosRef.current[id] = entry.intersectionRatio;
+          } else {
+            delete inlineRatiosRef.current[id];
+          }
+        }
+        schedulePick();
+      },
+      { threshold: [0, 0.15, 0.3, 0.5, 0.75, 1] }
+    );
+
+    const nodes = document.querySelectorAll<HTMLElement>('[data-inline-video-id]');
+    nodes.forEach((el) => observer.observe(el));
+
+    // Immediately pick any video already visible on screen (e.g. tab switch or initial load)
+    schedulePick();
+
+    window.addEventListener('scroll', schedulePick, { passive: true, capture: true });
+    window.addEventListener('resize', schedulePick, { passive: true });
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', schedulePick, true);
+      window.removeEventListener('resize', schedulePick);
+      observer.disconnect();
+      inlineRatiosRef.current = {};
+    };
+  }, [posts, savedPosts, filter, newsScopeFilter, reelsViewerOpen, activeStoryIndex, isTabVisible]);
+
+  const handleManualNewsSync = async () => {
+    if (newsSyncBusy) return;
+    setNewsSyncBusy(true);
+    try {
+      const res = await syncFeedNewsApi(currentUser.uid);
+      if (res.added > 0) {
+        onShowToast(`تم نشر ${res.added} خبر جديد في لحظات`);
+        onRefresh();
+      } else {
+        onShowToast('جميع الأخبار الحالية محدّثة');
+      }
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'تعذر تحديث الأخبار حالياً');
+    } finally {
+      setNewsSyncBusy(false);
+    }
+  };
 
   const availableGifts = useMemo(
     () => giftCatalog.filter((g) => g.enabled !== false).sort((a, b) => a.price - b.price),
@@ -602,11 +1285,22 @@ export function SocialFeedView({
 
   const filteredPosts = useMemo(() => {
     if (filter === 'all') return posts;
+    if (filter === 'news') {
+      const newsList = posts.filter((p) => Boolean(p.isNews));
+      if (newsScopeFilter === 'all') return newsList;
+      return newsList.filter((p) => p.newsScope === newsScopeFilter);
+    }
+    if (filter === 'image') {
+      return posts.filter((p) => p.mediaKind === 'image' && !p.isNews && !p.isVideoSummary);
+    }
+    if (filter === 'video') {
+      return posts.filter((p) => p.mediaKind === 'video' || Boolean(p.isVideoSummary));
+    }
     if (filter === 'saved') {
       return savedPosts ?? posts.filter((p) => p.savedByMe);
     }
     return posts.filter((p) => p.mediaKind === filter);
-  }, [posts, filter, savedPosts]);
+  }, [posts, filter, newsScopeFilter, savedPosts]);
 
   const activeCommentPost = useMemo(() => {
     if (!commentPostId) return null;
@@ -618,7 +1312,11 @@ export function SocialFeedView({
   }, [commentPostId, posts, savedPosts]);
 
   const clearStagedMedia = useCallback(() => {
+    fileCheckSeqRef.current += 1;
+    setVideoAnalyzing(false);
     setStagedFile(null);
+    setStagedVideoDurationSec(null);
+    setStagedVideoSummary(null);
     setMediaConfirmed(false);
     setStagedPreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -652,7 +1350,7 @@ export function SocialFeedView({
     clearStagedMedia();
   }, [composerBusy, clearStagedMedia]);
 
-  const handleFileChange = (file: File | null) => {
+  const handleFileChange = async (file: File | null) => {
     setComposerError('');
     if (!file) return;
     const isImage = file.type.startsWith('image/');
@@ -669,44 +1367,123 @@ export function SocialFeedView({
       setComposerError('يرجى اختيار ملف فيديو لهذا النوع من المنشورات.');
       return;
     }
-    const maxBytes = isImage ? 6 * 1024 * 1024 : 25 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      setComposerError(
-        isImage ? 'حجم الصورة يتجاوز الحد المسموح (6MB).' : 'حجم الفيديو يتجاوز الحد المسموح (25MB).'
-      );
+    if (isImage) {
+      if (file.size > 6 * 1024 * 1024) {
+        setComposerError('حجم الصورة يتجاوز الحد المسموح (6MB).');
+        return;
+      }
+      setStagedVideoDurationSec(null);
+      setStagedVideoSummary(null);
+      setMediaConfirmed(false);
+      setStagedPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(file);
+      });
+      setStagedFile(file);
       return;
     }
-    // Stage the file for explicit user confirmation ("نعم، إضافة")
+
+    // Video inspection: allow larger local files so long videos can be detected & summarized instead of uploaded
+    if (file.size > LONG_VIDEO_INSPECT_MAX_BYTES) {
+      setComposerError('حجم ملف الفيديو كبير جداً للفحص على هذا الجهاز.');
+      return;
+    }
+
+    const seq = ++fileCheckSeqRef.current;
+    setVideoAnalyzing(true);
     setMediaConfirmed(false);
+    setStagedFile(null);
+    setStagedVideoDurationSec(null);
+    setStagedVideoSummary(null);
     setStagedPreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(file);
+      return '';
     });
-    setStagedFile(file);
+
+    try {
+      const duration = await probeVideoDuration(file);
+      if (fileCheckSeqRef.current !== seq) return;
+
+      if (duration !== null && duration > LONG_VIDEO_MAX_SECONDS) {
+        // Automatically block publishing the full long video and generate a summary card instead
+        const summaryFile = await generateVideoSummaryCard(file, duration);
+        if (fileCheckSeqRef.current !== seq) return;
+
+        const roundedDuration = Math.round(duration);
+        setStagedVideoDurationSec(roundedDuration);
+        setStagedVideoSummary({ originalDurationSec: roundedDuration });
+        setComposerCaption((prev) =>
+          prev.trim().length > 0 ? prev : buildDefaultVideoSummaryCaption(roundedDuration)
+        );
+        setStagedPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(summaryFile);
+        });
+        setStagedFile(summaryFile);
+        onShowToast(
+          `تم اكتشاف فيديو طويل (${formatVideoDuration(roundedDuration)}) — تم منع نشره كاملاً وإنشاء ملخص تلقائي له`
+        );
+        return;
+      }
+
+      if (file.size > 25 * 1024 * 1024) {
+        setComposerError('حجم الفيديو القصير يتجاوز الحد المسموح (25MB).');
+        return;
+      }
+
+      setStagedVideoDurationSec(duration !== null ? Math.round(duration) : null);
+      setStagedVideoSummary(null);
+      setStagedPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(file);
+      });
+      setStagedFile(file);
+    } catch (err) {
+      if (fileCheckSeqRef.current !== seq) return;
+      setComposerError(
+        err instanceof Error ? err.message : 'تعذر تحليل الفيديو أو إنشاء الملخص.'
+      );
+    } finally {
+      if (fileCheckSeqRef.current === seq) {
+        setVideoAnalyzing(false);
+      }
+    }
   };
 
   const handlePublish = async () => {
-    if (!stagedFile || !mediaConfirmed || composerBusy) {
+    if (!stagedFile || !mediaConfirmed || composerBusy || videoAnalyzing) {
       setComposerError('يرجى اختيار الملف وتأكيد إضافته أولاً.');
       return;
     }
     setComposerBusy(true);
     setComposerError('');
     try {
+      const isSummaryUpload = Boolean(stagedVideoSummary);
       const uploaded = await uploadFeedMediaApi(currentUser.uid, stagedFile);
       if (composerTarget === 'story') {
         const created = await createFeedStoryApi(currentUser.uid, {
-          mediaKind: uploaded.kind,
+          mediaKind: isSummaryUpload ? 'image' : uploaded.kind,
           mediaUrl: uploaded.url,
           caption: composerCaption.trim(),
+          durationSec:
+            !isSummaryUpload && uploaded.kind === 'video' && stagedVideoDurationSec !== null
+              ? stagedVideoDurationSec
+              : undefined,
+          isVideoSummary: isSummaryUpload || undefined,
+          originalVideoDurationSec: stagedVideoSummary?.originalDurationSec,
         });
         onStoriesChange((prev) =>
           prev.some((s) => s.id === created.story.id) ? prev : [created.story, ...prev]
         );
-        onShowToast('تم نشر الستوري بنجاح (يبقى 24 ساعة)');
+        onShowToast(
+          isSummaryUpload
+            ? 'تم منع نشر الفيديو الطويل ونُشر ملخصه في القصة'
+            : 'تم نشر القصة بنجاح'
+        );
       } else {
-        const mediaKind: FeedMediaKind =
-          composerTarget === 'reel'
+        const mediaKind: FeedMediaKind = isSummaryUpload
+          ? 'image'
+          : composerTarget === 'reel'
             ? 'reel'
             : uploaded.kind === 'video'
               ? 'video'
@@ -717,16 +1494,24 @@ export function SocialFeedView({
           caption: composerCaption.trim(),
           visibility: composerVisibility,
           allowedUids: composerVisibility === 'selected_friends' ? composerAllowedUids : undefined,
+          durationSec:
+            !isSummaryUpload && (mediaKind === 'video' || mediaKind === 'reel') && stagedVideoDurationSec !== null
+              ? stagedVideoDurationSec
+              : undefined,
+          isVideoSummary: isSummaryUpload || undefined,
+          originalVideoDurationSec: stagedVideoSummary?.originalDurationSec,
         });
         onPostsChange((prev) =>
           prev.some((p) => p.id === created.post.id) ? prev : [created.post, ...prev]
         );
         onShowToast(
-          mediaKind === 'reel'
-            ? 'تم نشر الريلز بنجاح'
-            : mediaKind === 'video'
-              ? 'تم نشر الفيديو بنجاح'
-              : 'تم نشر الصورة بنجاح'
+          isSummaryUpload
+            ? 'تم منع نشر الفيديو الطويل ونُشر ملخصه فقط'
+            : mediaKind === 'reel'
+              ? 'تم نشر الريلز بنجاح'
+              : mediaKind === 'video'
+                ? 'تم نشر الفيديو بنجاح'
+                : 'تم نشر الصورة بنجاح'
         );
       }
       setShowComposer(false);
@@ -842,9 +1627,9 @@ export function SocialFeedView({
       await deleteFeedStoryApi(currentUser.uid, story.id);
       onStoriesChange((prev) => prev.filter((s) => s.id !== story.id));
       setActiveStoryIndex(null);
-      onShowToast('تم حذف الستوري');
+      onShowToast('تم حذف القصة');
     } catch (err) {
-      onShowToast(err instanceof Error ? err.message : 'تعذر حذف الستوري');
+      onShowToast(err instanceof Error ? err.message : 'تعذر حذف القصة');
     }
   };
 
@@ -919,41 +1704,119 @@ export function SocialFeedView({
       ? Math.max(0, Math.floor(Number(currentUser.gems) || 0)) >= selectedTotalCost
       : hasUserUnlimitedCoins(currentUser) || (Number(currentUser.coins) || 0) >= selectedTotalCost;
 
-  const filterTabs: { id: FeedFilter; label: string; icon: typeof Sparkles }[] = [
-    { id: 'all', label: 'الكل', icon: Sparkles },
-    { id: 'image', label: 'صور', icon: ImageIcon },
-    { id: 'reel', label: 'ريلز', icon: Clapperboard },
-    { id: 'video', label: 'فيديو', icon: Film },
-    { id: 'saved', label: 'المحفوظات', icon: Bookmark },
+  const filterOptions: {
+    key: string;
+    label: string;
+    filter: FeedFilter;
+    newsScope?: NewsScopeFilter;
+    icon: typeof Sparkles;
+  }[] = [
+    { key: 'all', label: 'الكل', filter: 'all', newsScope: 'all', icon: Sparkles },
+    { key: 'news_all', label: 'كل الأخبار', filter: 'news', newsScope: 'all', icon: Newspaper },
+    { key: 'news_iraq', label: 'أخبار العراق', filter: 'news', newsScope: 'iraq', icon: Newspaper },
+    { key: 'news_sports', label: 'أخبار الرياضة', filter: 'news', newsScope: 'sports', icon: Trophy },
+    { key: 'news_world', label: 'أخبار عالمية', filter: 'news', newsScope: 'world', icon: Globe },
+    { key: 'image', label: 'صور', filter: 'image', icon: ImageIcon },
+    { key: 'reel', label: 'ريلز', filter: 'reel', icon: Clapperboard },
+    { key: 'video', label: 'فيديو', filter: 'video', icon: Film },
+    { key: 'saved', label: 'المحفوظات', filter: 'saved', icon: Bookmark },
   ];
+
+  const activeFilterOption =
+    filterOptions.find(
+      (opt) =>
+        opt.filter === filter &&
+        (filter !== 'news' || opt.newsScope === newsScopeFilter)
+    ) ?? filterOptions[0];
 
   return (
     <div className="space-y-4 pb-6" dir="rtl">
-      {/* Header Row */}
-      <div className="flex items-center justify-between gap-2">
-        <div>
+      {/* Header Row with Filter beside Publish */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <h1 className="font-display text-lg font-black text-amber-100">اللحظات والريلز</h1>
           <p className="text-[11px] font-semibold text-purple-200/75">
-            شارك صورك وفيديوهاتك وستورياتك وادعم المبدعين بالهدايا
+            شارك صورك وفيديوهاتك وقصصك وادعم المبدعين بالهدايا
           </p>
         </div>
-        <button
-          type="button"
-          data-testid="feed-create-btn"
-          onClick={() => openComposer('image')}
-          className="luxe-gold-btn inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-black whitespace-nowrap"
-        >
-          <Plus className="h-4 w-4 stroke-[2.8]" />
-          <span>نشر</span>
-        </button>
+        <div className="relative flex shrink-0 items-center gap-1.5" ref={filterMenuRef}>
+          <button
+            type="button"
+            data-testid="feed-filter-trigger"
+            aria-expanded={showFilterMenu}
+            onClick={() => setShowFilterMenu((prev) => !prev)}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold whitespace-nowrap transition-colors ${
+              filter !== 'all'
+                ? 'border-amber-300/65 bg-amber-400/20 text-amber-100'
+                : 'border-amber-300/25 bg-[#180734]/85 text-purple-100 hover:border-amber-300/45 hover:text-amber-100'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-amber-300" />
+            <span>{filter === 'all' ? 'فلترة' : activeFilterOption.label}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${showFilterMenu ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          <button
+            type="button"
+            data-testid="feed-create-btn"
+            onClick={() => openComposer('image')}
+            className="luxe-gold-btn inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-black whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4 stroke-[2.8]" />
+            <span>نشر</span>
+          </button>
+
+          {showFilterMenu && (
+            <div
+              data-testid="feed-filter-menu"
+              className="absolute left-0 top-[calc(100%+6px)] z-30 w-52 overflow-hidden rounded-2xl border border-amber-300/35 bg-[#1a0936]/98 p-1.5 shadow-2xl backdrop-blur-md"
+            >
+              {filterOptions.map((opt) => {
+                const Icon = opt.icon;
+                const isSelected = activeFilterOption.key === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    data-testid={`feed-filter-${opt.key}`}
+                    onClick={() => {
+                      setFilter(opt.filter);
+                      if (opt.newsScope) setNewsScopeFilter(opt.newsScope);
+                      setShowFilterMenu(false);
+                      if (opt.filter === 'reel' && reelAndVideoPosts.length > 0) {
+                        openReelsViewer(
+                          reelAndVideoPosts.find((p) => p.mediaKind === 'reel')?.id ??
+                            reelAndVideoPosts[0].id
+                        );
+                      }
+                    }}
+                    className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl px-3 text-right text-xs font-bold transition-colors ${
+                      isSelected
+                        ? 'bg-amber-400/20 text-amber-200'
+                        : 'text-purple-100 hover:bg-white/8 hover:text-amber-100'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon className={`h-3.5 w-3.5 ${isSelected ? 'text-amber-300' : 'text-purple-200/80'}`} />
+                      <span>{opt.label}</span>
+                    </span>
+                    {isSelected && <Check className="h-3.5 w-3.5 text-amber-300" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Stories Strip */}
-      <section className="studio-panel rounded-2xl p-3">
+      {/* Stories Strip (frameless, no duration label) */}
+      <section className="py-1">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-extrabold text-amber-200">الستوريات (24 ساعة)</span>
+          <span className="text-xs font-extrabold text-amber-200">القصص</span>
           <span className="text-[11px] font-semibold text-purple-200/70">
-            {stories.length > 0 ? `${stories.length} نشطة` : 'لا توجد ستوريات بعد'}
+            {stories.length > 0 ? `${stories.length} نشطة` : 'لا توجد قصص بعد'}
           </span>
         </div>
         <div className="flex items-start gap-3 overflow-x-auto pb-1">
@@ -973,7 +1836,7 @@ export function SocialFeedView({
                 <Plus className="h-3 w-3 stroke-[3]" />
               </span>
             </span>
-            <span className="w-full truncate text-[10.5px] font-bold text-amber-100">ستوريتك</span>
+            <span className="w-full truncate text-[10.5px] font-bold text-amber-100">قصتك</span>
           </button>
 
           {stories.map((story, idx) => (
@@ -1005,36 +1868,19 @@ export function SocialFeedView({
         </div>
       </section>
 
-      {/* Filter Tabs */}
-      <div className="grid grid-cols-5 gap-1 rounded-2xl border border-amber-300/20 bg-[#180734]/80 p-1">
-        {filterTabs.map(({ id, label, icon: Icon }) => {
-          const active = filter === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              data-testid={`feed-filter-${id}`}
-              onClick={() => {
-                setFilter(id);
-                if (id === 'reel' && reelAndVideoPosts.length > 0) {
-                  openReelsViewer(
-                    reelAndVideoPosts.find((p) => p.mediaKind === 'reel')?.id ??
-                      reelAndVideoPosts[0].id
-                  );
-                }
-              }}
-              className={`flex min-h-[36px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-extrabold whitespace-nowrap transition-all ${
-                active
-                  ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-amber-500 text-[#2e1302] shadow'
-                  : 'text-purple-100/80 hover:bg-white/5 hover:text-amber-100'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {filter === 'news' && currentUser.isAdmin && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={newsSyncBusy}
+            onClick={() => void handleManualNewsSync()}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300/35 bg-[#1b0b36]/85 px-3 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-400/15 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${newsSyncBusy ? 'animate-spin' : ''}`} />
+            <span>{newsSyncBusy ? 'جاري التحديث...' : 'تحديث الأخبار'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Quick launch swipeable Reels button when videos exist */}
       {reelAndVideoPosts.length > 0 && (
@@ -1115,67 +1961,117 @@ export function SocialFeedView({
       ) : (
         <div className="space-y-4">
           {filteredPosts.map((post) => {
-            const isMine = post.authorUid === currentUser.uid;
+            const isNews = Boolean(post.isNews);
+            const isMine = !isNews && post.authorUid === currentUser.uid;
             const canDelete = isMine || Boolean(currentUser.isAdmin);
             const liked = Boolean(post.likedByMe ?? post.likeUids?.includes(currentUser.uid));
             const likesCount = post.likesCount ?? post.likeUids?.length ?? 0;
             const commentsCount = post.comments?.length ?? 0;
-            const isVideo = post.mediaKind === 'reel' || post.mediaKind === 'video';
+            const isVideo = !isNews && (post.mediaKind === 'reel' || post.mediaKind === 'video');
 
             return (
               <article
                 key={post.id}
+                data-testid={isNews ? `news-post-${post.id}` : undefined}
                 className="studio-panel overflow-hidden rounded-2xl border border-amber-300/20"
               >
                 {/* Author Header */}
                 <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onVisitProfile(post.authorUid)}
-                    className="flex min-w-0 items-center gap-2.5 text-right"
-                  >
-                    <img
-                      src={post.authorAvatar}
-                      alt={post.authorName}
-                      className="h-10 w-10 shrink-0 rounded-full border border-amber-300/45 object-cover"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1">
-                        <span className="truncate text-xs font-black text-amber-100">
-                          {post.authorName}
-                        </span>
-                        {post.authorIsPrimaryOwner && <OwnerEmblem variant="icon" />}
-                        {post.authorVerifyBadge && (
-                          <UserVerifyBadge badgeId={post.authorVerifyBadge} size="sm" />
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold text-purple-200/70">
-                        <span>{formatRelativeTime(post.createdAt)}</span>
-                        <span>•</span>
-                        <span>
-                          {post.mediaKind === 'reel'
-                            ? 'ريلز'
-                            : post.mediaKind === 'video'
-                              ? 'فيديو'
-                              : 'صورة'}
-                        </span>
-                        <span>•</span>
-                        {(() => {
-                          const visMeta = getVisibilityMeta(post.visibility);
-                          const VisIcon = visMeta.Icon;
-                          return (
-                            <span className="inline-flex items-center gap-0.5 text-amber-200/80">
-                              <VisIcon className="h-3 w-3" />
-                              {visMeta.label}
-                            </span>
-                          );
-                        })()}
+                  {isNews ? (
+                    <div className="flex min-w-0 items-center gap-2.5 text-right">
+                      <img
+                        src={post.authorAvatar}
+                        alt={post.authorName}
+                        referrerPolicy="no-referrer"
+                        className="h-10 w-10 shrink-0 rounded-full border border-amber-300/55 bg-[#190933] object-cover"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="truncate text-xs font-black text-amber-100">
+                            {post.authorName}
+                          </span>
+                          {post.authorVerifyBadge && (
+                            <UserVerifyBadge badgeId={post.authorVerifyBadge} size="sm" />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold text-purple-200/75">
+                          <span
+                            className={
+                              post.newsScope === 'iraq'
+                                ? 'font-extrabold text-emerald-300'
+                                : post.newsScope === 'sports'
+                                  ? 'font-extrabold text-amber-300'
+                                  : 'font-extrabold text-sky-300'
+                            }
+                          >
+                            {post.newsScope === 'iraq'
+                              ? 'العراق'
+                              : post.newsScope === 'sports'
+                                ? 'رياضة'
+                                : 'عالمي'}
+                          </span>
+                          {post.newsSourceName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{post.newsSourceName}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{formatRelativeTime(post.createdAt)}</span>
+                        </div>
                       </div>
                     </div>
-                  </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onVisitProfile(post.authorUid)}
+                      className="flex min-w-0 items-center gap-2.5 text-right"
+                    >
+                      <img
+                        src={post.authorAvatar}
+                        alt={post.authorName}
+                        className="h-10 w-10 shrink-0 rounded-full border border-amber-300/45 object-cover"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="truncate text-xs font-black text-amber-100">
+                            {post.authorName}
+                          </span>
+                          {post.authorIsPrimaryOwner && <OwnerEmblem variant="icon" />}
+                          {post.authorVerifyBadge && (
+                            <UserVerifyBadge badgeId={post.authorVerifyBadge} size="sm" />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold text-purple-200/70">
+                          <span>{formatRelativeTime(post.createdAt)}</span>
+                          <span>•</span>
+                          <span className={post.isVideoSummary ? 'font-extrabold text-amber-300' : undefined}>
+                            {post.isVideoSummary
+                              ? `ملخص فيديو${post.originalVideoDurationSec ? ` · ${formatVideoDuration(post.originalVideoDurationSec)}` : ''}`
+                              : post.mediaKind === 'reel'
+                                ? 'ريلز'
+                                : post.mediaKind === 'video'
+                                  ? 'فيديو'
+                                  : 'صورة'}
+                          </span>
+                          <span>•</span>
+                          {(() => {
+                            const visMeta = getVisibilityMeta(post.visibility);
+                            const VisIcon = visMeta.Icon;
+                            return (
+                              <span className="inline-flex items-center gap-0.5 text-amber-200/80">
+                                <VisIcon className="h-3 w-3" />
+                                {visMeta.label}
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    </button>
+                  )}
 
                   <div className="flex shrink-0 items-center gap-1">
-                    {post.giftsTotal > 0 && (
+                    {!isNews && post.giftsTotal > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10.5px] font-extrabold text-amber-200">
                         <Gift className="h-3 w-3" />
                         {post.giftsTotal.toLocaleString('en-US')}
@@ -1192,7 +2088,7 @@ export function SocialFeedView({
                         <Lock className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    {!isMine && (
+                    {!isMine && !isNews && (
                       <button
                         type="button"
                         onClick={() =>
@@ -1236,47 +2132,50 @@ export function SocialFeedView({
                 </div>
 
                 {/* Media */}
-                <div
-                  className={`relative w-full overflow-hidden bg-[#100422] ${
-                    post.mediaKind === 'reel' ? 'aspect-[9/13] max-h-[500px]' : 'max-h-[420px]'
-                  }`}
-                >
-                  {!isVideo ? (
+                {isNews ? (
+                  <NewsMediaCard post={post} />
+                ) : !isVideo ? (
+                  <div className="relative max-h-[420px] w-full overflow-hidden bg-[#100422]">
                     <img
                       src={post.mediaUrl}
                       alt={post.caption || 'منشور'}
                       loading="lazy"
                       className="h-full max-h-[420px] w-full object-cover"
                     />
-                  ) : (
-                    <>
-                      <video
-                        src={post.mediaUrl}
-                        controls
-                        playsInline
-                        loop
-                        preload="metadata"
-                        className={`h-full w-full ${
-                          post.mediaKind === 'reel' ? 'object-cover' : 'max-h-[420px] object-contain'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => openReelsViewer(post.id)}
-                        className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border border-amber-300/45 bg-black/65 px-2.5 py-1 text-[10px] font-extrabold text-amber-200 backdrop-blur-sm transition-transform active:scale-95"
-                      >
-                        <Clapperboard className="h-3 w-3" />
-                        <span>وضع الريلز</span>
-                      </button>
-                    </>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <FeedVideoPlayer
+                    post={post}
+                    isActive={activeInlineVideoId === post.id}
+                    muted={reelsMuted}
+                    soundBlocked={soundBlocked}
+                    onSoundBlocked={handleSoundBlocked}
+                    onToggleMute={() => setReelsMuted((m) => !m)}
+                    onUnlockAudio={handleUnlockAudio}
+                    onOpenReels={() => openReelsViewer(post.id)}
+                  />
+                )}
 
-                {/* Caption */}
-                {post.caption && (
-                  <p className="px-3.5 pt-2.5 text-xs leading-relaxed text-purple-50 whitespace-pre-line">
-                    {post.caption}
-                  </p>
+                {/* News Title + Summary OR Regular Caption */}
+                {isNews ? (
+                  <div className="space-y-1.5 px-3.5 pt-3">
+                    {post.newsTitle && (
+                      <h3 className="text-sm font-black leading-snug text-amber-50">
+                        {post.newsTitle}
+                      </h3>
+                    )}
+                    {post.caption && (
+                      <p className="text-xs leading-relaxed text-purple-100/85">
+                        {post.caption}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  post.caption && (
+                    <p className="px-3.5 pt-2.5 text-xs leading-relaxed text-purple-50 whitespace-pre-line">
+                      {post.caption}
+                    </p>
+                  )
                 )}
 
                 {/* Actions Row */}
@@ -1325,7 +2224,7 @@ export function SocialFeedView({
                     </button>
                   </div>
 
-                  {!isMine && (
+                  {!isMine && !isNews && (
                     <button
                       type="button"
                       onClick={() =>
@@ -1412,8 +2311,11 @@ export function SocialFeedView({
                 <ReelSlide
                   key={post.id}
                   post={post}
-                  isActive={activeReelId === post.id && !commentPostId && !giftTarget}
+                  isActive={activeReelId === post.id && !commentPostId && !giftTarget && isTabVisible}
                   muted={reelsMuted}
+                  soundBlocked={soundBlocked}
+                  onSoundBlocked={handleSoundBlocked}
+                  onUnlockAudio={handleUnlockAudio}
                   currentUser={currentUser}
                   onToggleMute={() => setReelsMuted((m) => !m)}
                   onToggleLike={(p) => void handleToggleLike(p)}
@@ -1480,7 +2382,7 @@ export function SocialFeedView({
                     { id: 'image', label: 'صورة', icon: ImageIcon },
                     { id: 'reel', label: 'ريلز', icon: Clapperboard },
                     { id: 'video', label: 'فيديو', icon: Film },
-                    { id: 'story', label: 'ستوري', icon: Sparkles },
+                    { id: 'story', label: 'قصة', icon: Sparkles },
                   ] as const
                 ).map(({ id, label, icon: Icon }) => {
                   const active = composerTarget === id;
@@ -1516,11 +2418,32 @@ export function SocialFeedView({
                       : 'image/*,video/*'
                 }
                 className="hidden"
-                onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
+                onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
               />
 
-              {stagedPreviewUrl && stagedFile ? (
+              {videoAnalyzing ? (
+                <div className="flex min-h-[150px] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-amber-300/35 bg-purple-950/55 p-5 text-center">
+                  <Loader2 className="h-7 w-7 animate-spin text-amber-300" />
+                  <span className="text-xs font-extrabold text-amber-100">
+                    جاري فحص مدة الفيديو وإنشاء الملخص عند الحاجة...
+                  </span>
+                  <span className="text-[11px] text-purple-200/75">
+                    الفيديوهات الأطول من دقيقة يُمنع نشرها كاملة ويُنشر ملخصها فقط
+                  </span>
+                </div>
+              ) : stagedPreviewUrl && stagedFile ? (
                 <div className="space-y-3">
+                  {stagedVideoSummary && (
+                    <div
+                      data-testid="long-video-blocked-notice"
+                      className="flex items-start gap-2 rounded-2xl border border-amber-300/50 bg-amber-500/15 px-3 py-2.5 text-right text-[11px] font-bold leading-relaxed text-amber-100"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                      <span>
+                        تم اكتشاف فيديو طويل ({formatVideoDuration(stagedVideoSummary.originalDurationSec)}) — تم منع نشره كاملاً وتحويله تلقائياً إلى ملخص فقط.
+                      </span>
+                    </div>
+                  )}
                   <div className="relative overflow-hidden rounded-2xl border border-amber-300/40 bg-black/45">
                     {stagedFile.type.startsWith('video/') ? (
                       <video
@@ -1532,7 +2455,7 @@ export function SocialFeedView({
                     ) : (
                       <img
                         src={stagedPreviewUrl}
-                        alt="معاينة الملف المختار"
+                        alt={stagedVideoSummary ? 'ملخص الفيديو الطويل' : 'معاينة الملف المختار'}
                         className="max-h-[260px] w-full object-contain"
                       />
                     )}
@@ -1558,15 +2481,17 @@ export function SocialFeedView({
                       className="rounded-2xl border border-amber-300/45 bg-amber-500/12 p-3 text-center"
                     >
                       <p className="text-xs font-black text-amber-100">
-                        هل تريد إضافة هذا الملف إلى{' '}
-                        {composerTarget === 'story'
-                          ? 'الستوري'
-                          : composerTarget === 'reel'
-                            ? 'الريلز'
-                            : composerTarget === 'video'
-                              ? 'الفيديو'
-                              : 'المنشور'}
-                        ؟
+                        {stagedVideoSummary
+                          ? 'هل تريد نشر ملخص هذا الفيديو الطويل فقط؟'
+                          : `هل تريد إضافة هذا الملف إلى ${
+                              composerTarget === 'story'
+                                ? 'القصة'
+                                : composerTarget === 'reel'
+                                  ? 'الريلز'
+                                  : composerTarget === 'video'
+                                    ? 'الفيديو'
+                                    : 'المنشور'
+                            }؟`}
                       </p>
                       <div className="mt-2.5 grid grid-cols-2 gap-2">
                         <button
@@ -1604,10 +2529,12 @@ export function SocialFeedView({
                         ? 'تحديد فيديو ريلز من الاستوديو'
                         : composerTarget === 'video'
                           ? 'تحديد فيديو من الاستوديو'
-                          : 'تحديد صورة أو فيديو للستوري'}
+                          : 'تحديد صورة أو فيديو للقصة'}
                   </span>
                   <span className="text-[11px] text-purple-200/70">
-                    سيُطلب منك تأكيد «نعم» قبل الإضافة
+                    {composerTarget === 'image'
+                      ? 'سيُطلب منك تأكيد «نعم» قبل الإضافة'
+                      : 'الفيديو الأطول من دقيقة يُمنع نشره كاملاً ويُحوّل تلقائياً إلى ملخص فقط'}
                   </span>
                 </button>
               )}
@@ -1735,7 +2662,7 @@ export function SocialFeedView({
                         <span>جاري الرفع والنشر...</span>
                       </>
                     ) : (
-                      <span>{composerTarget === 'story' ? 'نشر الستوري' : 'نشر الآن'}</span>
+                      <span>{composerTarget === 'story' ? 'نشر القصة' : 'نشر الآن'}</span>
                     )}
                   </button>
                 </>
@@ -2121,7 +3048,7 @@ export function SocialFeedView({
                   <button
                     type="button"
                     onClick={() => void handleDeleteStory(activeStory)}
-                    aria-label="حذف الستوري"
+                    aria-label="حذف القصة"
                     className="flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-rose-300 backdrop-blur-sm"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -2130,7 +3057,7 @@ export function SocialFeedView({
                 <button
                   type="button"
                   onClick={() => setActiveStoryIndex(null)}
-                  aria-label="إغلاق الستوري"
+                  aria-label="إغلاق القصة"
                   className="flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm"
                 >
                   <X className="h-5 w-5" />
@@ -2150,7 +3077,7 @@ export function SocialFeedView({
               ) : (
                 <img
                   src={activeStory.mediaUrl}
-                  alt={activeStory.caption || 'ستوري'}
+                  alt={activeStory.caption || 'قصة'}
                   decoding="async"
                   className="max-h-full w-full object-contain"
                 />
@@ -2162,7 +3089,7 @@ export function SocialFeedView({
                   onClick={() =>
                     setActiveStoryIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev))
                   }
-                  aria-label="الستوري السابق"
+                  aria-label="القصة السابقة"
                   className="absolute right-2 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"
                 >
                   <ChevronRight className="h-5 w-5" />
@@ -2176,7 +3103,7 @@ export function SocialFeedView({
                       prev !== null && prev + 1 < stories.length ? prev + 1 : null
                     )
                   }
-                  aria-label="الستوري التالي"
+                  aria-label="القصة التالية"
                   className="absolute left-2 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"
                 >
                   <ChevronLeft className="h-5 w-5" />

@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import {
+  SAWTNA_NEWS_AVATAR,
+  SAWTNA_NEWS_NAME,
+  SAWTNA_NEWS_UID,
+  SAWTNA_NEWS_VERIFY_BADGE,
+  type NewsFeedItem,
+} from './newsFeedService.ts';
 import type {
   AchievementConfigItem,
   AchievementRewardOverride,
@@ -8275,6 +8282,7 @@ class SawtnaStore {
     const savedIds = viewerUid ? this.getSavedIdsForUser(viewerUid) : [];
     const isAuthorOrAdmin =
       Boolean(viewerUid) && (post.authorUid === viewerUid || this.isPrimaryAdmin(viewerUid!));
+    const isOfficialNews = Boolean(post.isNews || post.authorUid === SAWTNA_NEWS_UID);
     return {
       ...post,
       visibility: post.visibility || 'public',
@@ -8283,11 +8291,17 @@ class SawtnaStore {
           ? post.allowedUids
           : []
         : undefined,
-      authorName: author?.displayName || post.authorName,
-      authorAvatar: author?.avatarUrl || post.authorAvatar,
-      authorFrame: author ? resolveEffectiveAvatarFrame(author) : post.authorFrame,
-      authorVerifyBadge: author?.equippedVerifyBadge ?? post.authorVerifyBadge,
-      authorIsPrimaryOwner: this.isPrimaryAdmin(post.authorUid),
+      authorName: isOfficialNews ? SAWTNA_NEWS_NAME : author?.displayName || post.authorName,
+      authorAvatar: isOfficialNews ? SAWTNA_NEWS_AVATAR : author?.avatarUrl || post.authorAvatar,
+      authorFrame: isOfficialNews
+        ? undefined
+        : author
+          ? resolveEffectiveAvatarFrame(author)
+          : post.authorFrame,
+      authorVerifyBadge: isOfficialNews
+        ? SAWTNA_NEWS_VERIFY_BADGE
+        : author?.equippedVerifyBadge ?? post.authorVerifyBadge,
+      authorIsPrimaryOwner: isOfficialNews ? false : this.isPrimaryAdmin(post.authorUid),
       likeUids,
       likesCount: likeUids.length,
       likedByMe: viewerUid ? likeUids.includes(viewerUid) : false,
@@ -8351,6 +8365,8 @@ class SawtnaStore {
       caption?: string;
       visibility?: 'public' | 'friends' | 'selected_friends';
       allowedUids?: string[];
+      isVideoSummary?: boolean;
+      originalVideoDurationSec?: number;
     }
   ): { ok: boolean; post?: FeedPost; viewerUids?: string[]; error?: string } {
     const user = this.data.users[uid];
@@ -8368,6 +8384,11 @@ class SawtnaStore {
       payload.allowedUids,
       uid
     );
+    const isVideoSummary = Boolean(payload.isVideoSummary) && mediaKind === 'image';
+    const originalVideoDurationSec =
+      isVideoSummary && Number.isFinite(payload.originalVideoDurationSec) && (payload.originalVideoDurationSec ?? 0) > 0
+        ? Math.round(payload.originalVideoDurationSec!)
+        : undefined;
     const post: FeedPost = {
       id: `post_${Date.now()}_${randomBytes(3).toString('hex')}`,
       authorUid: uid,
@@ -8386,6 +8407,7 @@ class SawtnaStore {
       giftsTotal: 0,
       giftsCount: 0,
       createdAt: Date.now(),
+      ...(isVideoSummary ? { isVideoSummary: true, originalVideoDurationSec } : {}),
     };
     const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
     this.data.feedPosts = [post, ...list].slice(0, 500);
@@ -8397,6 +8419,134 @@ class SawtnaStore {
       post: this.enrichFeedPost(post, uid),
       viewerUids: this.getFeedPostViewerUids(post),
     };
+  }
+
+  getExistingNewsKeys(): Set<string> {
+    const keys = new Set<string>();
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    for (const p of list) {
+      if (p.newsExternalKey) keys.add(p.newsExternalKey);
+    }
+    return keys;
+  }
+
+  getLatestNewsPostTimestamp(): number {
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    let latest = 0;
+    for (const p of list) {
+      if (p.isNews && p.createdAt > latest) latest = p.createdAt;
+    }
+    return latest;
+  }
+
+  hasImagelessNewsPosts(): boolean {
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    return list.some(
+      (p) =>
+        p.isNews &&
+        (!p.mediaUrl ||
+          !p.mediaUrl.startsWith('https://') ||
+          p.mediaUrl.includes('/95/53/'))
+    );
+  }
+
+  pruneImagelessNewsPosts(): string[] {
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const removedIds: string[] = [];
+    const kept = list.filter((p) => {
+      const badNewsImage =
+        p.isNews &&
+        (!p.mediaUrl ||
+          !p.mediaUrl.startsWith('https://') ||
+          p.mediaUrl.includes('/95/53/'));
+      if (badNewsImage) {
+        removedIds.push(p.id);
+        return false;
+      }
+      return true;
+    });
+    if (removedIds.length > 0) {
+      this.data.feedPosts = kept;
+      this.persistNow();
+    }
+    return removedIds;
+  }
+
+  createNewsBatch(items: NewsFeedItem[]): FeedPost[] {
+    if (!items.length) return [];
+    const existingList = Array.isArray(this.data.feedPosts) ? [...this.data.feedPosts] : [];
+    const existingKeys = new Set<string>();
+    const existingUrls = new Set<string>();
+    const existingTitles = new Set<string>();
+    for (const p of existingList) {
+      if (p.newsExternalKey) existingKeys.add(p.newsExternalKey);
+      if (p.newsSourceUrl) {
+        existingUrls.add(p.newsSourceUrl.trim().toLowerCase().replace(/[?#].*$/, '').replace(/\/+$/, ''));
+      }
+      if (p.newsTitle) {
+        existingTitles.add(p.newsTitle.trim().toLowerCase().replace(/\s+/g, ' '));
+      }
+    }
+
+    const created: FeedPost[] = [];
+    const baseNow = Date.now();
+    items.forEach((item, idx) => {
+      const cleanUrl = (item.sourceUrl || '').trim().toLowerCase().replace(/[?#].*$/, '').replace(/\/+$/, '');
+      const cleanTitle = (item.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!cleanTitle) return;
+      if (existingKeys.has(item.externalKey)) return;
+      if (cleanUrl && existingUrls.has(cleanUrl)) return;
+      if (existingTitles.has(cleanTitle)) return;
+
+      existingKeys.add(item.externalKey);
+      if (cleanUrl) existingUrls.add(cleanUrl);
+      existingTitles.add(cleanTitle);
+
+      // Keep timestamps cleanly ordered inside the batch while never drifting far into the future
+      const publishedAt =
+        item.publishedAt > 0 && item.publishedAt <= baseNow + 60_000
+          ? item.publishedAt
+          : baseNow - (items.length - idx) * 1000;
+
+      const post: FeedPost = {
+        id: `news_${baseNow}_${randomBytes(3).toString('hex')}`,
+        authorUid: SAWTNA_NEWS_UID,
+        authorName: SAWTNA_NEWS_NAME,
+        authorAvatar: SAWTNA_NEWS_AVATAR,
+        authorVerifyBadge: SAWTNA_NEWS_VERIFY_BADGE,
+        authorIsPrimaryOwner: false,
+        mediaKind: 'image',
+        mediaUrl: item.imageUrl || '',
+        caption: item.summary || '',
+        visibility: 'public',
+        allowedUids: [],
+        likeUids: [],
+        comments: [],
+        giftsTotal: 0,
+        giftsCount: 0,
+        createdAt: publishedAt,
+        isNews: true,
+        newsScope: item.scope,
+        newsSourceName: item.sourceName,
+        newsSourceUrl: item.sourceUrl || undefined,
+        newsTitle: item.title,
+        newsExternalKey: item.externalKey,
+      };
+      created.push(post);
+    });
+
+    if (created.length === 0) return [];
+
+    // Keep total list capped at 500 posts, preferring to retain user posts and newer news
+    const merged = [...created, ...existingList].sort((a, b) => b.createdAt - a.createdAt);
+    const userPosts = merged.filter((p) => !p.isNews);
+    const newsPosts = merged.filter((p) => p.isNews).slice(0, 120);
+    this.data.feedPosts = [...userPosts, ...newsPosts]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 500);
+    this.persistNow();
+
+    return created.map((p) => this.enrichFeedPost(p));
   }
 
   updateFeedPostPrivacy(
@@ -8617,13 +8767,24 @@ class SawtnaStore {
 
   createFeedStory(
     uid: string,
-    payload: { mediaKind: 'image' | 'video'; mediaUrl: string; caption?: string }
+    payload: {
+      mediaKind: 'image' | 'video';
+      mediaUrl: string;
+      caption?: string;
+      isVideoSummary?: boolean;
+      originalVideoDurationSec?: number;
+    }
   ): { ok: boolean; story?: FeedStory; error?: string } {
     const user = this.data.users[uid];
     if (!user || user.isBanned) return { ok: false, error: 'حسابك غير مصرح له بنشر ستوري.' };
     if (!this.isSafeFeedMediaUrl(payload.mediaUrl)) {
       return { ok: false, error: 'رابط الملف غير صالح. يرجى رفع صورة أو فيديو من جهازك.' };
     }
+    const isVideoSummary = Boolean(payload.isVideoSummary) && payload.mediaKind !== 'video';
+    const originalVideoDurationSec =
+      isVideoSummary && Number.isFinite(payload.originalVideoDurationSec) && (payload.originalVideoDurationSec ?? 0) > 0
+        ? Math.round(payload.originalVideoDurationSec!)
+        : undefined;
     const now = Date.now();
     const story: FeedStory = {
       id: `story_${now}_${randomBytes(3).toString('hex')}`,
@@ -8639,6 +8800,7 @@ class SawtnaStore {
       likeUids: [],
       createdAt: now,
       expiresAt: now + 24 * 60 * 60 * 1000,
+      ...(isVideoSummary ? { isVideoSummary: true, originalVideoDurationSec } : {}),
     };
     const list = (Array.isArray(this.data.feedStories) ? this.data.feedStories : []).filter(
       (s) => s.expiresAt > now

@@ -913,6 +913,14 @@ export interface FeedPost {
   giftsTotal: number;
   giftsCount: number;
   createdAt: number;
+  isNews?: boolean;
+  newsScope?: 'iraq' | 'world' | 'sports';
+  newsSourceName?: string;
+  newsSourceUrl?: string;
+  newsTitle?: string;
+  newsExternalKey?: string;
+  isVideoSummary?: boolean;
+  originalVideoDurationSec?: number;
 }
 
 export interface FeedStory {
@@ -931,6 +939,8 @@ export interface FeedStory {
   likedByMe?: boolean;
   createdAt: number;
   expiresAt: number;
+  isVideoSummary?: boolean;
+  originalVideoDurationSec?: number;
 }
 
 export interface UserProgressState {

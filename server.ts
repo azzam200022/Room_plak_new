@@ -21,6 +21,8 @@ import type {
 import { BUILT_IN_THROWABLE_IDS } from './src/data/throwableActions.ts';
 import { sawtnaStore } from './server/store.ts';
 import { fetchUpcomingRealMatches } from './server/matchSync.ts';
+import { fetchLatestNewsBatch, NEWS_SYNC_INTERVAL_MS } from './server/newsFeedService.ts';
+import { extractMp4DurationSeconds, MAX_SHORT_VIDEO_SECONDS } from './server/mediaDuration.ts';
 import {
   DOMINO_TURN_TIMEOUT_MS,
   SNAKES_TURN_TIMEOUT_MS,
@@ -326,11 +328,52 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
     }
   }
 
-  const isDominoAuto =
-    raw.gameType === 'domino' &&
+  if (raw.gameType === 'uno') {
+    const ust = raw.state as {
+      autoPlayByUid?: Record<string, boolean>;
+      turnDeadlineAt?: number;
+      turnDurationMs?: number;
+    };
+    const isAutoOrBot =
+      isPracticeBotUid(raw.currentTurnUid) ||
+      Boolean(ust.autoPlayByUid?.[raw.currentTurnUid]);
+
+    if (!isAutoOrBot) {
+      const now = Date.now();
+      const defaultDuration =
+        ust.turnDurationMs && ust.turnDurationMs >= 1000 ? ust.turnDurationMs : 25_000;
+      const deadline = ust.turnDeadlineAt ?? now + defaultDuration;
+      const waitMs = Math.max(250, deadline - now);
+      const scheduledUpdatedAt = raw.updatedAt;
+      const scheduledTurnUid = raw.currentTurnUid;
+      const timer = setTimeout(() => {
+        botTimersByGameId.delete(gameId);
+        const latest = sawtnaStore.getRawGame(gameId);
+        if (
+          !latest ||
+          latest.status !== 'playing' ||
+          latest.currentTurnUid !== scheduledTurnUid ||
+          latest.updatedAt !== scheduledUpdatedAt
+        ) {
+          return;
+        }
+        const res = sawtnaStore.performGameAction(gameId, latest.currentTurnUid, {
+          type: 'timeout',
+        });
+        if (res.ok && res.game) {
+          broadcastGameUpdate(gameId);
+        }
+      }, waitMs);
+      botTimersByGameId.set(gameId, timer);
+      return;
+    }
+  }
+
+  const isAutoHuman =
+    (raw.gameType === 'domino' || raw.gameType === 'uno') &&
     Boolean((raw.state as { autoPlayByUid?: Record<string, boolean> }).autoPlayByUid?.[raw.currentTurnUid]);
 
-  if (!isPracticeBotUid(raw.currentTurnUid) && !isDominoAuto) {
+  if (!isPracticeBotUid(raw.currentTurnUid) && !isAutoHuman) {
     return;
   }
   const scheduledUpdatedAt = raw.updatedAt;
@@ -347,7 +390,7 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
       return;
     }
     const stillAuto =
-      latest.gameType === 'domino' &&
+      (latest.gameType === 'domino' || latest.gameType === 'uno') &&
       Boolean((latest.state as { autoPlayByUid?: Record<string, boolean> }).autoPlayByUid?.[latest.currentTurnUid]);
     if (!isPracticeBotUid(latest.currentTurnUid) && !stillAuto) {
       return;
@@ -363,7 +406,7 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
         emitRoomState(res.game.roomId);
       }
     }
-  }, isDominoAuto ? 900 : 750);
+  }, isAutoHuman ? 850 : 750);
   botTimersByGameId.set(gameId, timer);
 }
 
@@ -3870,6 +3913,20 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    if (spec.kind === 'video' && (spec.ext === 'mp4' || spec.ext === 'mov')) {
+      const durationSec = extractMp4DurationSeconds(tmpUploadPath);
+      if (durationSec !== null && durationSec > MAX_SHORT_VIDEO_SECONDS) {
+        safeUnlink(tmpUploadPath);
+        res.status(400).json({
+          ok: false,
+          code: 'VIDEO_TOO_LONG',
+          durationSec: Math.round(durationSec),
+          error: `تم اكتشاف فيديو طويل (${Math.round(durationSec)} ثانية). يُمنع نشره كاملاً — يرجى نشر ملخص فقط.`,
+        });
+        return;
+      }
+    }
+
     fs.renameSync(tmpUploadPath, destPath);
     const mediaUrl = `/uploads/feed/${filename}`;
     await saveMediaToMongo(mediaUrl, destPath, contentType);
@@ -3890,6 +3947,24 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, posts });
   });
 
+  app.post('/api/feed/news/sync', async (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const status = sawtnaStore.getAdminSecurityStatus(uid);
+    if (!status.isAdmin) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    try {
+      const result = await runNewsFeedSync({ force: true, maxIraq: 3, maxWorld: 2, maxSports: 3 });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر تحديث الأخبار حالياً.',
+      });
+    }
+  });
+
   app.post('/api/feed/posts', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const body = (req.body || {}) as {
@@ -3898,13 +3973,33 @@ async function startServer(): Promise<void> {
       caption?: string;
       visibility?: 'public' | 'friends' | 'selected_friends';
       allowedUids?: string[];
+      durationSec?: number;
+      isVideoSummary?: boolean;
+      originalVideoDurationSec?: number;
     };
+    const numericDuration = Number(body.durationSec);
+    if (
+      (body.mediaKind === 'video' || body.mediaKind === 'reel') &&
+      Number.isFinite(numericDuration) &&
+      numericDuration > MAX_SHORT_VIDEO_SECONDS
+    ) {
+      res.status(400).json({
+        ok: false,
+        code: 'VIDEO_TOO_LONG',
+        error: `يُمنع نشر الفيديوهات الطويلة (أكثر من ${MAX_SHORT_VIDEO_SECONDS} ثانية). انشر ملخصاً لها فقط.`,
+      });
+      return;
+    }
     const result = sawtnaStore.createFeedPost(uid, {
       mediaKind: body.mediaKind || 'image',
       mediaUrl: String(body.mediaUrl || ''),
       caption: body.caption,
       visibility: body.visibility,
       allowedUids: Array.isArray(body.allowedUids) ? body.allowedUids : undefined,
+      isVideoSummary: Boolean(body.isVideoSummary),
+      originalVideoDurationSec: Number.isFinite(Number(body.originalVideoDurationSec))
+        ? Math.max(0, Math.round(Number(body.originalVideoDurationSec)))
+        : undefined,
     });
     if (!result.ok || !result.post) {
       res.status(400).json({ ok: false, error: result.error || 'تعذر نشر المنشور.' });
@@ -4128,11 +4223,27 @@ async function startServer(): Promise<void> {
       mediaKind?: 'image' | 'video';
       mediaUrl?: string;
       caption?: string;
+      durationSec?: number;
+      isVideoSummary?: boolean;
+      originalVideoDurationSec?: number;
     };
+    const storyDuration = Number(body.durationSec);
+    if (body.mediaKind === 'video' && Number.isFinite(storyDuration) && storyDuration > MAX_SHORT_VIDEO_SECONDS) {
+      res.status(400).json({
+        ok: false,
+        code: 'VIDEO_TOO_LONG',
+        error: `يُمنع نشر الفيديوهات الطويلة (أكثر من ${MAX_SHORT_VIDEO_SECONDS} ثانية). انشر ملخصاً لها فقط.`,
+      });
+      return;
+    }
     const result = sawtnaStore.createFeedStory(uid, {
       mediaKind: body.mediaKind === 'video' ? 'video' : 'image',
       mediaUrl: String(body.mediaUrl || ''),
       caption: body.caption,
+      isVideoSummary: Boolean(body.isVideoSummary),
+      originalVideoDurationSec: Number.isFinite(Number(body.originalVideoDurationSec))
+        ? Math.max(0, Math.round(Number(body.originalVideoDurationSec)))
+        : undefined,
     });
     if (!result.ok || !result.story) {
       res.status(400).json({ ok: false, error: result.error || 'تعذر نشر الستوري.' });
@@ -5089,11 +5200,64 @@ async function startServer(): Promise<void> {
     }
   };
 
+  let isNewsFeedSyncing = false;
+  const runNewsFeedSync = async (options?: {
+    force?: boolean;
+    maxIraq?: number;
+    maxWorld?: number;
+    maxSports?: number;
+  }): Promise<{ added: number; checkedAt: number; errors: string[] }> => {
+    if (isNewsFeedSyncing) {
+      return { added: 0, checkedAt: Date.now(), errors: [] };
+    }
+    const lastNewsAt = sawtnaStore.getLatestNewsPostTimestamp();
+    if (!options?.force && lastNewsAt > 0 && Date.now() - lastNewsAt < NEWS_SYNC_INTERVAL_MS - 60_000) {
+      return { added: 0, checkedAt: Date.now(), errors: [] };
+    }
+    isNewsFeedSyncing = true;
+    try {
+      const existingKeys = sawtnaStore.getExistingNewsKeys();
+      const { items, errors } = await fetchLatestNewsBatch({
+        maxIraq: options?.maxIraq ?? 3,
+        maxWorld: options?.maxWorld ?? 2,
+        maxSports: options?.maxSports ?? 2,
+        existingKeys,
+      });
+      const createdPosts = sawtnaStore.createNewsBatch(items);
+      for (const post of createdPosts) {
+        broadcastAll({
+          type: 'feed:post-created',
+          post: { ...post, likedByMe: false, savedByMe: false, allowedUids: undefined },
+        });
+      }
+      const removedIds = sawtnaStore.pruneImagelessNewsPosts();
+      for (const postId of removedIds) {
+        broadcastAll({ type: 'feed:post-deleted', postId });
+      }
+      if (createdPosts.length > 0) {
+        console.log(`[NewsFeed] Published ${createdPosts.length} automated news post(s).`);
+      } else if (errors.length > 0) {
+        console.warn(`[NewsFeed] No new posts. Source warnings: ${errors.slice(0, 3).join(' | ')}`);
+      }
+      return { added: createdPosts.length, checkedAt: Date.now(), errors };
+    } finally {
+      isNewsFeedSyncing = false;
+    }
+  };
+
   const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Sawtna Voice Server listening on http://0.0.0.0:${PORT}`);
     // Non-blocking startup sync for upcoming real football fixtures (next 7 days)
     void runMatchVotingSync().catch(() => {});
+    // Non-blocking startup sync for official Iraqi, world, and sports RSS news
+    const needsImageBackfill = sawtnaStore.hasImagelessNewsPosts();
+    void runNewsFeedSync({
+      force: needsImageBackfill,
+      maxIraq: 4,
+      maxWorld: 3,
+      maxSports: 4,
+    }).catch(() => {});
     runRoomLeagueRotation();
   });
 
@@ -5101,6 +5265,12 @@ async function startServer(): Promise<void> {
     void runMatchVotingSync().catch(() => {});
   }, 15 * 60 * 1000);
   matchSyncTimer.unref?.();
+
+  // Auto-publish official Iraqi, world, and sports RSS news every 30 minutes
+  const newsSyncTimer = setInterval(() => {
+    void runNewsFeedSync({ force: true, maxIraq: 2, maxWorld: 2, maxSports: 2 }).catch(() => {});
+  }, NEWS_SYNC_INTERVAL_MS);
+  newsSyncTimer.unref?.();
 
   // Check Room League Friday 12:00 AM (UTC+3) weekly rollover every 30s
   const roomLeagueTimer = setInterval(() => {
@@ -5111,6 +5281,7 @@ async function startServer(): Promise<void> {
   const shutdown = async () => {
     clearInterval(wsHeartbeatTimer);
     clearInterval(matchSyncTimer);
+    clearInterval(newsSyncTimer);
     clearInterval(roomLeagueTimer);
     for (const timer of botTimersByGameId.values()) {
       clearTimeout(timer);

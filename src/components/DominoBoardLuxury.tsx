@@ -5,11 +5,8 @@ import {
   Crown,
   Flag,
   LogOut,
-  MessageCircle,
   Mic,
-  MicOff,
   Settings,
-  Smile,
   Sparkles,
   Trophy,
   Users,
@@ -361,10 +358,10 @@ export interface SerpentineLayoutResult {
 }
 
 /**
- * Level-grid vertical-first serpentine Domino layout.
- * Every column shares the EXACT SAME horizontal row baselines (row = 0..rowsPerCol-1),
- * doubles center vertically inside their row cell, and top/bottom U-turn bridges sit on
- * unified flat top and bottom tracks so columns never appear crooked or staggered.
+ * Uniform level-grid serpentine Domino layout.
+ * Every tile shares exact identical dimensions (36×72), uniform column pitch,
+ * and shared horizontal row baselines — zero protruding horizontal doubles,
+ * zero floating bridge tiles, and zero connector lines rendered in the UI.
  */
 export function computeSerpentineDominoLayout(
   chain: DominoChainTileData[],
@@ -374,19 +371,16 @@ export function computeSerpentineDominoLayout(
 ): SerpentineLayoutResult {
   const V_W = 36;
   const V_H = 72;
-  const H_W = 72;
-  const H_H = 36;
-  const GAP = 8;
-  const ROW_STEP = V_H + GAP; // 80px uniform row pitch across all columns
-  const COL_STEP = 94; // max tile width 72 -> guaranteed >=22px clearance between adjacent columns
-  const SLOT_W = 42;
-  const SLOT_H = 42;
-  const BRIDGE_OFFSET = 10; // uniform top/bottom bridge clearance outside interior rows
+  const ROW_GAP = 6;
+  const COL_GAP = 10;
+  const ROW_STEP = V_H + ROW_GAP; // 78px uniform row pitch across all columns
+  const COL_STEP = V_W + COL_GAP; // 46px uniform column pitch across all rows
+  const SLOT_W = V_W;
+  const SLOT_H = 38;
+  const SLOT_GAP = 6;
 
-  const rawRows = Math.floor(((stageHeight ?? 360) - 104) / ROW_STEP);
-  const rowsPerCol = Math.max(3, Math.min(6, rawRows));
-  const topTrackY = -H_H - BRIDGE_OFFSET;
-  const bottomTrackY = (rowsPerCol - 1) * ROW_STEP + V_H + BRIDGE_OFFSET;
+  const rawRows = Math.floor(((stageHeight ?? 360) - 70) / ROW_STEP);
+  const rowsPerCol = Math.max(3, Math.min(5, rawRows));
 
   const tiles: PlacedSerpentineTile[] = [];
   const dropSlots: DropSlotLayout[] = [];
@@ -399,16 +393,15 @@ export function computeSerpentineDominoLayout(
   let col = 0;
   let row = 0;
   let dir: 1 | -1 = 1; // +1 = Top->Bottom, -1 = Bottom->Top
-  let lastTileWasCorner = false;
-  let lastAnchorX = 0;
+  let lastCenterX = 0;
   let lastAnchorY = 0;
 
-  // Start open end (left) sits strictly above column 0 row 0 on the top track
+  // Left open-end slot aligns flush above column 0 row 0
   if (openEnds.left !== null && openEnds.left !== undefined) {
     dropSlots.push({
       side: 'left',
       x: -SLOT_W / 2,
-      y: -SLOT_H - BRIDGE_OFFSET,
+      y: -SLOT_H - SLOT_GAP,
       w: SLOT_W,
       h: SLOT_H,
       value: clampPip(openEnds.left),
@@ -422,67 +415,33 @@ export function computeSerpentineDominoLayout(
 
   for (let idx = 0; idx < chain.length; idx++) {
     const placed = chain[idx];
-    const isDouble = placed.isDouble ?? placed.leftVal === placed.rightVal;
     const isNewest = placed.isNewest ?? idx === chain.length - 1;
     const lv = clampPip(placed.leftVal);
     const rv = clampPip(placed.rightVal);
 
-    const needsTurn =
-      idx > 0 &&
-      !lastTileWasCorner &&
-      ((dir === 1 && row >= rowsPerCol) || (dir === -1 && row < 0));
-
-    if (needsTurn) {
-      const colCenterX = col * COL_STEP;
-      const nextColCenterX = (col + 1) * COL_STEP;
-      const cornerCenterX = (colCenterX + nextColCenterX) / 2;
-      const cornerX = cornerCenterX - H_W / 2;
-      const cornerY = dir === 1 ? bottomTrackY : topTrackY;
-      const cornerMidY = cornerY + H_H / 2;
-
-      tiles.push({
-        id: placed.id,
-        x: cornerX,
-        y: cornerY,
-        w: H_W,
-        h: H_H,
-        orientation: 'horizontal',
-        firstPip: lv,
-        secondPip: rv,
-        highlightNew: isNewest,
-      });
-
-      // Clean orthogonal connector from previous tile end to corner bridge
-      pushConnector(lastAnchorX, lastAnchorY, colCenterX, cornerMidY);
-      pushConnector(colCenterX, cornerMidY, cornerX, cornerMidY);
-
+    const wrappedToNextCol =
+      idx > 0 && ((dir === 1 && row >= rowsPerCol) || (dir === -1 && row < 0));
+    if (wrappedToNextCol) {
       col += 1;
       dir = dir === 1 ? -1 : 1;
       row = dir === -1 ? rowsPerCol - 1 : 0;
-      lastTileWasCorner = true;
-      lastAnchorX = cornerX + H_W;
-      lastAnchorY = cornerMidY;
-      continue;
     }
 
     const colCenterX = col * COL_STEP;
-    const orientation: 'horizontal' | 'vertical' = isDouble ? 'horizontal' : 'vertical';
-    const tileW = isDouble ? H_W : V_W;
-    const tileH = isDouble ? H_H : V_H;
-    const rowTopY = row * ROW_STEP;
-    // Vertically center horizontal doubles inside the EXACT same ROW_STEP cell
-    const tileY = isDouble ? rowTopY + (V_H - H_H) / 2 : rowTopY;
-    const tileX = colCenterX - tileW / 2;
-    const firstPip = orientation === 'vertical' && dir === -1 ? rv : lv;
-    const secondPip = orientation === 'vertical' && dir === -1 ? lv : rv;
+    const tileX = colCenterX - V_W / 2;
+    const tileY = row * ROW_STEP;
+    const firstPip = dir === -1 ? rv : lv;
+    const secondPip = dir === -1 ? lv : rv;
 
     if (idx > 0) {
-      const entryY = dir === 1 ? tileY : tileY + tileH;
-      if (lastTileWasCorner) {
-        pushConnector(lastAnchorX, lastAnchorY, colCenterX, lastAnchorY);
-        pushConnector(colCenterX, lastAnchorY, colCenterX, entryY);
+      const entryY = dir === 1 ? tileY : tileY + V_H;
+      if (wrappedToNextCol) {
+        const turnY = dir === -1 ? tileY + V_H + ROW_GAP / 2 : tileY - ROW_GAP / 2;
+        pushConnector(lastCenterX, lastAnchorY, lastCenterX, turnY);
+        pushConnector(lastCenterX, turnY, colCenterX, turnY);
+        pushConnector(colCenterX, turnY, colCenterX, entryY);
       } else {
-        pushConnector(lastAnchorX, lastAnchorY, colCenterX, entryY);
+        pushConnector(lastCenterX, lastAnchorY, colCenterX, entryY);
       }
     }
 
@@ -490,34 +449,38 @@ export function computeSerpentineDominoLayout(
       id: placed.id,
       x: tileX,
       y: tileY,
-      w: tileW,
-      h: tileH,
-      orientation,
+      w: V_W,
+      h: V_H,
+      orientation: 'vertical',
       firstPip,
       secondPip,
       highlightNew: isNewest,
     });
 
-    lastTileWasCorner = false;
-    lastAnchorX = colCenterX;
-    lastAnchorY = dir === 1 ? tileY + tileH : tileY;
+    lastCenterX = colCenterX;
+    lastAnchorY = dir === 1 ? tileY + V_H : tileY;
     row += dir;
   }
 
-  // Right open end slot sits strictly aligned with the active column/track
+  // Right open-end slot sits flush on the exact next grid cell without overlapping any tile
   if (openEnds.right !== null && openEnds.right !== undefined) {
-    const colCenterX = col * COL_STEP;
-    const slotY =
-      lastTileWasCorner
-        ? dir === 1
-          ? 0
-          : (rowsPerCol - 1) * ROW_STEP + (V_H - SLOT_H)
-        : dir === 1
-          ? lastAnchorY + BRIDGE_OFFSET
-          : lastAnchorY - BRIDGE_OFFSET - SLOT_H;
+    let slotCol = col;
+    let slotY: number;
+    if (dir === 1 && row >= rowsPerCol) {
+      slotCol = col + 1;
+      slotY = (rowsPerCol - 1) * ROW_STEP + (V_H - SLOT_H) / 2;
+    } else if (dir === -1 && row < 0) {
+      slotCol = col + 1;
+      slotY = (V_H - SLOT_H) / 2;
+    } else if (dir === 1) {
+      slotY = row * ROW_STEP;
+    } else {
+      slotY = row * ROW_STEP + (V_H - SLOT_H);
+    }
+    const slotCenterX = slotCol * COL_STEP;
     dropSlots.push({
       side: 'right',
-      x: colCenterX - SLOT_W / 2,
+      x: slotCenterX - SLOT_W / 2,
       y: slotY,
       w: SLOT_W,
       h: SLOT_H,
@@ -830,29 +793,9 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
       ? opponentsList[2]
       : opponentsList[2] ?? null;
 
-  // Controls next to viewer's avatar: Mute, Chat, Smileys (NO gift icon!)
+  // Controls next to viewer's avatar matching Uno V4 dock icons (Chat, Mic, Emoji — NO gift icon!)
   const renderAvatarControls = () => (
-    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        onClick={onToggleMic}
-        disabled={!micEnabled}
-        aria-label="كتم المايك"
-        className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all active:scale-95 ${
-          !micEnabled
-            ? 'border-[#e3b94b]/30 bg-[#1b0b38]/80 text-slate-400'
-            : micActive
-              ? 'border-emerald-300/75 bg-emerald-500/20 text-emerald-200'
-              : 'border-rose-400/60 bg-gradient-to-b from-[#331345] to-[#1c0829] text-rose-200'
-        }`}
-      >
-        {micActive ? (
-          <Mic className="h-4 w-4" aria-hidden="true" />
-        ) : (
-          <MicOff className="h-4 w-4" aria-hidden="true" />
-        )}
-      </button>
-
+    <div dir="ltr" className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
       {hasChatHandler && onToggleChat && (
         <div className="relative">
           {latestChatPreview && !chatOpen && (
@@ -860,7 +803,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               key={latestChatPreview.id}
               data-testid="domino-latest-chat-pill"
               dir="rtl"
-              className="anim-chat-pill-in pointer-events-none absolute bottom-11 left-0 z-40 flex max-w-[190px] items-center gap-1.5 rounded-xl border border-amber-300/55 bg-[#1b0b36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
+              className="anim-chat-pill-in pointer-events-none absolute bottom-[44px] left-0 z-40 flex max-w-[190px] items-center gap-1.5 rounded-xl border border-amber-300/55 bg-[#1b0b36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
             >
               <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
               {latestChatPreview.stickerUrl ? (
@@ -879,15 +822,20 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
             onClick={onToggleChat}
             data-testid="toggle-match-chat-btn"
             aria-label="المحادثة"
-            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all active:scale-95 ${
-              chatOpen
-                ? 'border-amber-200 bg-amber-400/25 text-amber-200'
-                : 'border-[#e3b94b]/60 bg-gradient-to-b from-[#2f145c] to-[#170834] text-slate-100'
+            className={`relative flex h-[40px] w-[40px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110 ${
+              chatOpen ? 'brightness-125' : ''
             }`}
           >
-            <MessageCircle className="h-4 w-4" aria-hidden="true" />
+            <img
+              src="/assets/uno/ui_v4/dock_chat_v4.png"
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+            />
             {unreadChatCount > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white">
+              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[9px] font-black text-white shadow">
                 {unreadChatCount}
               </span>
             )}
@@ -895,18 +843,48 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
         </div>
       )}
 
+      <button
+        type="button"
+        onClick={onToggleMic}
+        disabled={!micEnabled}
+        aria-label="كتم المايك"
+        className={`relative flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 hover:brightness-110 ${
+          !micEnabled ? 'opacity-50' : ''
+        }`}
+      >
+        {micActive && micEnabled ? (
+          <span className="flex h-[36px] w-[36px] items-center justify-center rounded-full border-[2.5px] border-[#F2C34E] bg-gradient-to-b from-[#6d28d9] via-[#4c1d95] to-[#2e1065] shadow-[0_0_16px_rgba(52,211,153,0.75),0_6px_12px_rgba(0,0,0,0.72)]">
+            <Mic className="h-4 w-4 text-emerald-300 drop-shadow" aria-hidden="true" />
+          </span>
+        ) : (
+          <img
+            src="/assets/uno/ui_v4/dock_mic_off_v4.png"
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+          />
+        )}
+      </button>
+
       {onToggleReactions && (
         <button
           type="button"
           onClick={onToggleReactions}
           aria-label="الرموز التعبيرية"
-          className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all active:scale-95 ${
-            reactionsOpen
-              ? 'border-amber-200 bg-amber-400 text-[#1a0936]'
-              : 'border-[#e3b94b]/60 bg-gradient-to-b from-[#2f145c] to-[#170834] text-amber-300'
+          className={`flex h-[40px] w-[40px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110 ${
+            reactionsOpen ? 'brightness-125' : ''
           }`}
         >
-          <Smile className="h-4 w-4" aria-hidden="true" />
+          <img
+            src="/assets/uno/ui_v4/dock_emoji_v4.png"
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+          />
         </button>
       )}
     </div>
@@ -1010,27 +988,6 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
                 }}
                 className="relative shrink-0 transition-transform duration-300 ease-out"
               >
-                {layout.connectors.length > 0 && (
-                  <svg
-                    width={layout.width}
-                    height={layout.height}
-                    className="pointer-events-none absolute inset-0 opacity-65"
-                    aria-hidden="true"
-                  >
-                    {layout.connectors.map((d, i) => (
-                      <path
-                        key={i}
-                        d={d}
-                        transform={`translate(${layout.offsetX}, ${layout.offsetY})`}
-                        fill="none"
-                        stroke="#f3c95b"
-                        strokeWidth="2.2"
-                        strokeDasharray="4 4"
-                      />
-                    ))}
-                  </svg>
-                )}
-
                 {layout.tiles.map((pt) => (
                   <div
                     key={pt.id}
@@ -1425,7 +1382,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
         </div>
       )}
 
-      {/* LAYER 3: تنبيهات عائمة فوق اللوحة (خطأ، «مرر»، أو أزرار تحديد الطرفين أعلى/أسفل) */}
+      {/* LAYER 3: تنبيهات عائمة فوق اللوحة (خطأ أو «مرر» — بدون نص اختيار مكان الحجر) */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[206px] z-30 flex flex-col items-center gap-1.5 px-3 sm:bottom-[220px]">
         {errorMsg ? (
           <div
@@ -1443,36 +1400,6 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
             مرر
           </div>
         ) : null}
-
-        {selectedTile && !isBoardEmpty && selectedSides.length >= 1 && (
-          <div
-            className="pointer-events-auto flex items-center justify-center gap-2"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {selectedSides.includes('left') && (
-              <button
-                type="button"
-                disabled={busy}
-                data-testid="domino-place-left-btn"
-                onClick={() => onDropSide?.('left')}
-                className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
-              >
-                أعلى ({openEnds.left})
-              </button>
-            )}
-            {selectedSides.includes('right') && (
-              <button
-                type="button"
-                disabled={busy}
-                data-testid="domino-place-right-btn"
-                onClick={() => onDropSide?.('right')}
-                className="rounded-full border-2 border-amber-200 bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 px-3.5 py-1 text-[11px] font-black text-[#240a44] shadow-[0_0_16px_rgba(251,191,36,0.6)] active:scale-95"
-              >
-                أسفل ({openEnds.right})
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* LAYER 4: الأسفل العائم فوق اللوحة (صورة اللاعب + إطاره + كتم ودردشة وسمايلات + قطع الدومينو) */}

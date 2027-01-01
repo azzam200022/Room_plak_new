@@ -19,6 +19,7 @@ import {
   Gift,
   Layers,
   Loader2,
+  LogOut,
   Mic,
   MicOff,
   Music,
@@ -90,6 +91,44 @@ const UNO_UI_V4_DOCK = {
   micOff: '/assets/uno/ui_v4/dock_mic_off_v4.png',
   emoji: '/assets/uno/ui_v4/dock_emoji_v4.png',
 } as const;
+
+const UNO_COLOR_SORT_ORDER: Record<string, number> = {
+  red: 0,
+  blue: 1,
+  yellow: 2,
+  green: 3,
+  wild: 4,
+};
+
+const UNO_VALUE_SORT_ORDER: Record<string, number> = {
+  '0': 0,
+  '1': 1,
+  '2': 2,
+  '3': 3,
+  '4': 4,
+  '5': 5,
+  '6': 6,
+  '7': 7,
+  '8': 8,
+  '9': 9,
+  skip: 10,
+  reverse: 11,
+  draw2: 12,
+  wild: 13,
+  wild4: 14,
+};
+
+function sortUnoHand(cards: UnoCard[]): UnoCard[] {
+  return [...cards].sort((a, b) => {
+    const ca = UNO_COLOR_SORT_ORDER[a.color] ?? 9;
+    const cb = UNO_COLOR_SORT_ORDER[b.color] ?? 9;
+    if (ca !== cb) return ca - cb;
+    const va = UNO_VALUE_SORT_ORDER[String(a.value)] ?? 99;
+    const vb = UNO_VALUE_SORT_ORDER[String(b.value)] ?? 99;
+    if (va !== vb) return va - vb;
+    return a.id.localeCompare(b.id);
+  });
+}
 
 interface FloatingReaction {
   id: string;
@@ -504,6 +543,7 @@ function OpponentPortrait({
   unoCalled,
   isSpeaking,
   isMuted,
+  isAuto = false,
   isForfeited,
   testId,
   timerSeconds,
@@ -518,6 +558,7 @@ function OpponentPortrait({
   unoCalled: boolean;
   isSpeaking: boolean;
   isMuted: boolean;
+  isAuto?: boolean;
   isForfeited: boolean;
   testId: string;
   timerSeconds: number;
@@ -580,7 +621,8 @@ function OpponentPortrait({
       avatarUrl={player.avatarUrl}
       avatarFrameId={player.avatarFrame}
       isTurn={isActiveTurn}
-      turnProgress={isActiveTurn ? timerProgress : 1}
+      turnProgress={isActiveTurn && !isAuto ? timerProgress : 1}
+      isAuto={isAuto}
       isForfeited={isForfeited}
       isSpeaking={isSpeaking}
       size="sm"
@@ -611,6 +653,7 @@ function SelfCrownPortrait({
   isActiveTurn,
   isSpeaking,
   isMuted,
+  isAuto = false,
   unoCalled,
   timerSeconds,
   timerProgress,
@@ -623,6 +666,7 @@ function SelfCrownPortrait({
   isActiveTurn: boolean;
   isSpeaking: boolean;
   isMuted: boolean;
+  isAuto?: boolean;
   unoCalled: boolean;
   timerSeconds: number;
   timerProgress: number;
@@ -642,7 +686,8 @@ function SelfCrownPortrait({
       avatarFrameId={resolvedFrameId}
       isSelf
       isTurn={isActiveTurn}
-      turnProgress={isActiveTurn ? timerProgress : 1}
+      turnProgress={isActiveTurn && !isAuto ? timerProgress : 1}
+      isAuto={isAuto}
       isSpeaking={isSpeaking}
       size="md"
       testId="uno-podium-bottom"
@@ -701,11 +746,15 @@ export function UnoRoom({
   onLeaveRoom,
 }: UnoRoomProps) {
   const unoState = game.state as unknown as UnoMatchState;
-  const myHand = unoState.hands?.[currentUser.uid] ?? [];
+  const myHand = useMemo(
+    () => sortUnoHand(unoState.hands?.[currentUser.uid] ?? []),
+    [unoState.hands, currentUser.uid]
+  );
   const activeColor: UnoColor = unoState.activeColor ?? 'blue';
   const colorMeta = UNO_COLOR_META[activeColor];
   const direction: 1 | -1 = unoState.direction === -1 ? -1 : 1;
   const amInGame = !isSpectating && game.players.some((p) => p.uid === currentUser.uid);
+  const isMyAuto = Boolean(amInGame && unoState.autoPlayByUid?.[currentUser.uid]);
   const isMyTurn =
     amInGame &&
     game.status === 'playing' &&
@@ -905,7 +954,8 @@ export function UnoRoom({
         timer.secondsLeft > 0 &&
         timer.secondsLeft <= 4 &&
         !timerTickPlayedRef.current &&
-        game.currentTurnUid === currentUser.uid
+        game.currentTurnUid === currentUser.uid &&
+        !isMyAuto
       ) {
         timerTickPlayedRef.current = true;
         unoAudioManager.playTimerTick();
@@ -1232,12 +1282,7 @@ export function UnoRoom({
     !unoState.unoCalledBy?.[currentUser.uid];
 
   const isLocalMicMuted = mySeat ? Boolean(mySeat.isMuted) : audioSnap.micMuted;
-  const maxPlayersDisplay = game.maxPlayers || game.players.length || 4;
   const allGameAudioMuted = audioSnap.sfxMuted && audioSnap.bgmMuted;
-  const coinsLabel =
-    currentUser.isPrimaryOwner
-      ? '∞'
-      : Number(currentUser.coins ?? 0).toLocaleString('en-US');
 
   const getPlayerCount = (uid: string | undefined) =>
     uid ? unoState.handCounts?.[uid] ?? unoState.hands?.[uid]?.length ?? 0 : 0;
@@ -1263,6 +1308,11 @@ export function UnoRoom({
     <div
       dir="rtl"
       data-testid="uno-room-root"
+      onClick={() => {
+        if (isMyAuto && amInGame && !game.forfeitedUids?.includes(currentUser.uid)) {
+          void runAction({ type: 'toggle_auto', enabled: false });
+        }
+      }}
       className="relative flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#0e051d] text-[#FFF8E7]"
     >
       {/* إطار الموبايل العمودي (Portrait 9:16 بدون تمرير أفقي) */}
@@ -1286,135 +1336,27 @@ export function UnoRoom({
         )}
 
         {/* ═══════════════════════════════════════════════════════════
-            1) الشريط العلوي مطابق تماماً للصورة المرجعية
+            1) زر الإعدادات فقط في أعلى اليسار (تمت إزالة الشريط العلوي والمؤقت)
             ═══════════════════════════════════════════════════════════ */}
-        <header className="relative z-30 flex shrink-0 flex-col gap-1.5 px-3 pt-[max(0.45rem,env(safe-area-inset-top))] pb-2">
-          {/* الصف الأول: عنوان الغرفة والعدد (يمين) + شارة المالك ورصيد العملات (يسار) */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <h1 className="truncate font-display text-[13.5px] font-black tracking-tight text-amber-300 drop-shadow">
-                غرفة الصوت - أونو الملكي
-              </h1>
-              <Volume2 className="h-3.5 w-3.5 shrink-0 text-amber-300/90" aria-hidden="true" />
-              <span
-                data-testid="uno-player-count"
-                className="font-mono-num shrink-0 text-[12px] font-black text-amber-50"
-              >
-                {game.players.length}/{maxPlayersDisplay}
-              </span>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              {currentUser.isPrimaryOwner && (
-                <span
-                  data-testid="uno-owner-badge"
-                  className="inline-flex h-[24px] items-center gap-1 rounded-full border border-amber-200/80 bg-gradient-to-b from-[#FFE68C] to-[#D99118] px-2 text-[9.5px] font-black text-[#261202] shadow"
-                >
-                  <Crown className="h-2.5 w-2.5" aria-hidden="true" />
-                  <span>المالك</span>
-                </span>
-              )}
-              <div className="relative flex h-[28px] w-[108px] shrink-0 items-center justify-center">
-                <img
-                  src={UNO_UI_V3_ASSETS.barCoins}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="pointer-events-none h-full w-full object-fill drop-shadow-md"
-                />
-                <span
-                  className={`font-mono-num absolute inset-0 flex items-center justify-center pl-6 pr-6 font-black text-amber-50 drop-shadow ${
-                    currentUser.isPrimaryOwner ? 'text-[16px] leading-none' : 'text-[11px]'
-                  }`}
-                >
-                  {coinsLabel}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* الصف الثاني: مؤقت الدور (يمين) + أزرار الخروج والصوت والإعدادات (يسار) */}
-          <div className="flex items-center justify-between gap-2">
-            <div
-              data-testid="uno-turn-timer"
-              className={`flex h-[30px] items-center gap-2 rounded-full border px-3 text-[12px] font-black shadow-md backdrop-blur-md ${
-                game.status === 'playing' && turnSecondsLeft <= 4
-                  ? 'border-rose-400/90 bg-rose-950/90 text-rose-100 animate-pulse'
-                  : 'border-rose-400/55 bg-[#290b2e]/92 text-amber-50'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-2.5 w-2.5 rounded-full ${
-                  isMyTurn
-                    ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)] animate-pulse'
-                    : 'bg-amber-500/80'
-                }`}
-              />
-              <span className="font-mono-num whitespace-nowrap">
-                دور: {turnSecondsLeft} ث
-              </span>
-              <img
-                src={UNO_UI_V3_ASSETS.iconTimer}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="h-4 w-4 object-contain"
-              />
-            </div>
-
-            <div dir="ltr" className="flex items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="uno-leave-btn"
-                onClick={onLeaveRoom}
-                aria-label="مغادرة الغرفة"
-                className="h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110"
-              >
-                <img
-                  src={UNO_UI_V3_ASSETS.iconLeave}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-contain drop-shadow-md"
-                />
-              </button>
-
-              <button
-                type="button"
-                data-testid="uno-header-sound-btn"
-                onClick={handleQuickSoundToggle}
-                aria-label={allGameAudioMuted ? 'تشغيل صوت اللعبة' : 'كتم صوت اللعبة'}
-                className={`h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110 ${
-                  allGameAudioMuted ? 'opacity-50' : ''
-                }`}
-              >
-                <img
-                  src={UNO_UI_V3_ASSETS.iconSound}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-contain drop-shadow-md"
-                />
-              </button>
-
-              <button
-                type="button"
-                data-testid="uno-settings-btn"
-                onClick={() => setShowSettings(true)}
-                aria-label="إعدادات الصوت واللعبة"
-                className="h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110"
-              >
-                <img
-                  src={UNO_UI_V3_ASSETS.iconSettings}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-contain drop-shadow-md"
-                />
-              </button>
-            </div>
-          </div>
+        <header className="relative z-30 flex shrink-0 items-center justify-end px-2.5 pt-[max(0.4rem,env(safe-area-inset-top))] pb-1">
+          <button
+            type="button"
+            data-testid="uno-settings-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowSettings(true);
+            }}
+            aria-label="إعدادات الصوت واللعبة"
+            className="h-9 w-9 shrink-0 transition-transform active:scale-95 hover:brightness-110"
+          >
+            <img
+              src={UNO_UI_V3_ASSETS.iconSettings}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-contain drop-shadow-md"
+            />
+          </button>
         </header>
 
         {/* ═══════════════════════════════════════════════════════════
@@ -1503,6 +1445,7 @@ export function UnoRoom({
                       unoCalled={Boolean(unoState.unoCalledBy?.[player.uid])}
                       isSpeaking={isPlayerSpeaking(player.uid)}
                       isMuted={isOpponentMuted(player.uid)}
+                      isAuto={Boolean(unoState.autoPlayByUid?.[player.uid])}
                       isForfeited={Boolean(game.forfeitedUids?.includes(player.uid))}
                       testId={`uno-podium-${slot}`}
                       timerSeconds={turnSecondsLeft}
@@ -1670,36 +1613,127 @@ export function UnoRoom({
             </div>
           )}
 
-          {/* ═══ صف اللاعب (أنت) المتداخل مع أسفل يسار اللوحة + زرّي أونو وسحب ═══ */}
+          {/* ═══ صف اللاعب (أنت) + أزرار الدردشة والمايك والإيموجي + زرّي أونو وسحب ═══ */}
           <div
             dir="ltr"
-            className="relative z-30 -mt-5 flex shrink-0 items-center justify-between gap-2.5 px-2.5"
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-30 -mt-5 flex shrink-0 items-center justify-between gap-1.5 px-2"
           >
-            <SelfCrownPortrait
-              player={seats.bottom}
-              isActiveTurn={Boolean(
-                seats.bottom &&
-                  game.currentTurnUid === seats.bottom.uid &&
-                  game.status === 'playing'
-              )}
-              isSpeaking={isPlayerSpeaking(seats.bottom?.uid)}
-              isMuted={isLocalMicMuted}
-              unoCalled={Boolean(seats.bottom && unoState.unoCalledBy?.[seats.bottom.uid])}
-              timerSeconds={turnSecondsLeft}
-              timerProgress={turnProgress}
-              avatarFrameId={currentUser.equippedAvatarFrame}
-              strictFrame
-              pinnedThrow={
-                seats.bottom?.uid ? pinnedThrowsByUid[seats.bottom.uid] ?? null : null
-              }
-              onSelect={
-                onSelectPlayer && seats.bottom
-                  ? () => onSelectPlayer(seats.bottom!)
-                  : undefined
-              }
-            />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <SelfCrownPortrait
+                player={seats.bottom}
+                isActiveTurn={Boolean(
+                  seats.bottom &&
+                    game.currentTurnUid === seats.bottom.uid &&
+                    game.status === 'playing'
+                )}
+                isSpeaking={isPlayerSpeaking(seats.bottom?.uid)}
+                isMuted={isLocalMicMuted}
+                isAuto={isMyAuto}
+                unoCalled={Boolean(seats.bottom && unoState.unoCalledBy?.[seats.bottom.uid])}
+                timerSeconds={turnSecondsLeft}
+                timerProgress={turnProgress}
+                avatarFrameId={currentUser.equippedAvatarFrame}
+                strictFrame
+                pinnedThrow={
+                  seats.bottom?.uid ? pinnedThrowsByUid[seats.bottom.uid] ?? null : null
+                }
+                onSelect={
+                  onSelectPlayer && seats.bottom
+                    ? () => onSelectPlayer(seats.bottom!)
+                    : undefined
+                }
+              />
 
-            <div className="flex flex-1 items-center justify-end gap-2.5 pt-3">
+              {/* أزرار الدردشة والمايك والإيموجي بجانب صورة اللاعب */}
+              <div dir="ltr" className="flex items-center gap-1 pt-2">
+                <div className="relative">
+                  {latestChatPreview && !showChat && (
+                    <div
+                      key={latestChatPreview.id}
+                      data-testid="uno-latest-chat-pill"
+                      dir="rtl"
+                      className="anim-chat-pill-in pointer-events-none absolute bottom-[44px] left-0 z-40 flex max-w-[190px] items-center gap-1.5 rounded-xl border border-amber-300/60 bg-[#1a0a36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.78)]"
+                    >
+                      <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
+                      {latestChatPreview.stickerUrl ? (
+                        <img
+                          src={latestChatPreview.stickerUrl}
+                          alt="ملصق"
+                          className="h-5 w-5 shrink-0 object-contain"
+                        />
+                      ) : (
+                        <span className="truncate">{latestChatPreview.text}</span>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="uno-dock-chat-btn"
+                    onClick={() => {
+                      setShowEmojis(false);
+                      setShowChat((v) => !v);
+                    }}
+                    aria-label="فتح الدردشة والهدايا"
+                    className="flex h-[38px] w-[38px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
+                  >
+                    <img
+                      src={UNO_UI_V4_DOCK.chat}
+                      alt=""
+                      aria-hidden="true"
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+                    />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="uno-dock-mic-btn"
+                  onClick={() => onToggleMic?.()}
+                  aria-label={isLocalMicMuted ? 'تشغيل المايك' : 'كتم المايك'}
+                  className="relative flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 hover:brightness-110"
+                >
+                  {isLocalMicMuted ? (
+                    <img
+                      src={UNO_UI_V4_DOCK.micOff}
+                      alt=""
+                      aria-hidden="true"
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+                    />
+                  ) : (
+                    <span className="flex h-[35px] w-[35px] items-center justify-center rounded-full border-[2.5px] border-[#F2C34E] bg-gradient-to-b from-[#6d28d9] via-[#4c1d95] to-[#2e1065] shadow-[0_0_16px_rgba(52,211,153,0.75),0_6px_12px_rgba(0,0,0,0.72)]">
+                      <Mic className="h-4 w-4 text-emerald-300 drop-shadow" aria-hidden="true" />
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="uno-dock-emoji-btn"
+                  onClick={() => {
+                    setShowChat(false);
+                    setShowEmojis((v) => !v);
+                  }}
+                  aria-label="تفاعلات سريعة"
+                  className="flex h-[38px] w-[38px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
+                >
+                  <img
+                    src={UNO_UI_V4_DOCK.emoji}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-1 items-center justify-end gap-1.5 pt-2">
               {catchableOpponent ? (
                 <button
                   type="button"
@@ -1708,7 +1742,7 @@ export function UnoRoom({
                   onClick={() =>
                     void runAction({ type: 'catch_uno', targetUid: catchableOpponent.uid })
                   }
-                  className="flex h-[44px] flex-1 max-w-[144px] items-center justify-center rounded-[12px] border-2 border-rose-200 bg-gradient-to-b from-rose-500 to-red-700 px-3 text-[12px] font-black text-white shadow-[0_0_20px_rgba(244,63,94,0.65)] transition-transform active:scale-95"
+                  className="flex h-[40px] flex-1 max-w-[128px] items-center justify-center rounded-[12px] border-2 border-rose-200 bg-gradient-to-b from-rose-500 to-red-700 px-2 text-[11px] font-black text-white shadow-[0_0_20px_rgba(244,63,94,0.65)] transition-transform active:scale-95"
                 >
                   <span className="truncate">اكشف {catchableOpponent.displayName} (+2)</span>
                 </button>
@@ -1720,13 +1754,13 @@ export function UnoRoom({
                   onClick={() => {
                     void runAction({ type: 'call_uno' });
                   }}
-                  className={`relative flex h-[44px] flex-1 max-w-[144px] items-center justify-center rounded-[12px] border-[2px] border-[#FFF1BD] bg-gradient-to-b from-[#FFE685] via-[#F2BA3B] to-[#C88414] px-3 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.75),0_6px_14px_rgba(0,0,0,0.55)] transition-all active:scale-95 ${
+                  className={`relative flex h-[40px] flex-1 max-w-[82px] min-w-[54px] items-center justify-center rounded-[12px] border-[2px] border-[#FFF1BD] bg-gradient-to-b from-[#FFE685] via-[#F2BA3B] to-[#C88414] px-2 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.75),0_6px_14px_rgba(0,0,0,0.55)] transition-all active:scale-95 ${
                     canCallUno
                       ? 'cursor-pointer brightness-110 shadow-[0_0_20px_rgba(255,212,96,0.85),0_6px_14px_rgba(0,0,0,0.55)]'
                       : 'cursor-not-allowed brightness-95'
                   }`}
                 >
-                  <span className="font-display text-[17px] font-black text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.5)] whitespace-nowrap">
+                  <span className="font-display text-[14.5px] font-black text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.5)] whitespace-nowrap">
                     أونو
                   </span>
                 </button>
@@ -1741,7 +1775,7 @@ export function UnoRoom({
                     type: unoState.phase === 'drawn_playable' ? 'pass_turn' : 'draw_card',
                   })
                 }
-                className={`relative flex h-[44px] flex-1 max-w-[144px] items-center justify-center gap-2 rounded-[12px] border-[2px] border-[#FFF1BD] bg-gradient-to-b from-[#FFE685] via-[#F2BA3B] to-[#C88414] px-3 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.75),0_6px_14px_rgba(0,0,0,0.55)] transition-all active:scale-95 ${
+                className={`relative flex h-[40px] flex-1 max-w-[86px] min-w-[58px] items-center justify-center gap-1 rounded-[12px] border-[2px] border-[#FFF1BD] bg-gradient-to-b from-[#FFE685] via-[#F2BA3B] to-[#C88414] px-2 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.75),0_6px_14px_rgba(0,0,0,0.55)] transition-all active:scale-95 ${
                   isMyTurn
                     ? 'cursor-pointer hover:brightness-105'
                     : 'cursor-not-allowed brightness-80'
@@ -1751,8 +1785,8 @@ export function UnoRoom({
                   <Loader2 className="h-4 w-4 animate-spin text-[#2a1201]" aria-hidden="true" />
                 ) : (
                   <>
-                    <Layers className="h-4 w-4 shrink-0 text-[#5c3008]" aria-hidden="true" />
-                    <span className="font-display text-[16px] font-black text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.5)] whitespace-nowrap">
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-[#5c3008]" aria-hidden="true" />
+                    <span className="font-display text-[14px] font-black text-[#2a1201] drop-shadow-[0_1px_0_rgba(255,248,210,0.5)] whitespace-nowrap">
                       {unoState.phase === 'drawn_playable' ? 'مرّر' : 'سحب'}
                     </span>
                   </>
@@ -1767,16 +1801,16 @@ export function UnoRoom({
             aria-label="أوراقك في اليد"
             data-testid="uno-hand-fan"
             dir="rtl"
-            className="relative z-20 mt-auto flex h-[168px] w-full shrink-0 items-end justify-center overflow-visible px-1 pb-[52px]"
+            className="relative z-20 mt-auto flex h-[142px] w-full shrink-0 items-end justify-center overflow-visible px-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           >
             {/* انعكاس أرضية الطاولة البنفسجية أسفل البطاقات */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[86px] bg-[radial-gradient(ellipse_90%_80%_at_50%_100%,rgba(168,85,247,0.34),rgba(59,17,112,0.42)_48%,transparent_80%)]"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[72px] bg-[radial-gradient(ellipse_90%_80%_at_50%_100%,rgba(168,85,247,0.34),rgba(59,17,112,0.42)_48%,transparent_80%)]"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-4 bottom-[44px] h-[2px] rounded-full bg-gradient-to-r from-transparent via-fuchsia-300/35 to-transparent"
+              className="pointer-events-none absolute inset-x-4 bottom-[18px] h-[2px] rounded-full bg-gradient-to-r from-transparent via-fuchsia-300/35 to-transparent"
             />
 
             {myHand.length === 0 ? (
@@ -1792,15 +1826,15 @@ export function UnoRoom({
                   const angle =
                     total <= 1
                       ? 0
-                      : Math.max(-13, Math.min(13, -rel * (total > 7 ? 2.1 : 3.5)));
-                  const arcDropY = Math.abs(rel) * (total > 7 ? 1.8 : 2.8);
+                      : Math.max(-13, Math.min(13, -rel * (total > 7 ? 2.1 : 3.2)));
+                  const arcDropY = Math.abs(rel) * (total > 7 ? 1.6 : 2.4);
                   const playable = canPlayCardInTurn(card, unoState, isMyTurn);
                   const isNewlyDrawn = Boolean(newlyDrawnCardIds[card.id]);
                   const playableLiftY = isNewlyDrawn ? -26 : playable ? -14 : 0;
                   const stepPx =
                     total <= 1
                       ? 74
-                      : Math.max(20, Math.min(60, Math.floor((346 - 74) / (total - 1))));
+                      : Math.max(20, Math.min(54, Math.floor((340 - 74) / (total - 1))));
                   const overlapPx = idx === 0 ? 0 : stepPx - 74;
 
                   return (
@@ -1810,7 +1844,7 @@ export function UnoRoom({
                       style={{
                         marginInlineStart: `${overlapPx}px`,
                         transform: `translateY(${arcDropY + playableLiftY}px) rotate(${angle}deg) scale(${isNewlyDrawn ? 1.07 : 1})`,
-                        zIndex: isNewlyDrawn ? 45 : playable ? 30 + idx : idx + 1,
+                        zIndex: isNewlyDrawn ? 45 : idx + 1,
                         transformOrigin: 'center bottom',
                       }}
                       className={`shrink-0 transition-transform duration-300 ${
@@ -1835,105 +1869,13 @@ export function UnoRoom({
           </section>
         </main>
 
-        {/* ═══ أزرار الزاوية السفلية اليمنى المستخرجة من التصميم المرفق (دردشة / مايك / إيموجي) ═══ */}
-        <div
-          dir="ltr"
-          className="absolute right-2.5 bottom-[max(0.45rem,env(safe-area-inset-bottom))] z-30 flex items-center gap-1.5"
-        >
-          {/* زر الدردشة مع عرض آخر رسالة فقط فوق الزر */}
-          <div className="relative">
-            {latestChatPreview && !showChat && (
-              <div
-                key={latestChatPreview.id}
-                data-testid="uno-latest-chat-pill"
-                dir="rtl"
-                className="anim-chat-pill-in pointer-events-none absolute bottom-[52px] right-0 z-40 flex max-w-[195px] items-center gap-1.5 rounded-xl border border-amber-300/60 bg-[#1a0a36]/96 px-2.5 py-1 text-[10.5px] font-bold text-amber-50 shadow-[0_6px_18px_rgba(0,0,0,0.78)]"
-              >
-                <span className="shrink-0 text-amber-300">{latestChatPreview.senderName}:</span>
-                {latestChatPreview.stickerUrl ? (
-                  <img
-                    src={latestChatPreview.stickerUrl}
-                    alt="ملصق"
-                    className="h-5 w-5 shrink-0 object-contain"
-                  />
-                ) : (
-                  <span className="truncate">{latestChatPreview.text}</span>
-                )}
-              </div>
-            )}
-            <button
-              type="button"
-              data-testid="uno-dock-chat-btn"
-              onClick={() => {
-                setShowEmojis(false);
-                setShowChat((v) => !v);
-              }}
-              aria-label="فتح الدردشة والهدايا"
-              className="flex h-[46px] w-[46px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
-            >
-              <img
-                src={UNO_UI_V4_DOCK.chat}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                draggable={false}
-                className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
-              />
-            </button>
-          </div>
-
-          {/* زر المايك (دائري مطابق تماماً للتصميم المرفق) */}
-          <button
-            type="button"
-            data-testid="uno-dock-mic-btn"
-            onClick={() => onToggleMic?.()}
-            aria-label={isLocalMicMuted ? 'تشغيل المايك' : 'كتم المايك'}
-            className="relative flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 hover:brightness-110"
-          >
-            {isLocalMicMuted ? (
-              <img
-                src={UNO_UI_V4_DOCK.micOff}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                draggable={false}
-                className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
-              />
-            ) : (
-              <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full border-[2.5px] border-[#F2C34E] bg-gradient-to-b from-[#6d28d9] via-[#4c1d95] to-[#2e1065] shadow-[0_0_16px_rgba(52,211,153,0.75),0_6px_12px_rgba(0,0,0,0.72)]">
-                <Mic className="h-5 w-5 text-emerald-300 drop-shadow" aria-hidden="true" />
-              </span>
-            )}
-          </button>
-
-          {/* زر التفاعلات (إيموجي) */}
-          <button
-            type="button"
-            data-testid="uno-dock-emoji-btn"
-            onClick={() => {
-              setShowChat(false);
-              setShowEmojis((v) => !v);
-            }}
-            aria-label="تفاعلات سريعة"
-            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center transition-transform active:scale-95 hover:brightness-110"
-          >
-            <img
-              src={UNO_UI_V4_DOCK.emoji}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              draggable={false}
-              className="h-full w-full object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.72)]"
-            />
-          </button>
-        </div>
-
-        {/* لوحة التفاعلات والملصقات المملوكة فوق الزر */}
+        {/* لوحة التفاعلات والملصقات المملوكة فوق أزرار الصورة */}
         {showEmojis && (
           <div
             role="dialog"
             aria-label="اختر تفاعلاً أو ملصقاً"
-            className="absolute bottom-[64px] right-2.5 z-40 w-[min(92vw,300px)] rounded-2xl border border-[#E7B74A]/60 bg-[#1b0d38]/98 p-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-[198px] left-2.5 z-40 w-[min(92vw,300px)] rounded-2xl border border-[#E7B74A]/60 bg-[#1b0d38]/98 p-2 shadow-2xl"
           >
             <div className="mb-2 flex items-center gap-1 rounded-xl bg-black/35 p-1">
               <button
@@ -2068,6 +2010,31 @@ export function UnoRoom({
                 <button
                   type="button"
                   role="switch"
+                  aria-checked={!allGameAudioMuted}
+                  data-testid="uno-settings-mute-all"
+                  onClick={handleQuickSoundToggle}
+                  className="flex min-h-[48px] w-full items-center justify-between gap-2 py-2.5 text-right"
+                >
+                  <span className="flex items-center gap-2 text-xs font-bold text-white">
+                    {allGameAudioMuted ? (
+                      <VolumeX className="h-4 w-4 text-rose-400" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+                    )}
+                    <span>كتم جميع أصوات اللعبة</span>
+                  </span>
+                  <span
+                    className={`text-xs font-extrabold ${
+                      allGameAudioMuted ? 'text-rose-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    {allGameAudioMuted ? 'مكتوم' : 'مفعّل'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
                   aria-checked={!audioSnap.sfxMuted}
                   data-testid="uno-toggle-sfx"
                   onClick={() => unoAudioManager.toggleSfxMute()}
@@ -2139,6 +2106,19 @@ export function UnoRoom({
                   </span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                data-testid="uno-settings-leave-btn"
+                onClick={() => {
+                  setShowSettings(false);
+                  onLeaveRoom();
+                }}
+                className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-rose-400/50 bg-gradient-to-b from-rose-600/90 to-rose-800/95 px-4 text-xs font-black text-white shadow-lg transition-transform active:scale-95"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span>مغادرة اللعبة</span>
+              </button>
 
               <p className="mt-3 rounded-xl border border-amber-300/20 bg-[#1a0d36] p-2.5 text-[10.5px] leading-relaxed text-purple-200/85">
                 تنخفض الموسيقى الخلفية تلقائياً أثناء تحدث أي لاعب عبر قناة Agora، وتعمل المؤثرات الصوتية محلياً دون استهلاك شبكة الصوت.

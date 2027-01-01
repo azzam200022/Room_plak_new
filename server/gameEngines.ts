@@ -1497,6 +1497,7 @@ export interface UnoState {
   phase: 'play_or_draw' | 'drawn_playable';
   drawnCardId: string | null;
   unoCalledBy: Record<string, boolean>;
+  autoPlayByUid?: Record<string, boolean>;
   lastEvent: string;
   turnStartsAt?: number;
   turnDurationMs?: number;
@@ -1686,6 +1687,7 @@ export function applyUnoAction(
     cardId?: string;
     chosenColor?: UnoColor;
     targetUid?: string;
+    enabled?: boolean;
   }
 ): GameActionResult {
   if (game.status !== 'playing') {
@@ -1698,6 +1700,44 @@ export function applyUnoAction(
   const actorIdx = game.players.findIndex((p) => p.uid === actorUid);
   if (actorIdx < 0) return { ok: false, error: 'أنت لست لاعباً في هذه الطاولة.' };
   const actor = game.players[actorIdx];
+
+  if (action.type === 'toggle_auto') {
+    const prevAuto = st.autoPlayByUid ?? {};
+    const nextEnabled =
+      typeof action.enabled === 'boolean' ? action.enabled : !Boolean(prevAuto[actorUid]);
+    const nextAutoPlay = { ...prevAuto, [actorUid]: nextEnabled };
+    const now = Date.now();
+    const refreshTurnTiming = !nextEnabled && game.currentTurnUid === actorUid;
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        autoPlayByUid: nextAutoPlay,
+        ...(refreshTurnTiming ? makeUnoTurnTiming(now) : {}),
+        lastEvent: st.lastEvent,
+      } satisfies UnoState as unknown as Record<string, unknown>,
+      updatedAt: now,
+    };
+    return { ok: true, game: updated };
+  }
+
+  if (action.type === 'timeout') {
+    if (game.currentTurnUid !== actorUid) {
+      return { ok: true, game };
+    }
+    const now = Date.now();
+    const nextAutoPlay = { ...(st.autoPlayByUid ?? {}), [actorUid]: true };
+    const updated: RoomGameState = {
+      ...game,
+      state: {
+        ...st,
+        autoPlayByUid: nextAutoPlay,
+        lastEvent: st.lastEvent,
+      } satisfies UnoState as unknown as Record<string, unknown>,
+      updatedAt: now,
+    };
+    return { ok: true, game: updated };
+  }
 
   // Any active participant can call UNO or catch someone with 1 card who forgot!
   if (action.type === 'call_uno') {

@@ -1164,6 +1164,9 @@ export function createFeedPostApi(
     caption?: string;
     visibility?: FeedPostVisibility;
     allowedUids?: string[];
+    durationSec?: number;
+    isVideoSummary?: boolean;
+    originalVideoDurationSec?: number;
   }
 ): Promise<{ ok: true; post: FeedPost }> {
   return apiFetch<{ ok: true; post: FeedPost }>('/api/feed/posts', uid, {
@@ -1202,6 +1205,16 @@ export function fetchSavedFeedPostsApi(
   uid: string
 ): Promise<{ ok: true; posts: FeedPost[] }> {
   return apiFetch<{ ok: true; posts: FeedPost[] }>('/api/feed/saved', uid);
+}
+
+export function syncFeedNewsApi(
+  uid: string
+): Promise<{ ok: true; added: number; checkedAt: number; errors: string[] }> {
+  return apiFetch<{ ok: true; added: number; checkedAt: number; errors: string[] }>(
+    '/api/feed/news/sync',
+    uid,
+    { method: 'POST' }
+  );
 }
 
 export function deleteFeedPostApi(uid: string, postId: string): Promise<{ ok: true }> {
@@ -1250,7 +1263,14 @@ export function deleteFeedCommentApi(
 
 export function createFeedStoryApi(
   uid: string,
-  payload: { mediaKind: 'image' | 'video'; mediaUrl: string; caption?: string }
+  payload: {
+    mediaKind: 'image' | 'video';
+    mediaUrl: string;
+    caption?: string;
+    durationSec?: number;
+    isVideoSummary?: boolean;
+    originalVideoDurationSec?: number;
+  }
 ): Promise<{ ok: true; story: FeedStory }> {
   return apiFetch<{ ok: true; story: FeedStory }>('/api/feed/stories', uid, {
     method: 'POST',

@@ -303,6 +303,7 @@ export function ProfileView({
   const [pwMsg, setPwMsg] = useState('');
   const [pwErr, setPwErr] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
+  const [showSecurityForms, setShowSecurityForms] = useState(false);
 
   const loadMyPosts = useCallback(async () => {
     setMyPostsLoading(true);
@@ -1632,7 +1633,25 @@ export function ProfileView({
                 </div>
               )}
 
-              {onSwitchEmail && (
+              {(onSwitchEmail || onChangePassword) && (
+                <button
+                  type="button"
+                  data-testid="toggle-security-forms-btn"
+                  aria-expanded={showSecurityForms}
+                  onClick={() => setShowSecurityForms((prev) => !prev)}
+                  className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-amber-300/35 bg-[#120724] px-3.5 text-xs font-extrabold text-amber-200 transition-colors hover:bg-amber-400/15"
+                >
+                  <span className="flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                    <span>تغيير كلمة السر</span>
+                  </span>
+                  <span className="text-[11px] font-bold text-purple-200/80">
+                    {showSecurityForms ? 'إخفاء' : 'تعديل'}
+                  </span>
+                </button>
+              )}
+
+              {showSecurityForms && onSwitchEmail && (
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
@@ -1690,7 +1709,7 @@ export function ProfileView({
                 </form>
               )}
 
-              {onChangePassword && (
+              {showSecurityForms && onChangePassword && (
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
