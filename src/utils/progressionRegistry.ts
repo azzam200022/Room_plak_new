@@ -3,12 +3,20 @@ import { MAX_USER_LEVEL } from './userLevels.ts';
 export type ProgressMetricKey =
   | 'checkin'
   | 'room_visit'
+  | 'room_created'
   | 'chat'
   | 'feed_post'
   | 'feed_interact'
+  | 'friend_added'
   | 'gift_sent'
+  | 'gift_received'
   | 'gift_coins'
   | 'game_played'
+  | 'game_won'
+  | 'domino_won'
+  | 'uno_won'
+  | 'chess_won'
+  | 'snakes_won'
   | 'user_level';
 
 export interface DailyTaskDefinition {
@@ -337,8 +345,172 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     rewardCurrency: 'coins',
     icon: 'trophy',
   },
+  {
+    id: 'ach_gift_received_chain',
+    title: 'محبوب الجماهير',
+    descriptionTemplate: 'استلم إجمالي {target} هدية من الأعضاء.',
+    metric: 'gift_received',
+    baseTarget: 5,
+    progressionMode: 'multiply',
+    stepValue: 2,
+    baseRewardCoins: 450,
+    stageBonusCoins: 180,
+    maxRewardCoins: 4500,
+    baseRewardXp: 320,
+    stageBonusXp: 90,
+    maxRewardXp: 2200,
+    rewardCurrency: 'coins',
+    icon: 'gift',
+  },
+  {
+    id: 'ach_friends_chain',
+    title: 'صديق الجميع',
+    descriptionTemplate: 'أضف إجمالي {target} صديق مقبول في صوتنا.',
+    metric: 'friend_added',
+    baseTarget: 3,
+    progressionMode: 'multiply',
+    stepValue: 2,
+    baseRewardCoins: 350,
+    stageBonusCoins: 140,
+    maxRewardCoins: 3500,
+    baseRewardXp: 250,
+    stageBonusXp: 80,
+    maxRewardXp: 2000,
+    rewardCurrency: 'coins',
+    icon: 'heart',
+  },
+  {
+    id: 'ach_room_host_chain',
+    title: 'مضيف ملكي',
+    descriptionTemplate: 'أنشئ غرفتك الصوتية الخاصة ({target} غرفة).',
+    metric: 'room_created',
+    baseTarget: 1,
+    maxTarget: 1,
+    progressionMode: 'add',
+    stepValue: 1,
+    baseRewardCoins: 400,
+    stageBonusCoins: 0,
+    maxRewardCoins: 400,
+    baseRewardXp: 300,
+    stageBonusXp: 0,
+    maxRewardXp: 300,
+    rewardCurrency: 'coins',
+    icon: 'crown',
+  },
+  {
+    id: 'ach_checkin_chain',
+    title: 'وفي صوتنا',
+    descriptionTemplate: 'سجّل حضورك اليومي لمدة {target} يوم إجمالاً.',
+    metric: 'checkin',
+    baseTarget: 7,
+    progressionMode: 'add',
+    stepValue: 7,
+    baseRewardCoins: 500,
+    stageBonusCoins: 200,
+    maxRewardCoins: 5000,
+    baseRewardXp: 350,
+    stageBonusXp: 100,
+    maxRewardXp: 2500,
+    rewardCurrency: 'coins',
+    icon: 'star',
+  },
+  {
+    id: 'ach_wins_chain',
+    title: 'سيد الانتصارات',
+    descriptionTemplate: 'حقّق الفوز في {target} مباراة عبر أي لعبة.',
+    metric: 'game_won',
+    baseTarget: 3,
+    progressionMode: 'multiply',
+    stepValue: 2,
+    baseRewardCoins: 600,
+    stageBonusCoins: 220,
+    maxRewardCoins: 6000,
+    baseRewardXp: 420,
+    stageBonusXp: 110,
+    maxRewardXp: 3000,
+    rewardCurrency: 'coins',
+    icon: 'trophy',
+  },
+  {
+    id: 'ach_domino_king',
+    title: 'مايسترو الدومينو',
+    descriptionTemplate: 'فُز في {target} مباراة دومينو.',
+    metric: 'domino_won',
+    baseTarget: 3,
+    progressionMode: 'multiply',
+    stepValue: 2,
+    baseRewardCoins: 450,
+    stageBonusCoins: 180,
+    maxRewardCoins: 4500,
+    baseRewardXp: 320,
+    stageBonusXp: 90,
+    maxRewardXp: 2400,
+    rewardCurrency: 'coins',
+    icon: 'gamepad',
+  },
+  {
+    id: 'ach_uno_king',
+    title: 'ملك الأونو',
+    descriptionTemplate: 'فُز في {target} مباراة أونو.',
+    metric: 'uno_won',
+    baseTarget: 3,
+    progressionMode: 'multiply',
+    stepValue: 2,
+    baseRewardCoins: 450,
+    stageBonusCoins: 180,
+    maxRewardCoins: 4500,
+    baseRewardXp: 320,
+    stageBonusXp: 90,
+    maxRewardXp: 2400,
+    rewardCurrency: 'coins',
+    icon: 'sparkles',
+  },
+  {
+    id: 'ach_chess_king',
+    title: 'أستاذ الشطرنج',
+    descriptionTemplate: 'فُز في {target} مباراة شطرنج.',
+    metric: 'chess_won',
+    baseTarget: 3,
+    progressionMode: 'multiply',
+    stepValue: 2,
+    baseRewardCoins: 500,
+    stageBonusCoins: 200,
+    maxRewardCoins: 5000,
+    baseRewardXp: 360,
+    stageBonusXp: 100,
+    maxRewardXp: 2600,
+    rewardCurrency: 'coins',
+    icon: 'crown',
+  },
+  {
+    id: 'ach_snakes_king',
+    title: 'بطل السلم والثعبان',
+    descriptionTemplate: 'فُز في {target} مباراة الحية والدرج.',
+    metric: 'snakes_won',
+    baseTarget: 3,
+    progressionMode: 'multiply',
+    stepValue: 2,
+    baseRewardCoins: 400,
+    stageBonusCoins: 160,
+    maxRewardCoins: 4000,
+    baseRewardXp: 280,
+    stageBonusXp: 85,
+    maxRewardXp: 2200,
+    rewardCurrency: 'coins',
+    icon: 'star',
+  },
 ];
 
 export function getUtcDayKey(timestamp: number = Date.now()): string {
-  return new Date(timestamp).toISOString().slice(0, 10);
+  const d = new Date(timestamp);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getNextMidnightTimestamp(timestamp: number = Date.now()): number {
+  const d = new Date(timestamp);
+  d.setHours(24, 0, 0, 0);
+  return d.getTime();
 }

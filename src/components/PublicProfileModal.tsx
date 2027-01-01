@@ -23,8 +23,8 @@ import type {
 import { fetchPublicProfileApi } from '../services/apiClient';
 import { Avatar } from './Avatar';
 import { UserVerifyBadge } from './CosmeticVisuals';
-import { GiftSvg } from './GiftArtwork';
 import { OwnerEmblem } from './OwnerEmblem';
+import { UserTitlesBadges } from './UserTitlesBadges';
 
 interface PublicProfileModalProps {
   viewer: UserProfile;
@@ -372,6 +372,7 @@ export function PublicProfileModal({
                     <h3 className="truncate font-display text-base font-black text-amber-50">
                       {shownProfile.displayName}
                     </h3>
+                    <UserTitlesBadges titleIds={shownProfile.equippedTitles} max={3} size="xs" />
                     {shownProfile.isPrimaryOwner && <OwnerEmblem variant="mark" />}
                     {vipMeta && (
                       <span
@@ -580,7 +581,7 @@ export function PublicProfileModal({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[10.5px] font-bold text-amber-300">
-                        غرفة العضو الدائمة
+                        غرفة العضو
                       </span>
                       {shownProfile.ownedRoom.isLiveBroadcast && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/45 bg-rose-500/20 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-200">
@@ -616,52 +617,12 @@ export function PublicProfileModal({
                       className="luxe-gold-btn inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-3 text-[11px] font-extrabold"
                     >
                       <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>دخول الغرفة</span>
+                      <span>زيارة الغرفة</span>
                     </button>
                   )}
                 </div>
               </section>
             )}
-
-            {/* Top Received Gifts Showcase */}
-            <section className="rounded-2xl border border-amber-300/22 bg-[#210b44]/85 p-3">
-              <div className="mb-2.5 flex items-center justify-between">
-                <h4 className="flex items-center gap-1.5 text-xs font-extrabold text-amber-100">
-                  <Gift className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                  <span>الهدايا المستلمة ({shownProfile.recentGiftsReceived.length})</span>
-                </h4>
-                {loading && (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300/70" aria-hidden="true" />
-                )}
-              </div>
-              {shownProfile.recentGiftsReceived.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-slate-400">
-                  لا توجد هدايا مستلمة بعد.
-                </p>
-              ) : (
-                <div className="grid max-h-[240px] grid-cols-4 gap-2 overflow-y-auto pr-0.5">
-                  {shownProfile.recentGiftsReceived.map((g) => (
-                    <div
-                      key={g.giftId}
-                      className="flex flex-col items-center rounded-xl border border-amber-300/20 bg-[#15062d]/85 px-1.5 py-2 text-center"
-                    >
-                      <GiftSvg
-                        giftId={g.giftId}
-                        imageUrl={g.imageUrl}
-                        alt={g.giftName}
-                        className="h-10 w-10"
-                      />
-                      <span className="mt-1 w-full truncate text-[10px] font-bold text-amber-100">
-                        {g.giftName}
-                      </span>
-                      <span className="font-mono-num mt-0.5 text-[10.5px] font-black text-amber-300">
-                        ×{g.count.toLocaleString('en-US')}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
           </div>
         ) : null}
         </div>

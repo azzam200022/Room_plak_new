@@ -4,6 +4,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Clock,
   Coins,
   Crown,
   Gamepad2,
@@ -22,18 +23,27 @@ import type {
   AchievementStatus,
   DailyTaskStatus,
   ProgressionSnapshot,
+  PublicUserGiftSummary,
   UserProfile,
 } from '../types';
 import {
   claimAchievementApi,
+  claimDailyRewardApi,
   claimDailyTaskApi,
   fetchProgressionApi,
+  fetchPublicProfileApi,
+  updateEquippedTitlesApi,
 } from '../services/apiClient';
 import { clampUserXp } from '../utils/userLevels';
+import { GiftSvg } from './GiftArtwork';
 
 interface QuestsAchievementsViewProps {
   currentUser: UserProfile;
   initialSnapshot?: ProgressionSnapshot | null;
+  dailyClaimed?: boolean;
+  onClaimDailyReward?: () => Promise<void> | void;
+  receivedGifts?: PublicUserGiftSummary[];
+  receivedGiftsLoading?: boolean;
   onUserUpdated?: (user: UserProfile) => void;
   onSnapshotUpdated?: (snapshot: ProgressionSnapshot) => void;
   onNotify?: (text: string) => void;
@@ -98,9 +108,26 @@ const TIER_STYLES: Record<
   },
 };
 
+function formatMidnightCountdown(targetTs?: number): string {
+  const now = new Date();
+  const nextMidnight =
+    typeof targetTs === 'number' && Number.isFinite(targetTs) && targetTs > now.getTime()
+      ? targetTs
+      : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0).getTime();
+  const diffSec = Math.max(0, Math.floor((nextMidnight - now.getTime()) / 1000));
+  const h = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+  const s = String(diffSec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
 export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
   currentUser,
   initialSnapshot = null,
+  dailyClaimed: dailyClaimedProp,
+  onClaimDailyReward,
+  receivedGifts: receivedGiftsProp,
+  receivedGiftsLoading: receivedGiftsLoadingProp,
   onUserUpdated,
   onSnapshotUpdated,
   onNotify,
@@ -112,6 +139,45 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
   const [loading, setLoading] = useState(!initialSnapshot);
   const [error, setError] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [savingTitles, setSavingTitles] = useState(false);
+  const [claimingDailyGift, setClaimingDailyGift] = useState(false);
+  const [countdown, setCountdown] = useState<string>(() =>
+    formatMidnightCountdown(initialSnapshot?.nextResetAt)
+  );
+  const [localReceivedGifts, setLocalReceivedGifts] = useState<PublicUserGiftSummary[]>([]);
+  const [localGiftsLoading, setLocalGiftsLoading] = useState(false);
+
+  const effectiveDailyClaimed =
+    typeof snapshot?.dailyGiftClaimed === 'boolean'
+      ? snapshot.dailyGiftClaimed || Boolean(dailyClaimedProp)
+      : Boolean(dailyClaimedProp);
+  const dailyGiftCoins = snapshot?.dailyGiftCoins ?? 150;
+  const effectiveReceivedGifts = receivedGiftsProp ?? localReceivedGifts;
+  const effectiveGiftsLoading = receivedGiftsLoadingProp ?? localGiftsLoading;
+
+  useEffect(() => {
+    const tick = () => setCountdown(formatMidnightCountdown(snapshot?.nextResetAt));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [snapshot?.nextResetAt]);
+
+  useEffect(() => {
+    if (receivedGiftsProp !== undefined) return;
+    let active = true;
+    setLocalGiftsLoading(true);
+    fetchPublicProfileApi(currentUser.uid, currentUser.uid)
+      .then((res) => {
+        if (active) setLocalReceivedGifts(res.profile.recentGiftsReceived ?? []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLocalGiftsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser.uid, receivedGiftsProp]);
 
   useEffect(() => {
     let active = true;
@@ -134,6 +200,67 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
       active = false;
     };
   }, [currentUser.uid]);
+
+  const handleClaimDailyGift = async () => {
+    if (claimingDailyGift || effectiveDailyClaimed) return;
+    setClaimingDailyGift(true);
+    setError(null);
+    try {
+      if (onClaimDailyReward) {
+        await onClaimDailyReward();
+      } else {
+        const res = await claimDailyRewardApi(currentUser.uid);
+        onUserUpdated?.(res.user);
+        onNotify?.(`تم استلام ${dailyGiftCoins.toLocaleString('en-US')} ذهب مكافأة يومية!`);
+      }
+      setSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              dailyGiftClaimed: true,
+              unclaimedTotalCount: Math.max(0, prev.unclaimedTotalCount - 1),
+            }
+          : prev
+      );
+      const refreshed = await fetchProgressionApi(currentUser.uid).catch(() => null);
+      if (refreshed?.snapshot) {
+        setSnapshot(refreshed.snapshot);
+        onSnapshotUpdated?.(refreshed.snapshot);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تم استلام هدية اليوم مسبقاً.');
+    } finally {
+      setClaimingDailyGift(false);
+    }
+  };
+
+  const handleToggleTitle = async (titleId: string) => {
+    if (!snapshot || savingTitles) return;
+    const currentEquipped = snapshot.equippedTitles ?? currentUser.equippedTitles ?? [];
+    const exists = currentEquipped.includes(titleId);
+    let nextEquipped: string[];
+    if (exists) {
+      nextEquipped = currentEquipped.filter((id) => id !== titleId);
+    } else {
+      if (currentEquipped.length >= 3) {
+        onNotify?.('يمكنك اختيار 3 ألقاب بحد أقصى للظهور بجانب اسمك.');
+        return;
+      }
+      nextEquipped = [...currentEquipped, titleId];
+    }
+    setSavingTitles(true);
+    setError(null);
+    try {
+      const res = await updateEquippedTitlesApi(currentUser.uid, nextEquipped);
+      setSnapshot(res.snapshot);
+      onSnapshotUpdated?.(res.snapshot);
+      onUserUpdated?.(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تحديث الألقاب.');
+    } finally {
+      setSavingTitles(false);
+    }
+  };
 
   const handleClaimDaily = async (task: DailyTaskStatus) => {
     if (claimingId || task.claimed || !task.completed) return;
@@ -191,10 +318,17 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
               </h2>
             </div>
             {snapshot && (
-              <p className="mt-1 text-[11px] font-semibold text-purple-200/80">
-                المستوى الشخصي {snapshot.level} ·{' '}
-                <span style={{ color: snapshot.rankColor }}>{snapshot.rankTitle}</span>
-                {' · '}تتجدد المهام يومياً
+              <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-semibold text-purple-200/80">
+                <span>
+                  المستوى {snapshot.level} ·{' '}
+                  <span style={{ color: snapshot.rankColor }}>{snapshot.rankTitle}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-amber-200/90">
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  <span>التجديد بعد</span>
+                  <span dir="ltr" className="font-mono-num tabular-nums">{countdown}</span>
+                  <span>(12:00 ص)</span>
+                </span>
               </p>
             )}
           </div>
@@ -292,6 +426,57 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
         </div>
       ) : snapshot && section === 'daily' ? (
         <div className="space-y-2.5">
+          {/* هدية اليوم (150 ذهب تتجدد بعد 12:00 صباحاً) */}
+          <div
+            data-testid="quests-daily-gift-card"
+            className="rounded-2xl border border-[#f2ca68]/55 bg-[linear-gradient(145deg,rgba(88,42,118,0.92)_0%,rgba(38,15,72,0.96)_100%)] p-3.5 shadow-[0_10px_24px_-10px_rgba(242,202,104,0.28)]"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-amber-300/70 bg-amber-500/20 text-amber-200">
+                  <Gift className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="flex items-center gap-1.5 text-[13px] font-black text-amber-100">
+                    <span>هدية اليوم</span>
+                    <span className="font-mono-num text-amber-300">
+                      {dailyGiftCoins.toLocaleString('en-US')} ذهب
+                    </span>
+                  </h3>
+                  <p className="mt-0.5 text-[10.5px] font-semibold text-purple-200/80">
+                    {effectiveDailyClaimed
+                      ? `تم الاستلام · تتجدد بعد 12:00 ص (${countdown})`
+                      : 'متاحة الآن · تتجدد يومياً الساعة 12:00 صباحاً'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={effectiveDailyClaimed || claimingDailyGift}
+                onClick={() => void handleClaimDailyGift()}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full px-4 text-xs font-black transition-transform active:scale-95 ${
+                  effectiveDailyClaimed
+                    ? 'cursor-default border border-emerald-400/35 bg-emerald-500/20 text-emerald-200'
+                    : 'border border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe797] via-[#e8b443] to-[#be8116] text-[#281202] shadow-[0_6px_16px_rgba(234,179,62,0.38)]'
+                }`}
+              >
+                {claimingDailyGift ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : effectiveDailyClaimed ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>تم الاستلام</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>استلام</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
           {snapshot.dailyTasks.map((task) => {
             const pct = Math.min(100, Math.round((task.current / Math.max(1, task.target)) * 100));
             const isBusy = claimingId === task.id;
@@ -367,12 +552,100 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
               </div>
             );
           })}
+
+          {/* الهدايا المستلمة */}
+          <section
+            data-testid="quests-received-gifts"
+            className="rounded-2xl border border-[#d6a94f]/35 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-1.5 text-xs font-black text-amber-100">
+                <Gift className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span>الهدايا المستلمة</span>
+              </h3>
+              <span className="font-mono-num text-[11px] font-bold text-amber-200/85">
+                {effectiveGiftsLoading ? '...' : `${effectiveReceivedGifts.length} نوع`}
+              </span>
+            </div>
+            {effectiveReceivedGifts.length === 0 ? (
+              <p className="mt-2.5 py-3 text-center text-[11px] text-purple-200/70">
+                {effectiveGiftsLoading ? 'جاري تحميل الهدايا...' : 'لم تستلم هدايا بعد.'}
+              </p>
+            ) : (
+              <div className="mt-2.5 grid grid-cols-4 gap-2">
+                {effectiveReceivedGifts.map((g) => (
+                  <div
+                    key={g.giftId}
+                    className="flex flex-col items-center rounded-xl border border-[#d8ab52]/25 bg-[#15062d]/85 px-1.5 py-2 text-center"
+                  >
+                    <GiftSvg
+                      giftId={g.giftId}
+                      imageUrl={g.imageUrl}
+                      alt={g.giftName}
+                      fillMode={g.imageUrl ? 'cover' : 'contain'}
+                      className={g.imageUrl ? 'h-10 w-10 rounded-lg' : 'h-9 w-9'}
+                    />
+                    <span className="mt-1 w-full truncate text-[9.5px] font-bold text-white">
+                      {g.giftName}
+                    </span>
+                    <span className="font-mono-num mt-0.5 text-[10px] font-black text-amber-300">
+                      ×{g.count.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       ) : snapshot ? (
         <div className="space-y-2.5">
-          <p className="rounded-xl border border-amber-300/20 bg-[#1c0b38]/80 px-3 py-2 text-[11px] font-semibold text-purple-200/85">
-            الألقاب متواصلة: عند استلام مكافأة أي مرحلة ينتقل اللقب تلقائياً إلى المرحلة التالية بهدف أعلى وجائزة أكبر.
-          </p>
+          {/* اختيار الألقاب الظاهرة بجانب الاسم (بحد أقصى 3) */}
+          <div
+            data-testid="quests-title-picker"
+            className="rounded-2xl border border-[#f2ca68]/40 bg-[linear-gradient(155deg,rgba(68,26,112,0.9)_0%,rgba(28,10,56,0.96)_100%)] p-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-black text-amber-100">
+                <Award className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span>الألقاب المفعّلة بجانب اسمك</span>
+              </h3>
+              <span className="font-mono-num rounded-full border border-amber-300/40 bg-amber-500/15 px-2.5 py-0.5 text-[10.5px] font-black text-amber-200">
+                {(snapshot.equippedTitles ?? []).length}/3
+              </span>
+            </div>
+            {(snapshot.unlockedTitles ?? []).length === 0 ? (
+              <p className="mt-2 text-[11px] text-purple-200/75">
+                أكمل أي إنجاز بالأسفل ليُفتح لقبه ويمكنك عرضه بجانب اسمك (حتى 3 ألقاب).
+              </p>
+            ) : (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {(snapshot.unlockedTitles ?? []).map((t) => {
+                  const isEquipped = (snapshot.equippedTitles ?? []).includes(t.id);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      disabled={savingTitles}
+                      onClick={() => void handleToggleTitle(t.id)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold transition-all active:scale-95 disabled:opacity-60 ${
+                        isEquipped
+                          ? 'border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe899] via-[#e8b443] to-[#c18418] text-[#281202] shadow-[0_4px_12px_rgba(234,179,62,0.32)]'
+                          : 'border-amber-300/30 bg-[#170930]/80 text-amber-100/85 hover:border-amber-300/60'
+                      }`}
+                    >
+                      {isEquipped ? (
+                        <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Award className="h-3 w-3 shrink-0 text-amber-300/80" aria-hidden="true" />
+                      )}
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {snapshot.achievements.map((ach) => {
             const pct = Math.min(100, Math.round((ach.current / Math.max(1, ach.target)) * 100));
             const tier = TIER_STYLES[ach.tier];

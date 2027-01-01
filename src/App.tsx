@@ -2551,13 +2551,13 @@ function AppShell() {
         category: 'wallet',
         action: 'daily_reward',
         title: 'استلام المكافأة اليومية',
-        detail: `إضافة 300 ذهب مجانية · الرصيد: ${remainingCoins.toLocaleString('en-US')} ذهب`,
-        amount: 300,
+        detail: `إضافة 150 ذهب مجانية · الرصيد: ${remainingCoins.toLocaleString('en-US')} ذهب`,
+        amount: 150,
       });
       showToast(
         hasUserUnlimitedCoins(res.user)
           ? 'تم استلام المكافأة اليومية · الرصيد: ∞ بلا حدود'
-          : `تم استلام 300 ذهب مكافأة يومية · رصيدك الحالي: ${remainingCoins.toLocaleString('en-US')} ذهب`
+          : `تم استلام 150 ذهب مكافأة يومية · رصيدك الحالي: ${remainingCoins.toLocaleString('en-US')} ذهب`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تم استلام المكافأة مسبقاً');
@@ -4434,6 +4434,8 @@ function AppShell() {
           isModal
           currentUser={currentUser}
           initialSnapshot={progressionSnapshot}
+          dailyClaimed={dailyClaimed}
+          onClaimDailyReward={() => void handleClaimDailyReward()}
           onUserUpdated={(updated) => setCurrentUser((prev) => ({ ...prev, ...updated }))}
           onSnapshotUpdated={setProgressionSnapshot}
           onNotify={showToast}

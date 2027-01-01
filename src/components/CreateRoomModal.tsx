@@ -148,7 +148,7 @@ export function CreateRoomModal({
         <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div className="flex items-center gap-2">
             <Crown className="h-5 w-5 text-amber-300" aria-hidden="true" />
-            <h2 className="font-display text-lg font-bold text-white">إنشاء غرفتي الدائمة</h2>
+            <h2 className="font-display text-lg font-bold text-white">إنشاء غرفتي</h2>
           </div>
           <button
             type="button"

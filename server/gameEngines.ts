@@ -706,7 +706,7 @@ export const SNAKES_LADDERS_SNAKES: Record<number, number> = {
 };
 
 export const SNAKES_TURN_TIMEOUT_MS = 15_000;
-export const SNAKES_AUTO_ROLL_DELAY_MS = 900;
+export const SNAKES_AUTO_ROLL_DELAY_MS = 2600;
 
 export function estimateSnakesMoveAnimationMs(
   lastMove: SnakesLaddersMoveRecord | null | undefined

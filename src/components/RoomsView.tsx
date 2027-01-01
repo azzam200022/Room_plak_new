@@ -407,7 +407,7 @@ export function RoomsView({
       {/* Top Standalone Full-Width Rectangle for User's Own Permanent Room */}
       {myOwnedRooms.length > 0 && (
         <section
-          aria-label="غرفتي الخاصة"
+          aria-label="غرفتي"
           data-testid="my-saved-rooms-section"
           className="space-y-2"
         >
@@ -435,7 +435,7 @@ export function RoomsView({
                   <div className="min-w-0 space-y-1">
                     <span className="royal-badge-sheen royal-vip-pill inline-flex items-center gap-1 rounded-full border bg-[#140A28]/90 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
                       <Crown className="royal-crest-glow h-3 w-3 text-amber-300" aria-hidden="true" />
-                      <span>غرفتي الخاصة</span>
+                      <span>غرفتي</span>
                     </span>
                     <h2 className="truncate font-display text-sm font-extrabold text-white">
                       {myRoom.title}
@@ -457,7 +457,7 @@ export function RoomsView({
                       className="luxe-gold-btn inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold"
                     >
                       <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isCurrent ? 'العودة لغرفتي' : 'دخول غرفتي'}</span>
+                      <span>{isCurrent ? 'العودة للغرفة' : 'زيارة الغرفة'}</span>
                     </button>
                   ) : (
                     <button

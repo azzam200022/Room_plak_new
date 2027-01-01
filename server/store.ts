@@ -126,6 +126,7 @@ import { MAX_USER_LEVEL, calculateUserLevelFromXp, clampUserXp, getXpForUserLeve
 import {
   ACHIEVEMENTS_CATALOG,
   DAILY_TASKS_CATALOG,
+  getNextMidnightTimestamp,
   getUtcDayKey,
   resolveAchievementStage,
   type AchievementDefinition,
@@ -1061,6 +1062,9 @@ class SawtnaStore {
         ? clampUserXp(user.userXp)
         : getXpForUserLevel(clampedLevel);
     user.userXp = normalizedXp;
+    const equippedTitles = Array.isArray(user.equippedTitles)
+      ? Array.from(new Set(user.equippedTitles.filter((t): t is string => typeof t === 'string' && t.trim().length > 0))).slice(0, 3)
+      : [];
     if (!isOwner) {
       return {
         ...user,
@@ -1070,6 +1074,7 @@ class SawtnaStore {
         agentId,
         userXp: normalizedXp,
         equippedAvatarFrame: effectiveFrame,
+        equippedTitles,
         isPrimaryOwner: false,
         hasUnlimitedCoins: false,
         isDemoAccount,
@@ -1085,6 +1090,7 @@ class SawtnaStore {
       agentId,
       userXp: normalizedXp,
       equippedAvatarFrame: effectiveFrame,
+      equippedTitles,
       isAdmin: true,
       allowFriendRoomFollow,
       allowFriendGameSpectate,
@@ -1707,6 +1713,7 @@ class SawtnaStore {
       };
     });
 
+    const unlockedTitles: Array<{ id: string; label: string; tier: AchievementStatus['tier'] }> = [];
     const achievements: AchievementStatus[] = ACHIEVEMENTS_CATALOG.map((baseDef) => {
       const def = this.resolveLiveAchievementDef(baseDef);
       let rawVal = 0;
@@ -1721,10 +1728,21 @@ class SawtnaStore {
         0,
         Math.floor(progress.achievementTiersClaimed?.[def.id] ?? 0)
       );
+      const firstStage = resolveAchievementStage(def, 1);
+      const unlocked = claimedStageCount >= 1 || rawVal >= firstStage.target;
       const currentStage = resolveAchievementStage(def, claimedStageCount + 1);
       const isMaxClaimed = currentStage.maxReached;
       const current = Math.min(currentStage.target, rawVal);
       const completed = isMaxClaimed ? true : rawVal >= currentStage.target;
+      if (unlocked) {
+        const tierForTitle: AchievementStatus['tier'] =
+          isMaxClaimed ? 'royal' : claimedStageCount >= 3 ? 'gold' : claimedStageCount >= 2 ? 'silver' : currentStage.tier;
+        unlockedTitles.push({
+          id: def.id,
+          label: def.title,
+          tier: tierForTitle,
+        });
+      }
       return {
         id: def.id,
         title: def.title,
@@ -1741,16 +1759,27 @@ class SawtnaStore {
         rewardXp: currentStage.rewardXp,
         rewardCurrency: currentStage.rewardCurrency,
         maxReached: isMaxClaimed,
+        unlocked,
         completed,
         claimed: isMaxClaimed,
       };
     });
 
+    const unlockedIdSet = new Set(unlockedTitles.map((t) => t.id));
+    const equippedTitles = Array.isArray(user.equippedTitles)
+      ? Array.from(new Set(user.equippedTitles.filter((id) => unlockedIdSet.has(id)))).slice(0, 3)
+      : [];
+
     const unclaimedDailyCount = dailyTasks.filter((t) => t.completed && !t.claimed).length;
     const unclaimedAchievementsCount = achievements.filter((a) => a.completed && !a.claimed).length;
+    const todayKey = getUtcDayKey();
+    const dailyGiftClaimed = this.data.dailyClaimDates[uid] === todayKey;
 
     return {
       dailyDate: progress.dailyDate,
+      nextResetAt: getNextMidnightTimestamp(),
+      dailyGiftCoins: 150,
+      dailyGiftClaimed,
       level: displayLevel,
       xp: effectiveXp,
       currentLevelMinXp: levelInfo.currentLevelMinXp,
@@ -1761,9 +1790,36 @@ class SawtnaStore {
       rankColor: levelInfo.badgeColor,
       dailyTasks,
       achievements,
+      unlockedTitles,
+      equippedTitles,
       unclaimedDailyCount,
       unclaimedAchievementsCount,
-      unclaimedTotalCount: unclaimedDailyCount + unclaimedAchievementsCount,
+      unclaimedTotalCount: unclaimedDailyCount + unclaimedAchievementsCount + (dailyGiftClaimed ? 0 : 1),
+    };
+  }
+
+  setEquippedTitles(
+    uid: string,
+    titleIds: string[]
+  ): { ok: boolean; user?: UserProfile; snapshot?: ProgressionSnapshot; error?: string } {
+    const user = this.data.users[uid];
+    if (!user || user.isBanned) return { ok: false, error: 'الحساب غير مصرح له.' };
+    const snap = this.getProgressionSnapshot(uid);
+    if (!snap) return { ok: false, error: 'تعذر تحميل الإنجازات.' };
+    const unlockedSet = new Set((snap.unlockedTitles ?? []).map((t) => t.id));
+    const clean = Array.from(
+      new Set(
+        (Array.isArray(titleIds) ? titleIds : []).filter(
+          (id): id is string => typeof id === 'string' && unlockedSet.has(id)
+        )
+      )
+    ).slice(0, 3);
+    user.equippedTitles = clean;
+    this.persistNow();
+    return {
+      ok: true,
+      user: this.decorateUser(user),
+      snapshot: this.getProgressionSnapshot(uid) ?? undefined,
     };
   }
 
@@ -2317,8 +2373,7 @@ class SawtnaStore {
       recentOpponents: this.getRecentOpponents(uid),
       categories: this.data.categories,
       walletTransactions: this.data.walletTransactionsByUser[uid] ?? [],
-      dailyClaimed:
-        this.data.dailyClaimDates[uid] === new Date().toISOString().slice(0, 10),
+      dailyClaimed: this.data.dailyClaimDates[uid] === getUtcDayKey(),
       friendships: this.data.friendships.filter(
         (f) =>
           f.participants.includes(uid) &&
@@ -2407,6 +2462,7 @@ class SawtnaStore {
       equippedAvatarFrame: decorated.equippedAvatarFrame,
       equippedVerifyBadge: decorated.equippedVerifyBadge,
       equippedChatFrame: decorated.equippedChatFrame,
+      equippedTitles: (decorated.equippedTitles ?? []).slice(0, 3),
       isOnline: Boolean(decorated.isOnline),
       isPrimaryOwner: Boolean(decorated.isPrimaryOwner),
       totalGiftsSent: decorated.totalGiftsSent,
@@ -2688,6 +2744,7 @@ class SawtnaStore {
     };
 
     this.data.rooms[roomId] = room;
+    this.recordUserActivity(hostUid, 'room_created', 1);
     if (privacy === 'private' && rawPassword) {
       this.data.roomPasswordHashes[roomId] = hashPassword(rawPassword);
       const unlocked = this.data.unlockedRoomsByUser[hostUid] ?? [];
@@ -4178,6 +4235,7 @@ class SawtnaStore {
             creditUser.coins = Math.max(0, Math.floor(creditUser.coins + credit.totalCoins));
           }
           creditUser.totalGiftsReceived += credit.totalCoins;
+          this.recordUserActivity(credit.uid, 'gift_received', 1);
           creditedUidSet.add(credit.uid);
         }
         const roleLabel = credit.roles.map((r) => ROLE_LABEL_MAP[r]).join(' + ');
@@ -4356,16 +4414,16 @@ class SawtnaStore {
     const user = this.data.users[uid];
     if (!user) return { ok: false, error: 'الحساب غير موجود.' };
     if (user.isBanned) return { ok: false, error: 'الحساب مقيد حالياً.' };
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getUtcDayKey();
     if (this.data.dailyClaimDates[uid] === today) {
       return { ok: false, error: 'تم استلام المكافأة اليومية لهذا اليوم مسبقاً.' };
     }
     this.data.dailyClaimDates[uid] = today;
-    user.coins = Math.max(0, Math.floor(user.coins + 300));
+    user.coins = Math.max(0, Math.floor(user.coins + 150));
     const tx = this.appendWalletTx(uid, {
       kind: 'daily_reward',
       title: 'مكافأة الحضور اليومية',
-      amount: 300,
+      amount: 150,
       balanceAfter: user.coins,
     });
     this.persistNow();
@@ -4848,6 +4906,8 @@ class SawtnaStore {
     }
     fr.status = decision;
     if (decision === 'accepted') {
+      this.recordUserActivity(fr.requesterId, 'friend_added', 1);
+      this.recordUserActivity(fr.recipientId, 'friend_added', 1);
       this.pushNotification(fr.requesterId, {
         type: 'friend_joined',
         title: 'تم قبول طلب الصداقة',
@@ -6070,6 +6130,24 @@ class SawtnaStore {
       };
       this.recordRecentOpponentsForGame(finalGame, matchResult);
       this.recordGameLeagueResult(finalGame, matchResult);
+      const gameWinMetric: ProgressMetricKey | null =
+        finalGame.gameType === 'domino'
+          ? 'domino_won'
+          : finalGame.gameType === 'uno'
+            ? 'uno_won'
+            : finalGame.gameType === 'chess'
+              ? 'chess_won'
+              : finalGame.gameType === 'snakes_ladders'
+                ? 'snakes_won'
+                : null;
+      for (const outcome of matchResult.outcomes) {
+        if (outcome.result === 'winner' && outcome.uid && this.data.users[outcome.uid]) {
+          this.recordUserActivity(outcome.uid, 'game_won', 1);
+          if (gameWinMetric) {
+            this.recordUserActivity(outcome.uid, gameWinMetric, 1);
+          }
+        }
+      }
     }
 
     this.data.gamesById[gameId] = finalGame;
@@ -8044,6 +8122,7 @@ class SawtnaStore {
     if (!recipient || !sender || !room || !gift) return {};
 
     recipient.totalGiftsReceived += ev.giftPrice;
+    this.recordUserActivity(recipient.uid, 'gift_received', 1);
     sender.totalGiftsSent += ev.giftPrice;
     room.giftCoinsTotal += ev.giftPrice;
     this.awardRoomXp(room.id, Math.max(10, Math.floor(ev.giftPrice / 10)));
@@ -8986,6 +9065,7 @@ class SawtnaStore {
       recipient.coins = Math.max(0, (Number(recipient.coins) || 0) + recipientShare);
     }
     recipient.totalGiftsReceived = (Number(recipient.totalGiftsReceived) || 0) + recipientShare;
+    this.recordUserActivity(recipient.uid, 'gift_received', 1);
 
     const label = payload.storyId ? 'ستوري' : 'منشور';
     this.appendWalletTx(sender.uid, {

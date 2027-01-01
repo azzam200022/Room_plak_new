@@ -1227,8 +1227,8 @@ export function GiftCelebrationOverlay({
                       onEnded={() => onSkipVip?.()}
                       className={
                         videoFrame
-                          ? 'pointer-events-none block h-full w-full opacity-100 transition-opacity duration-200 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
-                          : 'pointer-events-none max-h-full max-w-full w-auto h-auto opacity-0 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                          ? 'pointer-events-none block h-full w-full opacity-100 transition-opacity duration-200 object-contain contrast-[1.03] saturate-[1.08] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                          : 'pointer-events-none max-h-full max-w-full w-auto h-auto opacity-0 object-contain contrast-[1.03] saturate-[1.08] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
                       }
                     />
                   </div>

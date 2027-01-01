@@ -62,6 +62,7 @@ import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay, UserVerifyBadge } from './CosmeticVisuals';
 import { GiftSvg } from './GiftArtwork';
 import { QuestsAchievementsView } from './QuestsAchievementsView';
+import { UserTitlesBadges } from './UserTitlesBadges';
 import { calculateUserLevelFromXp, getXpForUserLevel } from '../utils/userLevels';
 import {
   hasUserUnlimitedCoins,
@@ -643,6 +644,7 @@ export function ProfileView({
               <h1 className="truncate font-display text-xl font-black text-[#ffe49a] drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]">
                 {currentUser.displayName}
               </h1>
+              <UserTitlesBadges titleIds={currentUser.equippedTitles} max={3} size="xs" />
               {vipBadgeLabel && (
                 <span className="royal-badge-sheen royal-vip-pill inline-flex shrink-0 items-center gap-1 rounded-full border bg-[#2d124e]/95 px-2.5 py-0.5 text-[11px] font-black tracking-wide text-[#ffe082]">
                   <Crown className="royal-crest-glow h-3 w-3 text-[#ffd65c]" aria-hidden="true" />
@@ -656,21 +658,8 @@ export function ProfileView({
               <span>
                 المستوى <span className="font-mono-num text-amber-200">{currentUser.level}</span>
               </span>
-              {primaryRoom ? (
-                <>
-                  <span className="text-amber-300/60" aria-hidden="true">•</span>
-                  <span className="whitespace-nowrap">{primaryRoom.maxSeats} مايك</span>
-                  <span className="text-amber-300/60" aria-hidden="true">•</span>
-                  <span className="font-mono-num text-amber-200">
-                    #{primaryRoom.roomNumber ?? 10001}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="text-amber-300/60" aria-hidden="true">•</span>
-                  <span className="truncate text-purple-200/80">@{currentUser.handle}</span>
-                </>
-              )}
+              <span className="text-amber-300/60" aria-hidden="true">•</span>
+              <span className="truncate text-purple-200/80">@{currentUser.handle}</span>
             </p>
 
             {currentUser.userCode && (
@@ -836,39 +825,18 @@ export function ProfileView({
           </form>
         )}
 
-        {/* Gems Wallet & Agent Portal Shortcuts */}
-        {(onOpenGemsHub || (currentUser.isAgent && onOpenAgentPortal)) && (
-          <div className="relative z-10 mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {onOpenGemsHub && (
-              <button
-                type="button"
-                onClick={onOpenGemsHub}
-                data-testid="profile-open-gems-hub-btn"
-                className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-full border border-teal-400/40 bg-[#122633]/80 px-4 text-xs font-extrabold text-teal-100 transition-colors hover:border-teal-300/70"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Gem className="h-4 w-4 text-teal-300" aria-hidden="true" />
-                  <span className="font-mono-num tabular-nums">
-                    {Math.max(0, Math.floor(Number(currentUser.gems) || 0)).toLocaleString('en-US')} جوهرة
-                  </span>
-                </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-black text-teal-300">
-                  شحن
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-              </button>
-            )}
-            {currentUser.isAgent && onOpenAgentPortal && (
-              <button
-                type="button"
-                onClick={onOpenAgentPortal}
-                data-testid="profile-open-agent-portal-btn"
-                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-4 text-xs font-extrabold text-emerald-200 transition-colors hover:bg-emerald-500/25"
-              >
-                <ShieldCheck className="h-4 w-4 text-emerald-300" aria-hidden="true" />
-                <span>بوابة الوكيل المعتمد</span>
-              </button>
-            )}
+        {/* Agent Portal Shortcut */}
+        {currentUser.isAgent && onOpenAgentPortal && (
+          <div className="relative z-10 mt-3">
+            <button
+              type="button"
+              onClick={onOpenAgentPortal}
+              data-testid="profile-open-agent-portal-btn"
+              className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-4 text-xs font-extrabold text-emerald-200 transition-colors hover:bg-emerald-500/25"
+            >
+              <ShieldCheck className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+              <span>بوابة الوكيل المعتمد</span>
+            </button>
           </div>
         )}
 
@@ -1141,6 +1109,10 @@ export function ProfileView({
         <QuestsAchievementsView
           currentUser={currentUser}
           initialSnapshot={progressionSnapshot}
+          dailyClaimed={dailyClaimed}
+          onClaimDailyReward={onClaimDailyReward}
+          receivedGifts={receivedGifts}
+          receivedGiftsLoading={receivedGiftsLoading}
           onUserUpdated={onUserUpdated}
           onSnapshotUpdated={onProgressionUpdated}
           onNotify={onNotify}
@@ -1172,18 +1144,6 @@ export function ProfileView({
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setProfileTab('quests')}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-amber-300/50 bg-amber-500/15 px-3 text-[11px] font-black text-amber-200 hover:bg-amber-500/25"
-                  >
-                    <span>المهام والإنجازات</span>
-                    {(progressionSnapshot?.unclaimedTotalCount ?? 0) > 0 && (
-                      <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white">
-                        {progressionSnapshot?.unclaimedTotalCount}
-                      </span>
-                    )}
-                  </button>
                 </div>
                 <div className="mt-3 space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-extrabold">
@@ -1213,13 +1173,13 @@ export function ProfileView({
             );
           })()}
 
-          {/* Card: غرفتي الدائمة */}
+          {/* Card: غرفتي */}
           <section
             data-testid="profile-my-rooms"
             className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]"
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-black text-white">غرفتي الدائمة</h2>
+              <h2 className="font-display text-base font-black text-white">غرفتي</h2>
               {primaryRoom?.status === 'live' ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/75 bg-rose-600/25 px-3 py-0.5 text-[11px] font-extrabold text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.3)]">
                   <span>مباشر</span>
@@ -1271,7 +1231,7 @@ export function ProfileView({
                         className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe797] via-[#e8b443] to-[#be8116] px-5 text-xs font-black text-[#281202] shadow-[0_6px_16px_rgba(234,179,62,0.38)] transition-transform active:scale-95"
                       >
                         <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>دخول</span>
+                        <span>زيارة الغرفة</span>
                       </button>
                     ) : (
                       <button
@@ -1282,82 +1242,6 @@ export function ProfileView({
                         <span>إعادة فتح</span>
                       </button>
                     )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Card: المكافأة اليومية */}
-          <section className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
-                  <Sparkles className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                  <span>المكافأة اليومية</span>
-                </h2>
-                <p className="mt-1 text-xs text-purple-200/80">
-                  {dailyClaimed
-                    ? 'تمت إضافة 300 ذهب إلى رصيدك اليوم'
-                    : 'احصل على 300 ذهب مجانية'}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={dailyClaimed}
-                onClick={onClaimDailyReward}
-                className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-5 text-xs font-black transition-transform active:scale-95 ${
-                  dailyClaimed
-                    ? 'cursor-default border border-emerald-400/35 bg-emerald-500/20 text-emerald-200'
-                    : 'border border-[#fff1bc]/85 bg-gradient-to-b from-[#ffe797] via-[#e8b443] to-[#be8116] text-[#281202] shadow-[0_6px_16px_rgba(234,179,62,0.38)]'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{dailyClaimed ? 'تم الاستلام' : 'استلام'}</span>
-              </button>
-            </div>
-          </section>
-
-          {/* Card: الهدايا التي استلمتها */}
-          <section
-            data-testid="profile-received-gifts"
-            className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
-                <Gift className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                <span>الهدايا المستلمة</span>
-              </h2>
-              <span className="font-mono-num text-[11px] font-bold text-amber-200/85">
-                {receivedGiftsLoading ? '...' : `${receivedGifts.length} نوع`}
-              </span>
-            </div>
-            {receivedGifts.length === 0 ? (
-              <p className="mt-3 py-4 text-center text-xs text-purple-200/70">
-                {receivedGiftsLoading ? 'جاري تحميل الهدايا...' : 'لم تستلم هدايا بعد.'}
-              </p>
-            ) : (
-              <div className="mt-3 grid grid-cols-4 gap-2">
-                {receivedGifts.map((g) => (
-                  <div
-                    key={g.giftId}
-                    className="flex flex-col items-center rounded-2xl border border-[#d8ab52]/30 bg-[linear-gradient(180deg,rgba(65,30,115,0.65)_0%,rgba(30,12,60,0.88)_100%)] px-1.5 py-2.5 text-center"
-                  >
-                    <div className="flex h-11 w-full items-center justify-center overflow-hidden">
-                      <GiftSvg
-                        giftId={g.giftId}
-                        imageUrl={g.imageUrl}
-                        alt={g.giftName}
-                        fillMode={g.imageUrl ? 'cover' : 'contain'}
-                        className={g.imageUrl ? 'h-11 w-11 rounded-xl' : 'h-10 w-10'}
-                      />
-                    </div>
-                    <span className="mt-1 w-full truncate text-[10px] font-bold text-white">
-                      {g.giftName}
-                    </span>
-                    <span className="font-mono-num mt-0.5 text-[11px] font-black text-amber-300">
-                      ×{g.count.toLocaleString('en-US')}
-                    </span>
                   </div>
                 ))}
               </div>

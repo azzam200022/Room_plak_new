@@ -64,6 +64,7 @@ export interface UserProfile {
   tempAvatarFrameId?: string;
   tempAvatarFrameExpiresAt?: number;
   equippedVerifyBadge?: string;
+  equippedTitles?: string[];
   equippedChatFrame?: string;
   equippedChatWallpaper?: string;
   equippedEntryBanner?: string;
@@ -512,6 +513,7 @@ export interface PublicUserProfile {
   vipTier?: 'none' | 'silver' | 'gold' | 'royal';
   equippedAvatarFrame?: string;
   equippedVerifyBadge?: string;
+  equippedTitles?: string[];
   equippedChatFrame?: string;
   isOnline?: boolean;
   isPrimaryOwner?: boolean;
@@ -1021,12 +1023,16 @@ export interface AchievementStatus {
   rewardXp: number;
   rewardCurrency?: CurrencyType;
   maxReached?: boolean;
+  unlocked?: boolean;
   completed: boolean;
   claimed: boolean;
 }
 
 export interface ProgressionSnapshot {
   dailyDate: string;
+  nextResetAt?: number;
+  dailyGiftCoins?: number;
+  dailyGiftClaimed?: boolean;
   level: number;
   xp: number;
   currentLevelMinXp: number;
@@ -1037,6 +1043,8 @@ export interface ProgressionSnapshot {
   rankColor: string;
   dailyTasks: DailyTaskStatus[];
   achievements: AchievementStatus[];
+  unlockedTitles?: Array<{ id: string; label: string; tier: AchievementStatus['tier'] }>;
+  equippedTitles?: string[];
   unclaimedDailyCount: number;
   unclaimedAchievementsCount: number;
   unclaimedTotalCount: number;

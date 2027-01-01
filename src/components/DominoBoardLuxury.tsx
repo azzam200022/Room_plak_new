@@ -866,6 +866,132 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
     return Math.max(0.36, Math.min(1.24, Math.min(scaleX, scaleY)));
   }, [chain.length, layout.width, layout.height, stageSize.width, stageSize.height]);
 
+  // Visible flying domino tiles drawn from boneyard to player hand or opponent rack
+  type FlyingDominoTile = {
+    id: string;
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+    rotate: number;
+    isSelf: boolean;
+    launched: boolean;
+  };
+  const [flyingTiles, setFlyingTiles] = useState<FlyingDominoTile[]>([]);
+  const prevBoneyardRef = useRef<number>(boneyardCount);
+  const prevHandIdsRef = useRef<string[]>(hand.map((t) => t.id));
+  const prevPlayerCountsRef = useRef<Record<string, number>>({});
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const handRackRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const prevBone = prevBoneyardRef.current;
+    const prevIds = prevHandIdsRef.current;
+    const prevCounts = prevPlayerCountsRef.current;
+    const nextIds = hand.map((t) => t.id);
+    const nextCounts: Record<string, number> = {};
+    for (const p of players) {
+      nextCounts[p.player.uid] = p.tilesLeft;
+    }
+
+    const drewFromBoneyard = boneyardCount < prevBone;
+    if (drewFromBoneyard) {
+      const rootRect = rootRef.current?.getBoundingClientRect();
+      const boneyardEl = rootRef.current?.querySelector('[data-testid="domino-boneyard-counter"]');
+      const boneyardRect = boneyardEl?.getBoundingClientRect();
+      const startX = boneyardRect && rootRect
+        ? boneyardRect.left - rootRect.left + boneyardRect.width / 2
+        : (rootRect?.width ?? 360) * 0.14;
+      const startY = boneyardRect && rootRect
+        ? boneyardRect.top - rootRect.top + boneyardRect.height / 2
+        : 92;
+
+      const addedToSelf = nextIds.filter((id) => !prevIds.includes(id));
+      const newFlights: FlyingDominoTile[] = [];
+
+      const selfSeat = players.find((p) => p.isSelf);
+      if (addedToSelf.length > 0 && handRackRef.current && rootRect) {
+        const handRect = handRackRef.current.getBoundingClientRect();
+        const endX = handRect.left - rootRect.left + handRect.width / 2;
+        const endY = handRect.top - rootRect.top + handRect.height / 2;
+        addedToSelf.slice(0, 4).forEach((tid, idx) => {
+          newFlights.push({
+            id: `fly_self_${tid}_${Date.now()}_${idx}`,
+            startX,
+            startY,
+            endX: endX + (idx - (addedToSelf.length - 1) / 2) * 18,
+            endY,
+            rotate: idx % 2 === 0 ? -8 : 8,
+            isSelf: true,
+            launched: false,
+          });
+        });
+      } else {
+        // Check opponents whose tile count increased
+        const localIsOneVsOne = players.length === 2;
+        const localSelf = selfSeat ?? players[0] ?? null;
+        const opps = players.filter((p) => p !== localSelf);
+        const oppMap: Array<{ p: (typeof players)[number] | null; selector: string }> = localIsOneVsOne
+          ? [{ p: opps[0] ?? null, selector: '[data-testid="domino-seat-top-right"]' }]
+          : [
+              { p: opps.length === 3 ? opps[1] : opps[0] ?? null, selector: '[data-testid="domino-seat-top"]' },
+              { p: opps.length === 3 ? opps[0] : opps[1] ?? null, selector: '[data-testid="domino-seat-right"]' },
+              { p: opps.length === 3 ? opps[2] : opps[2] ?? null, selector: '[data-testid="domino-seat-left"]' },
+            ];
+        for (const entry of oppMap) {
+          if (!entry.p || entry.p.isSelf) continue;
+          const prevC = prevCounts[entry.p.player.uid] ?? entry.p.tilesLeft;
+          const delta = entry.p.tilesLeft - prevC;
+          if (delta > 0 && rootRect) {
+            const seatEl = rootRef.current?.querySelector(entry.selector);
+            const seatRect = seatEl?.getBoundingClientRect();
+            const endX = seatRect ? seatRect.left - rootRect.left + seatRect.width / 2 : rootRect.width / 2;
+            const endY = seatRect ? seatRect.top - rootRect.top + seatRect.height / 2 : 120;
+            const burst = Math.min(3, delta);
+            for (let i = 0; i < burst; i++) {
+              newFlights.push({
+                id: `fly_opp_${entry.p.player.uid}_${Date.now()}_${i}`,
+                startX,
+                startY,
+                endX,
+                endY,
+                rotate: i % 2 === 0 ? 12 : -12,
+                isSelf: false,
+                launched: false,
+              });
+            }
+          }
+        }
+      }
+
+      if (newFlights.length > 0) {
+        setFlyingTiles((prev) => [...prev.slice(-6), ...newFlights]);
+        const ids = new Set(newFlights.map((f) => f.id));
+        const raf = window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            setFlyingTiles((prev) =>
+              prev.map((f) => (ids.has(f.id) ? { ...f, launched: true } : f))
+            );
+          });
+        });
+        const cleanup = window.setTimeout(() => {
+          setFlyingTiles((prev) => prev.filter((f) => !ids.has(f.id)));
+        }, 760);
+        prevBoneyardRef.current = boneyardCount;
+        prevHandIdsRef.current = nextIds;
+        prevPlayerCountsRef.current = nextCounts;
+        return () => {
+          window.cancelAnimationFrame(raf);
+          window.clearTimeout(cleanup);
+        };
+      }
+    }
+
+    prevBoneyardRef.current = boneyardCount;
+    prevHandIdsRef.current = nextIds;
+    prevPlayerCountsRef.current = nextCounts;
+  }, [boneyardCount, hand, players]);
+
   // Flipped (face-down) Domino tile racks showing each opponent's equipped Store tile-back skin (no pips visible)
   const renderFaceDownRack = (
     count: number,
@@ -1096,6 +1222,7 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
 
   return (
     <div
+      ref={rootRef}
       dir="rtl"
       data-testid="domino-luxury-arena"
       onClick={() => {
@@ -1657,6 +1784,8 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
 
         {/* حامل القطع الذهبي العائم مباشرة فوق طاولة اللعب (بمساحة علوية كافية لمنع قص القطعة المحددة) */}
         <div
+          ref={handRackRef}
+          data-testid="domino-my-hand-rack"
           onClick={(e) => e.stopPropagation()}
           className="pointer-events-auto rounded-2xl border border-[#dfb449]/60 bg-[#1e0e3d]/62 px-2 pb-1.5 pt-1.5 backdrop-blur-[4px] shadow-[inset_0_1px_8px_rgba(255,230,150,0.2),0_10px_24px_rgba(0,0,0,0.48)]"
         >
@@ -1818,6 +1947,34 @@ export const DominoBoardLuxury: React.FC<DominoBoardLuxuryProps> = ({
               </span>
             </button>
           </div>
+        </div>
+      )}
+
+      {/* طبقة قطع الدومينو الطائرة عند السحب من الساحة إلى يد اللاعب أو الخصم */}
+      {flyingTiles.length > 0 && (
+        <div
+          aria-hidden="true"
+          data-testid="domino-flying-tiles-layer"
+          className="pointer-events-none fixed inset-0 z-[75] overflow-hidden"
+        >
+          {flyingTiles.map((ft) => (
+            <div
+              key={ft.id}
+              style={{
+                left: 0,
+                top: 0,
+                transform: ft.launched
+                  ? `translate3d(${ft.endX - 18}px, ${ft.endY - 30}px, 0) scale(${ft.isSelf ? 1.05 : 0.72}) rotate(${ft.rotate}deg)`
+                  : `translate3d(${ft.startX - 14}px, ${ft.startY - 22}px, 0) scale(0.75) rotate(0deg)`,
+                opacity: ft.launched ? 0.92 : 1,
+                transition: 'transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 620ms ease-out',
+              }}
+              className="absolute flex h-[54px] w-[32px] flex-col items-center justify-center rounded-[7px] border-2 border-[#ffe28a] bg-[linear-gradient(155deg,#fffdf8_0%,#f2e5cb_68%,#dac49c_100%)] shadow-[0_0_24px_rgba(251,191,36,0.75),0_10px_22px_rgba(0,0,0,0.65)]"
+            >
+              <span className="h-[1.5px] w-[72%] bg-[#8f7443]/75" />
+              <span className="absolute h-[5px] w-[5px] rotate-45 bg-[#d99b1e]" />
+            </div>
+          ))}
         </div>
       )}
     </div>

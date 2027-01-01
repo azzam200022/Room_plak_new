@@ -202,6 +202,8 @@ function clearBotTimer(gameId: string): void {
   }
 }
 
+const getBotThinkDelayMs = (): number => 2000 + Math.floor(Math.random() * 2001);
+
 function scheduleBotTurnIfNeeded(gameId: string): void {
   clearBotTimer(gameId);
   const raw = sawtnaStore.getRawGame(gameId);
@@ -212,8 +214,9 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
   if (raw.gameType === 'snakes_ladders') {
     const st = raw.state as { turnDeadlineAt?: number };
     const now = Date.now();
+    const isBotTurn = isPracticeBotUid(raw.currentTurnUid);
     const deadline = st.turnDeadlineAt ?? (now + SNAKES_TURN_TIMEOUT_MS);
-    const waitMs = Math.max(250, deadline - now);
+    const waitMs = isBotTurn ? getBotThinkDelayMs() : Math.max(250, deadline - now);
     const scheduledUpdatedAt = raw.updatedAt;
     const scheduledTurnUid = raw.currentTurnUid;
 
@@ -429,7 +432,7 @@ function scheduleBotTurnIfNeeded(gameId: string): void {
         emitRoomState(res.game.roomId);
       }
     }
-  }, isAutoHuman ? 850 : 750);
+  }, isAutoHuman ? 1400 : getBotThinkDelayMs());
   botTimersByGameId.set(gameId, timer);
 }
 
@@ -877,14 +880,16 @@ async function streamRequestBodyToTempFile(
 async function ensureBrowserCompatibleGiftVideo(
   destPath: string,
   ext: string,
-  allowRenameToMp4: boolean
-): Promise<{ finalPath: string; finalFilename: string }> {
+  allowRenameToMp4: boolean,
+  options?: { forceEnhance?: boolean }
+): Promise<{ finalPath: string; finalFilename: string; optimized?: boolean; bytesBefore?: number; bytesAfter?: number }> {
   const originalFilename = path.basename(destPath);
   if (ext !== 'mp4' && ext !== 'mov' && ext !== 'webm') {
     return { finalPath: destPath, finalFilename: originalFilename };
   }
-  if (String(process.env.SKIP_VIDEO_TRANSCODE || '').toLowerCase() === 'true') {
-    return { finalPath: destPath, finalFilename: originalFilename };
+  const bytesBefore = fs.existsSync(destPath) ? fs.statSync(destPath).size : 0;
+  if (String(process.env.SKIP_VIDEO_TRANSCODE || '').toLowerCase() === 'true' && !options?.forceEnhance) {
+    return { finalPath: destPath, finalFilename: originalFilename, optimized: false, bytesBefore, bytesAfter: bytesBefore };
   }
   return await runTranscodeSerial(async () => {
     const tmpOutPath = `${destPath}.tmp_${randomUUID().slice(0, 8)}.mp4`;
@@ -904,35 +909,34 @@ async function ensureBrowserCompatibleGiftVideo(
         ],
         { timeout: 10000 }
       );
-    const parsed = JSON.parse(stdout || '{}') as {
-      streams?: Array<{
-        codec_name?: string;
-        profile?: string;
-        pix_fmt?: string;
-        width?: number;
-        height?: number;
-        bit_rate?: string;
-        avg_frame_rate?: string;
-      }>;
-      format?: {
-        bit_rate?: string;
+      const parsed = JSON.parse(stdout || '{}') as {
+        streams?: Array<{
+          codec_name?: string;
+          profile?: string;
+          pix_fmt?: string;
+          width?: number;
+          height?: number;
+          bit_rate?: string;
+          avg_frame_rate?: string;
+        }>;
+        format?: {
+          bit_rate?: string;
+        };
       };
-    };
-    const stream = parsed.streams?.[0];
-    if (!stream) {
-      return { finalPath: destPath, finalFilename: originalFilename };
-    }
-    const width = Number(stream.width || 0);
-    const height = Number(stream.height || 0);
-    // H.264 + yuv420p MP4 plays natively on Chrome, Android, Safari & iOS:
-    // skip slow full libx264 re-encoding so uploads on free/low-CPU containers never hang.
-    const needsFullTranscode =
-      ext === 'mov' ||
-      ext === 'webm' ||
-      stream.codec_name !== 'h264' ||
-      stream.pix_fmt !== 'yuv420p' ||
-      width % 2 !== 0 ||
-      height % 2 !== 0;
+      const stream = parsed.streams?.[0];
+      if (!stream) {
+        return { finalPath: destPath, finalFilename: originalFilename, optimized: false, bytesBefore, bytesAfter: bytesBefore };
+      }
+      const width = Number(stream.width || 0);
+      const height = Number(stream.height || 0);
+      const needsFullTranscode =
+        Boolean(options?.forceEnhance) ||
+        ext === 'mov' ||
+        ext === 'webm' ||
+        stream.codec_name !== 'h264' ||
+        stream.pix_fmt !== 'yuv420p' ||
+        width % 2 !== 0 ||
+        height % 2 !== 0;
 
       const targetFilename =
         allowRenameToMp4 && (ext === 'mov' || ext === 'webm')
@@ -940,7 +944,9 @@ async function ensureBrowserCompatibleGiftVideo(
           : originalFilename;
       const targetPath = path.resolve(path.dirname(destPath), targetFilename);
 
-      // Use low-memory single-threaded settings so ffmpeg stays safe on 512MB Render containers
+      // High-efficiency crisp H.264 settings safe on low-memory containers:
+      // keeps up to 1080p with Lanczos scaling, gentle denoise + micro-sharpen,
+      // High@4.1, CRF 22, keyframe every ~2.5s (g=60) for higher clarity at smaller size.
       const args = needsFullTranscode
         ? [
             '-y',
@@ -949,57 +955,71 @@ async function ensureBrowserCompatibleGiftVideo(
             '-i',
             destPath,
             '-vf',
-            "scale='if(gte(iw,ih),min(720,iw),-2)':'if(gte(iw,ih),-2,min(720,ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24",
+            "scale='if(gte(iw,ih),min(1080,iw),-2)':'if(gte(iw,ih),-2,min(1080,ih))':flags=lanczos,scale=trunc(iw/2)*2:trunc(ih/2)*2,hqdn3d=0.5:0.5:1.0:1.0,unsharp=3:3:0.35:3:3:0.0,eq=contrast=1.02:saturation=1.03",
             '-c:v',
             'libx264',
             '-profile:v',
-            'main',
+            'high',
             '-level',
-            '3.1',
+            '4.1',
             '-preset',
-            'ultrafast',
+            'faster',
+            '-tune',
+            'film',
             '-x264-params',
-            'rc-lookahead=10:sync-lookahead=0:threads=1',
+            'rc-lookahead=15:sync-lookahead=0:threads=1',
             '-crf',
-            '27',
+            '22',
             '-maxrate',
-            '950k',
+            '1800k',
             '-bufsize',
-            '1900k',
+            '3600k',
             '-max_muxing_queue_size',
             '256',
             '-g',
-            '24',
+            '60',
             '-keyint_min',
-            '12',
-            '-sc_threshold',
-            '0',
+            '24',
+            '-bf',
+            '3',
             '-pix_fmt',
             'yuv420p',
             '-c:a',
             'aac',
             '-b:a',
-            '80k',
+            '96k',
             '-movflags',
             '+faststart',
             tmpOutPath,
           ]
         : ['-y', '-i', destPath, '-c', 'copy', '-movflags', '+faststart', tmpOutPath];
 
-      await execFileAsync('ffmpeg', args, { timeout: 45000 });
+      await execFileAsync('ffmpeg', args, { timeout: 90000 });
       if (fs.existsSync(tmpOutPath) && fs.statSync(tmpOutPath).size > 0) {
+        const bytesAfter = fs.statSync(tmpOutPath).size;
+        // When force-enhancing an already browser-compatible file, only keep it if it stays <= original size
+        if (options?.forceEnhance && targetPath === destPath && bytesBefore > 0 && bytesAfter > bytesBefore) {
+          safeUnlink(tmpOutPath);
+          return { finalPath: destPath, finalFilename: originalFilename, optimized: false, bytesBefore, bytesAfter: bytesBefore };
+        }
         fs.renameSync(tmpOutPath, targetPath);
         if (targetPath !== destPath) {
           safeUnlink(destPath);
         }
-        return { finalPath: targetPath, finalFilename: targetFilename };
+        return {
+          finalPath: targetPath,
+          finalFilename: targetFilename,
+          optimized: needsFullTranscode,
+          bytesBefore,
+          bytesAfter,
+        };
       }
     } catch (err) {
       console.warn('[video-compat] skipped transcode for', originalFilename, err);
     } finally {
       safeUnlink(tmpOutPath);
     }
-    return { finalPath: destPath, finalFilename: originalFilename };
+    return { finalPath: destPath, finalFilename: originalFilename, optimized: false, bytesBefore, bytesAfter: bytesBefore };
   });
 }
 
@@ -3827,6 +3847,88 @@ async function startServer(): Promise<void> {
     }
   );
 
+  app.post(
+    '/api/admin/optimize-gift-videos',
+    requireVerifiedAdmin,
+    async (req: Request, res: Response) => {
+      try {
+        const actorUid = getUidFromReq(req);
+        const gifts = sawtnaStore.getAdminDashboard(actorUid)?.giftCatalog ?? [];
+        const uniqueUrls: string[] = Array.from(
+          new Set(
+            gifts
+              .map((g) => (typeof g.videoUrl === 'string' ? g.videoUrl.trim() : ''))
+              .filter((u) => u.startsWith('/uploads/gifts/') && /\.(mp4|mov|webm)$/i.test(u))
+          )
+        );
+
+        let optimized = 0;
+        let skipped = 0;
+        let bytesBeforeTotal = 0;
+        let bytesAfterTotal = 0;
+
+        for (const urlPath of uniqueUrls) {
+          const filename = urlPath.slice('/uploads/gifts/'.length);
+          if (!filename || filename.includes('..') || filename.includes('/')) {
+            skipped += 1;
+            continue;
+          }
+          const ext = path.extname(filename).slice(1).toLowerCase();
+          const localPath = path.resolve(giftUploadsDir, filename);
+          if (!localPath.startsWith(giftUploadsDir + path.sep)) {
+            skipped += 1;
+            continue;
+          }
+
+          let hasSource = fs.existsSync(localPath);
+          if (!hasSource && isMongoConnected()) {
+            const meta = await findMediaMetaFromMongo(urlPath);
+            if (meta) {
+              const dlStream = openMediaDownloadStream(meta.fileId);
+              if (dlStream) {
+                await new Promise<void>((resolve, reject) => {
+                  const ws = fs.createWriteStream(localPath);
+                  dlStream.on('error', reject).pipe(ws).on('finish', () => resolve()).on('error', reject);
+                });
+                hasSource = fs.existsSync(localPath);
+              }
+            }
+          }
+
+          if (!hasSource) {
+            skipped += 1;
+            continue;
+          }
+
+          const result = await ensureBrowserCompatibleGiftVideo(localPath, ext, false, { forceEnhance: true });
+          const before = result.bytesBefore ?? 0;
+          const after = result.bytesAfter ?? before;
+          bytesBeforeTotal += before;
+          bytesAfterTotal += after;
+
+          if (result.optimized) {
+            optimized += 1;
+            await saveMediaToMongo(urlPath, result.finalPath, 'video/mp4').catch(() => {});
+          } else {
+            skipped += 1;
+          }
+        }
+
+        res.json({
+          ok: true,
+          total: uniqueUrls.length,
+          optimized,
+          skipped,
+          bytesBefore: bytesBeforeTotal,
+          bytesAfter: bytesAfterTotal,
+        });
+      } catch (err) {
+        console.error('[media] optimize-gift-videos failed:', err);
+        res.status(500).json({ ok: false, error: 'تعذر تحسين جودة فيديوهات الهدايا حالياً.' });
+      }
+    }
+  );
+
   const ALLOWED_IMAGE_UPLOAD_MIME: Record<string, { ext: string; maxBytes: number }> = {
     'image/png': { ext: 'png', maxBytes: 5 * 1024 * 1024 },
     'image/jpeg': { ext: 'jpg', maxBytes: 5 * 1024 * 1024 },
@@ -4467,6 +4569,21 @@ async function startServer(): Promise<void> {
       rewardCoins: result.rewardCoins,
       rewardXp: result.rewardXp,
     });
+  });
+
+  app.post('/api/progress/titles', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const rawTitles = (req.body as { equippedTitles?: unknown } | undefined)?.equippedTitles;
+    const titleIds = Array.isArray(rawTitles)
+      ? rawTitles.filter((t): t is string => typeof t === 'string')
+      : [];
+    const result = sawtnaStore.setEquippedTitles(uid, titleIds);
+    if (!result.ok || !result.user || !result.snapshot) {
+      res.status(400).json({ ok: false, error: result.error || 'تعذر حفظ الألقاب.' });
+      return;
+    }
+    sendToUid(uid, { type: 'user:updated', user: result.user });
+    res.json({ ok: true, user: result.user, snapshot: result.snapshot });
   });
 
   /* ==================== PERSISTENT STORAGE HYDRATION ROUTES ==================== */

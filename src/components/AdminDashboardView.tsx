@@ -29,6 +29,7 @@ import {
   executeAdminActionApi,
   fetchAdminDashboardApi,
   fetchAdminSecurityStatusApi,
+  optimizeAdminGiftVideosApi,
   setupAdminPinApi,
   uploadAdminMediaApi,
   verifyAdminPinApi,
@@ -170,6 +171,7 @@ export function AdminDashboardView({
   const [newGiftEnabled, setNewGiftEnabled] = useState(true);
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [optimizingVideos, setOptimizingVideos] = useState(false);
 
   const [reportFilter, setReportFilter] = useState<ReportFilter>('open');
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
@@ -1420,6 +1422,42 @@ export function AdminDashboardView({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            disabled={optimizingVideos}
+            data-testid="admin-optimize-gift-videos-btn"
+            onClick={() => {
+              void (async () => {
+                setOptimizingVideos(true);
+                setError('');
+                setNotice('');
+                try {
+                  const res = await optimizeAdminGiftVideosApi(currentUser.uid, adminToken);
+                  const savedKb = Math.max(0, Math.round((res.bytesBefore - res.bytesAfter) / 1024));
+                  setNotice(
+                    res.total === 0
+                      ? 'لا توجد فيديوهات هدايا مرفوعة محلياً للتحسين.'
+                      : res.optimized > 0
+                        ? `تم تحسين ${res.optimized} من أصل ${res.total} فيديو مع توفير ${savedKb.toLocaleString('en-US')} كيلوبايت.`
+                        : `الفيديوهات (${res.total}) محسّنة بالفعل بأفضل جودة وحجم.`
+                  );
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'تعذر تحسين الفيديوهات.');
+                } finally {
+                  setOptimizingVideos(false);
+                }
+              })();
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300/35 bg-gradient-to-l from-amber-500/20 via-violet-600/20 to-amber-500/20 px-3 py-2 text-[11px] font-bold text-amber-200 transition-colors hover:border-amber-300/60 disabled:opacity-55"
+          >
+            <Sparkles className={`h-3.5 w-3.5 ${optimizingVideos ? 'animate-spin' : ''}`} />
+            <span>
+              {optimizingVideos
+                ? 'جارٍ تحسين جودة فيديوهات الهدايا...'
+                : 'تحسين جودة فيديوهات الهدايا (بنفس الحجم أو أقل)'}
+            </span>
+          </button>
 
           {filteredGifts.map((g: GiftItem) => {
             const isEditingGift = editingGiftId === g.id;

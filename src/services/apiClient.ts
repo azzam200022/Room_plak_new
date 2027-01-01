@@ -838,6 +838,46 @@ export async function uploadAdminMediaApi(
   });
 }
 
+export async function optimizeAdminGiftVideosApi(
+  uid: string,
+  adminToken: string
+): Promise<{
+  ok: true;
+  total: number;
+  optimized: number;
+  skipped: number;
+  bytesBefore: number;
+  bytesAfter: number;
+}> {
+  const res = await fetch('/api/admin/optimize-gift-videos', {
+    method: 'POST',
+    headers: {
+      'x-sawtna-uid': uid,
+      'x-admin-token': adminToken,
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    total?: number;
+    optimized?: number;
+    skipped?: number;
+    bytesBefore?: number;
+    bytesAfter?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'تعذر تحسين جودة فيديوهات الهدايا.');
+  }
+  return {
+    ok: true,
+    total: Number(data.total ?? 0),
+    optimized: Number(data.optimized ?? 0),
+    skipped: Number(data.skipped ?? 0),
+    bytesBefore: Number(data.bytesBefore ?? 0),
+    bytesAfter: Number(data.bytesAfter ?? 0),
+  };
+}
+
 export async function uploadUserImageApi(
   uid: string,
   file: File,
@@ -1412,6 +1452,20 @@ export function claimAchievementApi(
   return apiFetch('/api/progress/achievements/claim', uid, {
     method: 'POST',
     body: JSON.stringify({ achievementId }),
+  });
+}
+
+export function updateEquippedTitlesApi(
+  uid: string,
+  titleIds: string[]
+): Promise<{
+  ok: true;
+  user: UserProfile;
+  snapshot: import('../types').ProgressionSnapshot;
+}> {
+  return apiFetch('/api/progress/titles', uid, {
+    method: 'POST',
+    body: JSON.stringify({ titleIds: titleIds.slice(0, 3) }),
   });
 }
 

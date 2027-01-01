@@ -190,7 +190,7 @@ export function WalletView({
               }`}
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
-              <span>{dailyClaimed ? 'تم استلام المكافأة اليومية' : 'استلم 300 ذهب يومية مجاناً'}</span>
+              <span>{dailyClaimed ? 'تم استلام المكافأة اليومية' : 'استلم 150 ذهب يومية مجاناً'}</span>
             </button>
           </div>
         </div>
