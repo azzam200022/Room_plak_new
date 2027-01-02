@@ -59,10 +59,45 @@ interface Particle {
   life: number;
   maxLife: number;
   size: number;
-  kind: 'dust' | 'spark_sprite' | 'splash_sprite' | 'skid' | 'ripple' | 'speed_line' | 'foam_ring' | 'bubble';
+  kind:
+    | 'dust'
+    | 'spark_sprite'
+    | 'splash_sprite'
+    | 'skid'
+    | 'ripple'
+    | 'speed_line'
+    | 'foam_ring'
+    | 'bubble'
+    | 'shockwave'
+    | 'flash'
+    | 'motion_streak';
   angle: number;
   alpha: number;
 }
+
+interface FloatingCallout {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+const COLLISION_CALLOUTS = ['دفرة!', 'بوم!', 'كفو!', 'طاخ!'] as const;
+const SPLASH_CALLOUTS = ['غطس!', 'يا ساتر!', 'بلبلة!'] as const;
+
+const WATER_GLINT_SEEDS: ReadonlyArray<{ u: number; v: number; phase: number; speed: number; w: number }> = [
+  { u: 0.14, v: 0.16, phase: 0.2, speed: 1.7, w: 12 },
+  { u: 0.31, v: 0.28, phase: 1.4, speed: 1.9, w: 15 },
+  { u: 0.48, v: 0.12, phase: 2.3, speed: 2.1, w: 18 },
+  { u: 0.67, v: 0.22, phase: 3.1, speed: 1.6, w: 14 },
+  { u: 0.84, v: 0.32, phase: 0.8, speed: 2.0, w: 16 },
+  { u: 0.22, v: 0.68, phase: 2.6, speed: 1.5, w: 13 },
+  { u: 0.78, v: 0.72, phase: 1.9, speed: 1.8, w: 14 },
+  { u: 0.38, v: 0.86, phase: 4.1, speed: 1.4, w: 12 },
+  { u: 0.61, v: 0.89, phase: 5.0, speed: 1.6, w: 15 },
+];
 
 interface FallingStone {
   x: number;
@@ -227,15 +262,15 @@ function rotatePoint(x: number, y: number, rad: number): { x: number; y: number 
   return { x: x * c - y * s, y: x * s + y * c };
 }
 
-/** Draw sunlit Baghdad skyline, landmarks, distant arched bridge, river banks, palms & animated Tigris water using the user's supplied sprites */
-function drawBaghdadTigrisBackdrop(
+/** Pre-render static sky, sun halo, Baghdad skylines, landmarks, and base Tigris river gradient onto an offscreen canvas */
+function renderStaticBackdropBack(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  tSec: number,
   imgs: Partial<Record<keyof typeof ASSET_URLS, HTMLImageElement>>
 ) {
   const horizonY = Math.max(108, h * 0.185);
+  ctx.clearRect(0, 0, w, h);
 
   // 1. Warm sunlit daytime sky
   const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 12);
@@ -300,46 +335,17 @@ function drawBaghdadTigrisBackdrop(
   riverGrad.addColorStop(1, '#287a9c');
   ctx.fillStyle = riverGrad;
   ctx.fillRect(0, horizonY, w, h - horizonY);
+}
 
-  // 4. Live animated water surface texture layer (user's water_tex.webp!)
-  const wTex = imgs.waterTex;
-  if (wTex) {
-    const tileW = Math.max(220, w * 0.54);
-    const tileH = tileW * (wTex.naturalHeight / Math.max(1, wTex.naturalWidth));
-    const scrollX = (tSec * 14) % tileW;
-    const scrollY = (tSec * 10) % tileH;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, horizonY, w, h - horizonY);
-    ctx.clip();
-    ctx.globalAlpha = 0.52;
-    for (let y = horizonY - tileH + scrollY; y < h + tileH; y += tileH - 2) {
-      for (let x = -tileW + scrollX; x < w + tileW; x += tileW - 2) {
-        ctx.drawImage(wTex, x, y, tileW, tileH);
-      }
-    }
-    ctx.restore();
-  }
-
-  // 5. Subtle flowing diagonal current parallax layer (user's water_flow.webp!)
-  const wFlow = imgs.waterFlow;
-  if (wFlow) {
-    const tileW = Math.max(260, w * 0.65);
-    const tileH = tileW * (wFlow.naturalHeight / Math.max(1, wFlow.naturalWidth));
-    const scrollY = (tSec * 22) % tileH;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, horizonY, w, h - horizonY);
-    ctx.clip();
-    ctx.globalAlpha = 0.22;
-    ctx.globalCompositeOperation = 'screen';
-    for (let y = horizonY - tileH + scrollY; y < h + tileH; y += tileH) {
-      for (let x = 0; x < w + tileW; x += tileW) {
-        ctx.drawImage(wFlow, x, y, tileW, tileH);
-      }
-    }
-    ctx.restore();
-  }
+/** Pre-render static horizon shimmer, distant arched bridge, river banks & bottom depth vignette */
+function renderStaticBackdropFront(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  imgs: Partial<Record<keyof typeof ASSET_URLS, HTMLImageElement>>
+) {
+  const horizonY = Math.max(108, h * 0.185);
+  ctx.clearRect(0, 0, w, h);
 
   // Warm sun shimmer vertical reflection down center of river
   const sunRefl = ctx.createRadialGradient(
@@ -355,7 +361,7 @@ function drawBaghdadTigrisBackdrop(
   ctx.fillStyle = sunRefl;
   ctx.fillRect(0, horizonY, w, h * 0.35);
 
-  // 6. Distant arched Baghdad stone bridge spanning the Tigris horizon (user's distant_bridge.webp!)
+  // Distant arched Baghdad stone bridge spanning the Tigris horizon
   const dBridge = imgs.distantBridge;
   if (dBridge) {
     const bw = Math.min(w * 0.86, 760);
@@ -365,7 +371,7 @@ function drawBaghdadTigrisBackdrop(
     ctx.drawImage(dBridge, bx, by, bw, bh);
   }
 
-  // 7. Illustrated river bank walls & palm trees framing left & right edges (user's bank_left/bank_right/palm sprites!)
+  // Illustrated river bank walls framing left & right edges
   const bankL = imgs.bankLeft;
   if (bankL) {
     const lw = Math.min(w * 0.38, 300);
@@ -378,6 +384,104 @@ function drawBaghdadTigrisBackdrop(
     const rh = rw * (bankR.naturalHeight / Math.max(1, bankR.naturalWidth));
     ctx.drawImage(bankR, w - rw + 8, horizonY - rh * 0.48, rw, rh);
   }
+
+  // Soft depth vignette on the very bottom of the Tigris water
+  const botGrad = ctx.createLinearGradient(0, h * 0.84, 0, h);
+  botGrad.addColorStop(0, 'rgba(20, 74, 98, 0)');
+  botGrad.addColorStop(1, 'rgba(18, 66, 88, 0.28)');
+  ctx.fillStyle = botGrad;
+  ctx.fillRect(0, h * 0.84, w, h * 0.16);
+}
+
+/** Fast per-frame backdrop blit using cached offscreen layers + lightweight scrolling water & swaying palms */
+function drawBaghdadTigrisBackdrop(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  tSec: number,
+  imgs: Partial<Record<keyof typeof ASSET_URLS, HTMLImageElement>>,
+  backCache: HTMLCanvasElement | null,
+  frontCache: HTMLCanvasElement | null
+) {
+  const horizonY = Math.max(108, h * 0.185);
+
+  if (backCache) {
+    ctx.drawImage(backCache, 0, 0, w, h);
+  }
+
+  // Live animated water surface texture layer (lightweight normal alpha — no expensive screen blend mode)
+  const wTex = imgs.waterTex;
+  const wFlow = imgs.waterFlow;
+  if (wTex || wFlow) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, horizonY, w, h - horizonY);
+    ctx.clip();
+
+    if (wTex) {
+      const tileW = Math.max(220, w * 0.54);
+      const tileH = tileW * (wTex.naturalHeight / Math.max(1, wTex.naturalWidth));
+      const scrollX = (tSec * 14) % tileW;
+      const scrollY = (tSec * 10) % tileH;
+      ctx.globalAlpha = 0.5;
+      for (let y = horizonY - tileH + scrollY; y < h + tileH; y += tileH - 2) {
+        for (let x = -tileW + scrollX; x < w + tileW; x += tileW - 2) {
+          ctx.drawImage(wTex, x, y, tileW, tileH);
+        }
+      }
+    }
+
+    if (wFlow) {
+      const tileW = Math.max(260, w * 0.65);
+      const tileH = tileW * (wFlow.naturalHeight / Math.max(1, wFlow.naturalWidth));
+      const scrollY = (tSec * 22) % tileH;
+      ctx.globalAlpha = 0.18;
+      for (let y = horizonY - tileH + scrollY; y < h + tileH; y += tileH) {
+        for (let x = 0; x < w + tileW; x += tileW) {
+          ctx.drawImage(wFlow, x, y, tileW, tileH);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  if (frontCache) {
+    ctx.drawImage(frontCache, 0, 0, w, h);
+  }
+
+  // Subtle drifting golden-white sky clouds above Baghdad skyline
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 252, 240, 0.56)';
+  for (let i = 0; i < 3; i++) {
+    const speed = 7 + i * 3.5;
+    const span = w + 180;
+    const cx = ((tSec * speed + i * (span / 3)) % span) - 90;
+    const cy = 26 + i * 18;
+    const s = 0.85 + (i % 2) * 0.28;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 34 * s, 11 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx - 22 * s, cy + 4 * s, 20 * s, 8 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 22 * s, cy + 4 * s, 22 * s, 9 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Animated sunlit shimmer glints across the Tigris water surface
+  ctx.save();
+  const riverH = h - horizonY;
+  for (const g of WATER_GLINT_SEEDS) {
+    const twinkle = Math.max(0, Math.sin(tSec * g.speed + g.phase));
+    if (twinkle < 0.25) continue;
+    const gx = g.u * w + Math.sin(tSec * 0.6 + g.phase) * 6;
+    const gy = horizonY + g.v * riverH;
+    const len = g.w * (0.55 + twinkle * 0.7);
+    ctx.globalAlpha = (twinkle - 0.25) * 0.68;
+    ctx.fillStyle = '#fff9df';
+    ctx.beginPath();
+    ctx.ellipse(gx, gy, len, 1.8 + twinkle * 1.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 
   // Gently swaying foreground edge palms
   const palmL = imgs.palmCluster;
@@ -401,13 +505,6 @@ function drawBaghdadTigrisBackdrop(
     ctx.drawImage(palmS, -pw * 0.6, -ph, pw, ph);
     ctx.restore();
   }
-
-  // Soft depth vignette on the very bottom of the Tigris water
-  const botGrad = ctx.createLinearGradient(0, h * 0.84, 0, h);
-  botGrad.addColorStop(0, 'rgba(20, 74, 98, 0)');
-  botGrad.addColorStop(1, 'rgba(18, 66, 88, 0.28)');
-  ctx.fillStyle = botGrad;
-  ctx.fillRect(0, h * 0.84, w, h * 0.16);
 }
 
 export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
@@ -428,13 +525,36 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
   const [tickNow, setTickNow] = useState(() => Date.now());
 
   const imagesRef = useRef<Partial<Record<keyof typeof ASSET_URLS, HTMLImageElement>>>({});
+  const bgVersionRef = useRef<number>(0);
+  const staticBackCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticFrontCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderEntitiesRef = useRef<Record<string, VisualEntity>>({});
+  const lastServerSnapRef = useRef<Record<string, { x: number; y: number; vx: number; vy: number; lastLaunchAt: number }>>({});
+  const localPredictedAtRef = useRef<number>(0);
+  const lastLocalCooldownAtRef = useRef<number>(0);
   const renderBridgeRadiusRef = useRef<number>(TUKTUK_CONSTANTS.INITIAL_BRIDGE_RADIUS);
   const particlesRef = useRef<Particle[]>([]);
+  const calloutsRef = useRef<FloatingCallout[]>([]);
   const fallingStonesRef = useRef<FallingStone[]>([]);
   const lastEventSeqRef = useRef<number>(0);
   const shakeRef = useRef<number>(0);
   const playedEndSoundRef = useRef<boolean>(false);
+
+  const pushCallout = (x: number, y: number, text: string, color: string) => {
+    const arr = calloutsRef.current;
+    arr.push({ x, y, text, color, life: 0, maxLife: 0.78 });
+    if (arr.length > 6) {
+      arr.splice(0, arr.length - 6);
+    }
+  };
+
+  const pushParticle = (pt: Particle) => {
+    const arr = particlesRef.current;
+    arr.push(pt);
+    if (arr.length > 110) {
+      arr.splice(0, arr.length - 110);
+    }
+  };
 
   const spawnCrumbleStone = (worldRadius: number, angle: number, burst = false) => {
     const shadePair = STONE_SHADES[Math.floor(Math.random() * STONE_SHADES.length)];
@@ -527,14 +647,26 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
     };
   }, [game.players, currentUid]);
 
-  // Load sprites once
+  // Load sprites once & invalidate offscreen backdrop cache when backdrop art finishes loading
   useEffect(() => {
+    const backdropKeys = new Set<keyof typeof ASSET_URLS>([
+      'skylineLeft',
+      'skylineRight',
+      'distantBridge',
+      'bankLeft',
+      'bankRight',
+      'landmarkDome',
+      'landmarkClock',
+    ]);
     (Object.entries(ASSET_URLS) as Array<[keyof typeof ASSET_URLS, string]>).forEach(([key, url]) => {
       const img = new Image();
       img.decoding = 'async';
       img.src = url;
       img.onload = () => {
         imagesRef.current[key] = img;
+        if (backdropKeys.has(key)) {
+          bgVersionRef.current += 1;
+        }
       };
     });
   }, []);
@@ -544,7 +676,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
   }, [muted]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setTickNow(Date.now()), 250);
+    const id = window.setInterval(() => setTickNow(Date.now()), 500);
     return () => window.clearInterval(id);
   }, []);
 
@@ -564,15 +696,19 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
     const events = st?.events;
     if (!events || events.length === 0) return;
     let maxSeq = lastEventSeqRef.current;
+    const nowWall = Date.now();
     for (const evt of events) {
       if (evt.seq <= lastEventSeqRef.current) continue;
       if (evt.seq > maxSeq) maxSeq = evt.seq;
       if (evt.type === 'launch') {
+        const isEchoedLocal =
+          evt.uid === currentUid && nowWall - localPredictedAtRef.current < 650;
+        if (isEchoedLocal) continue;
         tukTukSound.playLaunch(evt.intensity);
-        for (let i = 0; i < 7; i++) {
+        for (let i = 0; i < 6; i++) {
           const a = Math.random() * Math.PI * 2;
           const sp = 14 + Math.random() * 24;
-          particlesRef.current.push({
+          pushParticle({
             x: evt.x + (Math.random() - 0.5) * 6,
             y: evt.y + (Math.random() - 0.5) * 6,
             vx: Math.cos(a) * sp,
@@ -586,23 +722,55 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
           });
         }
       } else if (evt.type === 'collision') {
+        // Clear local launch prediction immediately on impact so bounce knockback responds cleanly
+        localPredictedAtRef.current = 0;
         tukTukSound.playCollision(evt.intensity);
-        shakeRef.current = Math.min(10, shakeRef.current + evt.intensity * 6.5);
-        particlesRef.current.push({
+        shakeRef.current = Math.min(11, shakeRef.current + evt.intensity * 7.2);
+        pushParticle({
           x: evt.x,
           y: evt.y,
           vx: 0,
           vy: 0,
           life: 0,
           maxLife: 0.34,
-          size: 32 + evt.intensity * 20,
+          size: 36 + evt.intensity * 24,
           kind: 'spark_sprite',
           angle: Math.random() * Math.PI * 2,
           alpha: 1,
         });
+        pushParticle({
+          x: evt.x,
+          y: evt.y,
+          vx: 0,
+          vy: 0,
+          life: 0,
+          maxLife: 0.36,
+          size: 20 + evt.intensity * 30,
+          kind: 'shockwave',
+          angle: 0,
+          alpha: 0.92,
+        });
+        pushParticle({
+          x: evt.x,
+          y: evt.y,
+          vx: 0,
+          vy: 0,
+          life: 0,
+          maxLife: 0.14,
+          size: 26 + evt.intensity * 22,
+          kind: 'flash',
+          angle: 0,
+          alpha: 0.9,
+        });
+        if (evt.intensity > 0.42) {
+          const phrase = COLLISION_CALLOUTS[Math.floor(Math.random() * COLLISION_CALLOUTS.length)];
+          pushCallout(evt.x, evt.y, phrase, '#FFE47A');
+        }
       } else if (evt.type === 'splash') {
         // Whoosh right as the Tuk-Tuk tips off the stone bridge; the deep plunge/splash plays right at river impact!
         tukTukSound.playFallWhoosh();
+        const phrase = SPLASH_CALLOUTS[Math.floor(Math.random() * SPLASH_CALLOUTS.length)];
+        pushCallout(evt.x, evt.y, phrase, '#8CE8FF');
       } else if (evt.type === 'shrink_warn') {
         tukTukSound.playShrinkWarning();
       } else if (evt.type === 'shrink') {
@@ -618,7 +786,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
           const theta = (s / stoneCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.14;
           spawnCrumbleStone(crumbleRadius, theta, true);
           if (s % 2 === 0) {
-            particlesRef.current.push({
+            pushParticle({
               x: Math.cos(theta) * (crumbleRadius - 1),
               y: Math.sin(theta) * (crumbleRadius - 1),
               vx: Math.cos(theta) * (8 + Math.random() * 14),
@@ -635,7 +803,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
       }
     }
     lastEventSeqRef.current = maxSeq;
-  }, [st?.eventSeq, st?.events]);
+  }, [st?.eventSeq, st?.events, currentUid]);
 
   // Main 60fps HTML5 Canvas render loop
   useEffect(() => {
@@ -649,15 +817,55 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
     let lastTime = performance.now();
     let width = 1;
     let height = 1;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    let cachedBgVersion = -1;
+
+    const rebuildBackdropCaches = () => {
+      if (!staticBackCanvasRef.current) {
+        staticBackCanvasRef.current = document.createElement('canvas');
+      }
+      if (!staticFrontCanvasRef.current) {
+        staticFrontCanvasRef.current = document.createElement('canvas');
+      }
+      const cw = Math.max(1, Math.round(width * dpr));
+      const ch = Math.max(1, Math.round(height * dpr));
+
+      const backC = staticBackCanvasRef.current;
+      backC.width = cw;
+      backC.height = ch;
+      const bCtx = backC.getContext('2d');
+      if (bCtx) {
+        bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bCtx.imageSmoothingEnabled = true;
+        bCtx.imageSmoothingQuality = 'high';
+        renderStaticBackdropBack(bCtx, width, height, imagesRef.current);
+      }
+
+      const frontC = staticFrontCanvasRef.current;
+      frontC.width = cw;
+      frontC.height = ch;
+      const fCtx = frontC.getContext('2d');
+      if (fCtx) {
+        fCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        fCtx.imageSmoothingEnabled = true;
+        fCtx.imageSmoothingQuality = 'high';
+        renderStaticBackdropFront(fCtx, width, height, imagesRef.current);
+      }
+
+      cachedBgVersion = bgVersionRef.current;
+    };
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 2.5);
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      rebuildBackdropCaches();
     };
 
     resize();
@@ -665,8 +873,13 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
     ro.observe(container);
 
     const draw = (nowPerf: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (nowPerf - lastTime) / 1000));
+      const dt = Math.min(0.033, Math.max(0.001, (nowPerf - lastTime) / 1000));
       lastTime = nowPerf;
+      const nowWall = Date.now();
+
+      if (cachedBgVersion !== bgVersionRef.current) {
+        rebuildBackdropCaches();
+      }
 
       const curGame = gameRef.current;
       const curState = curGame.state as unknown as TukTukShoveState;
@@ -716,10 +929,10 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
       const drawBridgeRy = drawBridgeRx * ISO_Y;
 
       // Continuously shed crumbling stones & dust around the receding rim while shrinking
-      if (isActivelyShrinking && Math.random() < 0.85) {
+      if (isActivelyShrinking && Math.random() < 0.72) {
         const theta = Math.random() * Math.PI * 2;
         spawnCrumbleStone(visualEdgeWorldR + 2, theta, false);
-        particlesRef.current.push({
+        pushParticle({
           x: Math.cos(theta) * visualEdgeWorldR,
           y: Math.sin(theta) * visualEdgeWorldR,
           vx: Math.cos(theta) * 10,
@@ -731,10 +944,10 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
           angle: theta,
           alpha: 0.58,
         });
-      } else if (isWarn && Math.random() < 0.35) {
+      } else if (isWarn && Math.random() < 0.28) {
         // Subtle cracking dust puffs & occasional loose pebble before shrink (no red circle!)
         const theta = Math.random() * Math.PI * 2;
-        particlesRef.current.push({
+        pushParticle({
           x: Math.cos(theta) * (visualEdgeWorldR - 1),
           y: Math.sin(theta) * (visualEdgeWorldR - 1),
           vx: Math.cos(theta) * 5,
@@ -764,7 +977,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
         if (!stn.splashed && stn.t >= stn.airSec) {
           stn.splashed = true;
           const impactY = stn.y + stn.dropPx / Math.max(0.5, bridgeRxScale * ISO_Y);
-          particlesRef.current.push({
+          pushParticle({
             x: stn.x,
             y: impactY,
             vx: 0,
@@ -776,7 +989,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
             angle: 0,
             alpha: 0.85,
           });
-          particlesRef.current.push({
+          pushParticle({
             x: stn.x,
             y: impactY,
             vx: 0,
@@ -788,8 +1001,8 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
             angle: 0,
             alpha: 0.72,
           });
-          if (Math.random() < 0.55) {
-            particlesRef.current.push({
+          if (Math.random() < 0.5) {
+            pushParticle({
               x: stn.x,
               y: impactY,
               vx: 0,
@@ -811,8 +1024,16 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
       ctx.save();
       ctx.translate(shakeX, shakeY);
 
-      // 1. Sunlit Baghdad-on-the-Tigris backdrop with user's buildings & live animated water sprites
-      drawBaghdadTigrisBackdrop(ctx, width, height, tSec, imagesRef.current);
+      // 1. Cached sunlit Baghdad-on-the-Tigris backdrop + lightweight live water scrolling
+      drawBaghdadTigrisBackdrop(
+        ctx,
+        width,
+        height,
+        tSec,
+        imagesRef.current,
+        staticBackCanvasRef.current,
+        staticFrontCanvasRef.current
+      );
 
       // Concentric ripple & foam halo around the bridge foundation
       const foamPulse = (Math.sin(tSec * 2.1) + 1) * 0.5;
@@ -969,20 +1190,45 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
           ctx.arc(wobbleX - br * 0.3, riseY - br * 0.3, br * 0.3, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
+        } else if (pt.kind === 'motion_streak') {
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(pt.angle);
+          ctx.globalAlpha = (1 - ratio) * pt.alpha;
+          ctx.strokeStyle = 'rgba(255, 250, 232, 0.85)';
+          ctx.lineWidth = Math.max(1.5, 3.2 * (1 - ratio));
+          ctx.lineCap = 'round';
+          const len = pt.size * (0.6 + ratio * 0.55);
+          ctx.beginPath();
+          ctx.moveTo(-len * 0.5, 0);
+          ctx.lineTo(len * 0.5, 0);
+          ctx.stroke();
+          ctx.restore();
         }
       }
 
-      // 5. Smoothly interpolate entity states & drive free-fall -> river plunge sequence
+      // 5. Smooth 60 FPS velocity dead-reckoning + snapshot reconciliation + free-fall plunge sequence
       const FALL_AIR_SEC = 0.54;
       const FALL_TOTAL_SEC = 1.48;
+      const dragFactor = Math.pow(TUKTUK_CONSTANTS.DRAG_PER_SEC, dt);
       const serverEntities = curState?.entities ?? {};
       const visMap = renderEntitiesRef.current;
+      const snapMap = lastServerSnapRef.current;
       for (const player of curGame.players) {
         const sEnt = serverEntities[player.uid];
         if (!sEnt) continue;
-        const rotVel = rotatePoint(sEnt.vx, sEnt.vy, rot);
         let vis = visMap[player.uid];
+        const prevSnap = snapMap[player.uid];
+        const hasFreshSnap =
+          !prevSnap ||
+          prevSnap.x !== sEnt.x ||
+          prevSnap.y !== sEnt.y ||
+          prevSnap.vx !== sEnt.vx ||
+          prevSnap.vy !== sEnt.vy ||
+          prevSnap.lastLaunchAt !== sEnt.lastLaunchAt;
+
         if (!vis) {
+          const rotVel = rotatePoint(sEnt.vx, sEnt.vy, rot);
           vis = {
             x: sEnt.x,
             y: sEnt.y,
@@ -1017,25 +1263,67 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
             vis.fallSplashed = false;
           }
 
+          const respawned = !vis.alive && sEnt.alive;
           vis.alive = sEnt.alive;
           vis.kos = sEnt.kos;
           vis.color = sEnt.color;
           vis.team = sEnt.team;
 
           if (sEnt.alive) {
-            const lerp = Math.min(1, dt * 16);
-            vis.x += (sEnt.x - vis.x) * lerp;
-            vis.y += (sEnt.y - vis.y) * lerp;
-            vis.vx = sEnt.vx;
-            vis.vy = sEnt.vy;
+            const isLocalPredicting =
+              player.uid === currentUid &&
+              localPredictedAtRef.current > 0 &&
+              nowWall - localPredictedAtRef.current < 190 &&
+              (!prevSnap || sEnt.lastLaunchAt <= prevSnap.lastLaunchAt);
+
+            // Extrapolate smoothly every 60fps frame using identical drag physics as server
+            vis.x += vis.vx * dt;
+            vis.y += vis.vy * dt;
+            vis.vx *= dragFactor;
+            vis.vy *= dragFactor;
+            if (Math.hypot(vis.vx, vis.vy) < 0.35) {
+              vis.vx = 0;
+              vis.vy = 0;
+            }
+
+            if (respawned) {
+              vis.x = sEnt.x;
+              vis.y = sEnt.y;
+              vis.vx = sEnt.vx;
+              vis.vy = sEnt.vy;
+            } else if (!isLocalPredicting) {
+              const drift = Math.hypot(sEnt.x - vis.x, sEnt.y - vis.y);
+              if (drift > 26) {
+                vis.x = sEnt.x;
+                vis.y = sEnt.y;
+                vis.vx = sEnt.vx;
+                vis.vy = sEnt.vy;
+              } else {
+                const posGain = Math.min(1, dt * (drift > 6 ? 12 : 7));
+                vis.x += (sEnt.x - vis.x) * posGain;
+                vis.y += (sEnt.y - vis.y) * posGain;
+                if (hasFreshSnap) {
+                  const velGain = Math.min(1, dt * 14 + 0.35);
+                  vis.vx += (sEnt.vx - vis.vx) * velGain;
+                  vis.vy += (sEnt.vy - vis.vy) * velGain;
+                  if (player.uid === currentUid && sEnt.lastLaunchAt >= localPredictedAtRef.current - 50) {
+                    localPredictedAtRef.current = 0;
+                  }
+                }
+              }
+            }
+
             vis.angle = sEnt.angle;
             vis.fallTime = 0;
             vis.fallAnim = 0;
             vis.fallSplashed = false;
-            if (Math.abs(rotVel.x) > 2.2) {
+
+            const rotVel = rotatePoint(vis.vx, vis.vy, rot);
+            if (Math.abs(rotVel.x) > 5.5) {
               vis.facingLeft = rotVel.x < 0;
             }
-            vis.tilt = Math.max(-0.18, Math.min(0.18, rotVel.y * 0.0016));
+            const targetTilt = Math.max(-0.18, Math.min(0.18, rotVel.y * 0.0016));
+            vis.tilt += (targetTilt - vis.tilt) * Math.min(1, dt * 12);
           } else {
             vis.fallTime = Math.min(FALL_TOTAL_SEC, vis.fallTime + dt);
             vis.fallAnim = vis.fallTime / FALL_TOTAL_SEC;
@@ -1050,7 +1338,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
               tukTukSound.playPlunge();
               shakeRef.current = Math.min(13, shakeRef.current + 9.5);
               const impactWorldY = vis.y + 18 / Math.max(0.5, bridgeRxScale * ISO_Y);
-              particlesRef.current.push({
+              pushParticle({
                 x: vis.x,
                 y: impactWorldY,
                 vx: 0,
@@ -1062,7 +1350,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
                 angle: 0,
                 alpha: 1,
               });
-              particlesRef.current.push({
+              pushParticle({
                 x: vis.x,
                 y: impactWorldY,
                 vx: 0,
@@ -1074,7 +1362,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
                 angle: 0,
                 alpha: 0.95,
               });
-              particlesRef.current.push({
+              pushParticle({
                 x: vis.x,
                 y: impactWorldY,
                 vx: 0,
@@ -1086,7 +1374,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
                 angle: 0,
                 alpha: 0.92,
               });
-              particlesRef.current.push({
+              pushParticle({
                 x: vis.x,
                 y: impactWorldY,
                 vx: 0,
@@ -1098,8 +1386,8 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
                 angle: Math.random() * Math.PI * 2,
                 alpha: 0.94,
               });
-              for (let b = 0; b < 8; b++) {
-                particlesRef.current.push({
+              for (let b = 0; b < 7; b++) {
+                pushParticle({
                   x: vis.x + (Math.random() - 0.5) * 18,
                   y: impactWorldY + (Math.random() - 0.5) * 10,
                   vx: (Math.random() - 0.5) * 8,
@@ -1116,9 +1404,19 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
           }
         }
 
+        if (hasFreshSnap) {
+          snapMap[player.uid] = {
+            x: sEnt.x,
+            y: sEnt.y,
+            vx: sEnt.vx,
+            vy: sEnt.vy,
+            lastLaunchAt: sEnt.lastLaunchAt,
+          };
+        }
+
         const speed = Math.hypot(vis.vx, vis.vy);
-        if (vis.alive && speed > 42 && Math.random() < 0.48) {
-          particlesRef.current.push({
+        if (vis.alive && speed > 42 && Math.random() < 0.42) {
+          pushParticle({
             x: vis.x,
             y: vis.y,
             vx: 0,
@@ -1251,6 +1549,7 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
       renderedList.sort((a, b) => a.sy - b.sy);
 
       const tuktukDrawSize = TUKTUK_CONSTANTS.TUKTUK_RADIUS * bridgeRxScale * 2.58;
+      const myTeamForFlag = curGame.players.find((pl) => pl.uid === currentUid)?.team;
 
       for (const { uid, vis, sx, sy } of renderedList) {
         if (!vis.alive && vis.fallAnim >= 1) continue;
@@ -1282,8 +1581,8 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
 
           // Glowing spawn protection bubble halo after respawning in Classic mode
           const serverEntForShield = curState?.entities?.[uid];
-          if (serverEntForShield?.spawnShieldUntil && Date.now() < serverEntForShield.spawnShieldUntil) {
-            const pulse = 0.55 + Math.sin(Date.now() * 0.018) * 0.35;
+          if (serverEntForShield?.spawnShieldUntil && nowWall < serverEntForShield.spawnShieldUntil) {
+            const pulse = 0.55 + Math.sin(nowWall * 0.018) * 0.35;
             ctx.save();
             ctx.strokeStyle = `rgba(98, 224, 255, ${pulse.toFixed(2)})`;
             ctx.fillStyle = `rgba(98, 224, 255, ${(pulse * 0.22).toFixed(2)})`;
@@ -1295,9 +1594,10 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
             ctx.restore();
           }
 
-          // Launch cooldown radial indicator
+          // Launch cooldown radial indicator (responsive immediately via local cooldown timestamp)
           if (isMe && curState?.entities?.[uid]) {
-            const elapsed = Date.now() - curState.entities[uid].lastLaunchAt;
+            const lastAt = Math.max(curState.entities[uid].lastLaunchAt, lastLocalCooldownAtRef.current);
+            const elapsed = nowWall - lastAt;
             if (elapsed < curState.launchCooldownMs) {
               const frac = Math.min(1, elapsed / curState.launchCooldownMs);
               ctx.strokeStyle = '#FFFFFF';
@@ -1309,11 +1609,34 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
           }
         }
 
-        // Tuk-Tuk Sprite: free-fall tumble from above -> waterline clip submersion covered by Tigris water!
+        // Tuk-Tuk Sprite: lively engine suspension bounce + crisp contact shading + free-fall plunge
         if (vis.alive) {
+          const liveSpeed = Math.hypot(vis.vx, vis.vy);
+          const bounceAmp = Math.min(2.2, 0.35 + liveSpeed * 0.015);
+          const bounceY = -Math.abs(Math.sin(tSec * (liveSpeed > 35 ? 24 : 9))) * bounceAmp;
+          const squashX = 1 + (liveSpeed > 65 ? 0.045 : 0);
+          const squashY = 1 - (liveSpeed > 65 ? 0.04 : 0);
+
+          if (liveSpeed > 65 && Math.random() < 0.34) {
+            const rotDir = rotatePoint(vis.vx, vis.vy, rot);
+            pushParticle({
+              x: vis.x + (Math.random() - 0.5) * 6,
+              y: vis.y + (Math.random() - 0.5) * 4,
+              vx: -vis.vx * 0.08,
+              vy: -vis.vy * 0.08,
+              life: 0,
+              maxLife: 0.22,
+              size: 16 + Math.min(18, liveSpeed * 0.14),
+              kind: 'motion_streak',
+              angle: Math.atan2(rotDir.y * ISO_Y, rotDir.x),
+              alpha: 0.58,
+            });
+          }
+
           ctx.save();
+          ctx.translate(0, bounceY);
           ctx.rotate(vis.tilt);
-          ctx.scale(vis.facingLeft ? 1 : -1, 1);
+          ctx.scale((vis.facingLeft ? 1 : -1) * squashX, squashY);
           const sprite = imagesRef.current[vis.color];
           if (sprite) {
             ctx.drawImage(
@@ -1438,7 +1761,6 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
         }
 
         // Floating golden «أنت» flag pennant planted above local player's Tuk-Tuk
-        const myTeamForFlag = curGame.players.find((pl) => pl.uid === currentUid)?.team;
         const isTeammate =
           !isMe &&
           curGame.teamMode === 'teams' &&
@@ -1568,7 +1890,55 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
             ctx.fill();
           }
           ctx.restore();
+        } else if (pt.kind === 'shockwave') {
+          const rx = (pt.size + ratio * 62) * (bridgeRxScale * 0.55);
+          const ry = rx * ISO_Y;
+          ctx.save();
+          ctx.globalAlpha = (1 - Math.pow(ratio, 0.85)) * pt.alpha;
+          ctx.strokeStyle = '#FFF2B2';
+          ctx.lineWidth = Math.max(1.5, 5.5 * (1 - ratio));
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else if (pt.kind === 'flash') {
+          const rad = pt.size * (0.65 + ratio * 0.8) * (bridgeRxScale * 0.42);
+          ctx.save();
+          ctx.globalAlpha = (1 - ratio) * pt.alpha;
+          ctx.fillStyle = '#FFFCE0';
+          ctx.beginPath();
+          ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         }
+      }
+
+      // 9. Crisp floating Iraqi action callouts («دفرة!», «بوم!», «غطس!»)
+      const callouts = calloutsRef.current;
+      for (let i = callouts.length - 1; i >= 0; i--) {
+        const co = callouts[i];
+        co.life += dt;
+        if (co.life >= co.maxLife) {
+          callouts.splice(i, 1);
+          continue;
+        }
+        const ratio = co.life / co.maxLife;
+        const popScale = ratio < 0.16 ? 0.65 + (ratio / 0.16) * 0.55 : 1.2 - ratio * 0.2;
+        const alpha = ratio < 0.6 ? 1 : Math.max(0, 1 - (ratio - 0.6) / 0.4);
+        const { sx, sy } = toScreen(co.x, co.y);
+        ctx.save();
+        ctx.translate(sx, sy - 26 - ratio * 34);
+        ctx.scale(popScale, popScale);
+        ctx.globalAlpha = alpha;
+        ctx.font = '900 18px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#2d1c04';
+        ctx.strokeText(co.text, 0, 0);
+        ctx.fillStyle = co.color;
+        ctx.fillText(co.text, 0, 0);
+        ctx.restore();
       }
 
       ctx.restore();
@@ -1618,6 +1988,60 @@ export const TukTukShoveArena: React.FC<TukTukShoveArenaProps> = ({
       const unSquashY = screenPullY / ISO_Y;
       const unSquashMag = Math.hypot(unSquashX, unSquashY) || 1;
       const worldDir = rotatePoint(unSquashX / unSquashMag, unSquashY / unSquashMag, -viewRotationRef.current);
+
+      // Instant zero-latency local launch prediction matching server ease-in physics
+      const curState = gameRef.current.state as unknown as TukTukShoveState;
+      const localEnt = renderEntitiesRef.current[currentUid];
+      const serverMyEnt = curState?.entities?.[currentUid];
+      const nowWall = Date.now();
+      const lastCdAt = Math.max(serverMyEnt?.lastLaunchAt ?? 0, lastLocalCooldownAtRef.current);
+      if (
+        isParticipant &&
+        gameRef.current.status === 'playing' &&
+        localEnt &&
+        localEnt.alive &&
+        serverMyEnt?.alive &&
+        nowWall - lastCdAt >= (curState?.launchCooldownMs ?? TUKTUK_CONSTANTS.LAUNCH_COOLDOWN_MS)
+      ) {
+        const clampedPower = Math.max(0.05, Math.min(1, power));
+        const curvedPower = Math.pow(clampedPower, 1.35);
+        const speed =
+          TUKTUK_CONSTANTS.MIN_LAUNCH_SPEED +
+          curvedPower * (TUKTUK_CONSTANTS.MAX_LAUNCH_SPEED - TUKTUK_CONSTANTS.MIN_LAUNCH_SPEED);
+        localEnt.vx = Math.max(
+          -TUKTUK_CONSTANTS.MAX_SPEED,
+          Math.min(TUKTUK_CONSTANTS.MAX_SPEED, localEnt.vx * 0.25 + worldDir.x * speed)
+        );
+        localEnt.vy = Math.max(
+          -TUKTUK_CONSTANTS.MAX_SPEED,
+          Math.min(TUKTUK_CONSTANTS.MAX_SPEED, localEnt.vy * 0.25 + worldDir.y * speed)
+        );
+        localEnt.angle = Math.atan2(worldDir.y, worldDir.x);
+        const rotVel = rotatePoint(localEnt.vx, localEnt.vy, viewRotationRef.current);
+        if (Math.abs(rotVel.x) > 5.5) {
+          localEnt.facingLeft = rotVel.x < 0;
+        }
+        localPredictedAtRef.current = nowWall;
+        lastLocalCooldownAtRef.current = nowWall;
+        tukTukSound.playLaunch(clampedPower);
+        for (let i = 0; i < 6; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 14 + Math.random() * 24;
+          pushParticle({
+            x: localEnt.x + (Math.random() - 0.5) * 6,
+            y: localEnt.y + (Math.random() - 0.5) * 6,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp,
+            life: 0,
+            maxLife: 0.48 + Math.random() * 0.22,
+            size: 7 + Math.random() * 6,
+            kind: 'dust',
+            angle: a,
+            alpha: 0.85,
+          });
+        }
+      }
+
       setHasLaunchedOnce(true);
       onLaunch(worldDir.x, worldDir.y, power);
     }

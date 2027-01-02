@@ -6,6 +6,7 @@ import {
   SAWTNA_NEWS_NAME,
   SAWTNA_NEWS_UID,
   SAWTNA_NEWS_VERIFY_BADGE,
+  isOriginalSportsCoverUrl,
   type NewsFeedItem,
 } from './newsFeedService.ts';
 import type {
@@ -8919,12 +8920,30 @@ class SawtnaStore {
       this.scheduleSave();
     }
     const rawPosts = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const viewable = rawPosts.filter(
+      (p) =>
+        !(p.isNews && (p.newsScope !== 'sports' || !isOriginalSportsCoverUrl(p.mediaUrl))) &&
+        this.canViewFeedPost(p, viewerUid)
+    );
+    // Protect user posts & reels completely so news volume never crowds them out of the feed snapshot
+    const userAndReelPosts = viewable
+      .filter((p) => !p.isNews)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const reelsAndVideos = userAndReelPosts.filter(
+      (p) => p.mediaKind === 'reel' || p.mediaKind === 'video'
+    );
+    const otherUserPosts = userAndReelPosts.filter(
+      (p) => p.mediaKind !== 'reel' && p.mediaKind !== 'video'
+    );
+    const protectedUserPosts = [...reelsAndVideos, ...otherUserPosts.slice(0, Math.max(0, 220 - reelsAndVideos.length))];
+    const sportsNewsPosts = viewable
+      .filter((p) => Boolean(p.isNews) && p.newsScope === 'sports')
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 20);
+
     return {
-      posts: rawPosts
-        .filter((p) => this.canViewFeedPost(p, viewerUid))
-        .slice()
+      posts: [...protectedUserPosts, ...sportsNewsPosts]
         .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 250)
         .map((p) => this.enrichFeedPost(p, viewerUid)),
       stories: activeStories
         .slice()
@@ -8987,7 +9006,14 @@ class SawtnaStore {
       ...(isVideoSummary ? { isVideoSummary: true, originalVideoDurationSec } : {}),
     };
     const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
-    this.data.feedPosts = [post, ...list].slice(0, 500);
+    const mergedPosts = [post, ...list];
+    const keptUserPosts = mergedPosts.filter((p) => !p.isNews).slice(0, 460);
+    const keptSportsNews = mergedPosts
+      .filter((p) => Boolean(p.isNews) && p.newsScope === 'sports')
+      .slice(0, Math.max(0, Math.min(40, 500 - keptUserPosts.length)));
+    this.data.feedPosts = [...keptUserPosts, ...keptSportsNews].sort(
+      (a, b) => b.createdAt - a.createdAt
+    );
     this.recordUserActivity(uid, 'feed_post', 1);
     this.awardUserXp(uid, 25);
     this.persistNow();
@@ -9019,11 +9045,7 @@ class SawtnaStore {
   hasImagelessNewsPosts(): boolean {
     const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
     return list.some(
-      (p) =>
-        p.isNews &&
-        (!p.mediaUrl ||
-          !p.mediaUrl.startsWith('https://') ||
-          p.mediaUrl.includes('/95/53/'))
+      (p) => p.isNews && !isOriginalSportsCoverUrl(p.mediaUrl)
     );
   }
 
@@ -9031,11 +9053,8 @@ class SawtnaStore {
     const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
     const removedIds: string[] = [];
     const kept = list.filter((p) => {
-      const badNewsImage =
-        p.isNews &&
-        (!p.mediaUrl ||
-          !p.mediaUrl.startsWith('https://') ||
-          p.mediaUrl.includes('/95/53/'));
+      // Remove any news post still pointing to an external/missing publisher image
+      const badNewsImage = p.isNews && !isOriginalSportsCoverUrl(p.mediaUrl);
       if (badNewsImage) {
         removedIds.push(p.id);
         return false;
@@ -9049,8 +9068,29 @@ class SawtnaStore {
     return removedIds;
   }
 
+  pruneNonSportsNewsPosts(): string[] {
+    const list = Array.isArray(this.data.feedPosts) ? this.data.feedPosts : [];
+    const removedIds: string[] = [];
+    const kept = list.filter((p) => {
+      if (p.isNews && p.newsScope !== 'sports') {
+        removedIds.push(p.id);
+        return false;
+      }
+      return true;
+    });
+    if (removedIds.length > 0) {
+      this.data.feedPosts = kept;
+      this.persistNow();
+    }
+    return removedIds;
+  }
+
   createNewsBatch(items: NewsFeedItem[]): FeedPost[] {
-    if (!items.length) return [];
+    // Only store sports news that have been rewritten & use original Sawtna local artwork
+    const sportsOnlyItems = items.filter(
+      (i) => i.scope === 'sports' && i.rewritten === true && isOriginalSportsCoverUrl(i.imageUrl)
+    );
+    if (!sportsOnlyItems.length) return [];
     const existingList = Array.isArray(this.data.feedPosts) ? [...this.data.feedPosts] : [];
     const existingKeys = new Set<string>();
     const existingUrls = new Set<string>();
@@ -9067,7 +9107,7 @@ class SawtnaStore {
 
     const created: FeedPost[] = [];
     const baseNow = Date.now();
-    items.forEach((item, idx) => {
+    sportsOnlyItems.forEach((item, idx) => {
       const cleanUrl = (item.sourceUrl || '').trim().toLowerCase().replace(/[?#].*$/, '').replace(/\/+$/, '');
       const cleanTitle = (item.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
       if (!cleanTitle) return;
@@ -9114,13 +9154,15 @@ class SawtnaStore {
 
     if (created.length === 0) return [];
 
-    // Keep total list capped at 500 posts, preferring to retain user posts and newer news
+    // Keep total list capped at 500 posts, strongly prioritizing user posts & reels while capping sports news at 40
     const merged = [...created, ...existingList].sort((a, b) => b.createdAt - a.createdAt);
-    const userPosts = merged.filter((p) => !p.isNews);
-    const newsPosts = merged.filter((p) => p.isNews).slice(0, 120);
-    this.data.feedPosts = [...userPosts, ...newsPosts]
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .slice(0, 500);
+    const userPosts = merged.filter((p) => !p.isNews).slice(0, 460);
+    const newsPosts = merged
+      .filter((p) => Boolean(p.isNews) && p.newsScope === 'sports')
+      .slice(0, Math.max(0, Math.min(40, 500 - userPosts.length)));
+    this.data.feedPosts = [...userPosts, ...newsPosts].sort(
+      (a, b) => b.createdAt - a.createdAt
+    );
     this.persistNow();
 
     return created.map((p) => this.enrichFeedPost(p));

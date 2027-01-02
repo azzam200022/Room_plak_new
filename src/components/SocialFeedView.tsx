@@ -1160,13 +1160,13 @@ export function SocialFeedView({
     try {
       const res = await syncFeedNewsApi(currentUser.uid);
       if (res.added > 0) {
-        onShowToast(`تم نشر ${res.added} خبر جديد في لحظات`);
+        onShowToast(`تم نشر ${res.added} خبر رياضي جديد`);
         onRefresh();
       } else {
-        onShowToast('جميع الأخبار الحالية محدّثة');
+        onShowToast('جميع الأخبار الرياضية الحالية محدّثة');
       }
     } catch (err) {
-      onShowToast(err instanceof Error ? err.message : 'تعذر تحديث الأخبار حالياً');
+      onShowToast(err instanceof Error ? err.message : 'تعذر تحديث الأخبار الرياضية حالياً');
     } finally {
       setNewsSyncBusy(false);
     }
@@ -1178,7 +1178,7 @@ export function SocialFeedView({
   );
 
   const reelAndVideoPosts = useMemo(
-    () => posts.filter((p) => p.mediaKind === 'reel' || p.mediaKind === 'video'),
+    () => posts.filter((p) => !p.isNews && (p.mediaKind === 'reel' || p.mediaKind === 'video')),
     [posts]
   );
 
@@ -1276,11 +1276,31 @@ export function SocialFeedView({
   }, [filter, loadSavedPosts]);
 
   const filteredPosts = useMemo(() => {
-    if (filter === 'all') return posts;
+    const sportsNewsOnly = (p: FeedPost) => Boolean(p.isNews) && p.newsScope === 'sports';
+    if (filter === 'all') {
+      // Keep user posts & reels prominent so news volume never crowds them out
+      const userAndReels = posts.filter((p) => !p.isNews);
+      const sportsNews = posts.filter(sportsNewsOnly);
+      if (userAndReels.length === 0) {
+        return sportsNews.slice(0, 6);
+      }
+      const maxNewsInMain = Math.min(4, Math.max(1, Math.floor(userAndReels.length / 3)));
+      const mixed: FeedPost[] = [];
+      let newsIdx = 0;
+      for (let i = 0; i < userAndReels.length; i++) {
+        mixed.push(userAndReels[i]);
+        if ((i + 1) % 3 === 0 && newsIdx < maxNewsInMain && newsIdx < sportsNews.length) {
+          mixed.push(sportsNews[newsIdx]);
+          newsIdx += 1;
+        }
+      }
+      if (newsIdx === 0 && sportsNews.length > 0 && userAndReels.length <= 2) {
+        mixed.push(sportsNews[0]);
+      }
+      return mixed;
+    }
     if (filter === 'news') {
-      const newsList = posts.filter((p) => Boolean(p.isNews));
-      if (newsScopeFilter === 'all') return newsList;
-      return newsList.filter((p) => p.newsScope === newsScopeFilter);
+      return posts.filter(sportsNewsOnly);
     }
     if (filter === 'image') {
       return posts.filter((p) => p.mediaKind === 'image' && !p.isNews && !p.isVideoSummary);
@@ -1291,8 +1311,8 @@ export function SocialFeedView({
     if (filter === 'saved') {
       return savedPosts ?? posts.filter((p) => p.savedByMe);
     }
-    return posts.filter((p) => p.mediaKind === filter);
-  }, [posts, filter, newsScopeFilter, savedPosts]);
+    return posts.filter((p) => !p.isNews && p.mediaKind === filter);
+  }, [posts, filter, savedPosts]);
 
   const activeCommentPost = useMemo(() => {
     if (!commentPostId) return null;
@@ -1704,13 +1724,10 @@ export function SocialFeedView({
     icon: typeof Sparkles;
   }[] = [
     { key: 'all', label: 'الكل', filter: 'all', newsScope: 'all', icon: Sparkles },
-    { key: 'news_all', label: 'كل الأخبار', filter: 'news', newsScope: 'all', icon: Newspaper },
-    { key: 'news_iraq', label: 'أخبار العراق', filter: 'news', newsScope: 'iraq', icon: Newspaper },
-    { key: 'news_sports', label: 'أخبار الرياضة', filter: 'news', newsScope: 'sports', icon: Trophy },
-    { key: 'news_world', label: 'أخبار عالمية', filter: 'news', newsScope: 'world', icon: Globe },
-    { key: 'image', label: 'صور', filter: 'image', icon: ImageIcon },
     { key: 'reel', label: 'ريلز', filter: 'reel', icon: Clapperboard },
     { key: 'video', label: 'فيديو', filter: 'video', icon: Film },
+    { key: 'image', label: 'صور', filter: 'image', icon: ImageIcon },
+    { key: 'news_sports', label: 'أخبار الرياضة', filter: 'news', newsScope: 'sports', icon: Trophy },
     { key: 'saved', label: 'المحفوظات', filter: 'saved', icon: Bookmark },
   ];
 
@@ -1869,7 +1886,7 @@ export function SocialFeedView({
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300/35 bg-[#1b0b36]/85 px-3 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-400/15 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${newsSyncBusy ? 'animate-spin' : ''}`} />
-            <span>{newsSyncBusy ? 'جاري التحديث...' : 'تحديث الأخبار'}</span>
+            <span>{newsSyncBusy ? 'جاري التحديث...' : 'تحديث الأخبار الرياضية'}</span>
           </button>
         </div>
       )}

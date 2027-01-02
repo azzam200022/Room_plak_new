@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { GoogleGenAI } from '@google/genai';
 
 export const SAWTNA_NEWS_UID = 'sys_sawtna_news';
 export const SAWTNA_NEWS_NAME = 'أخبار صوتنا';
@@ -25,6 +26,189 @@ export interface NewsFeedItem {
   summary: string;
   imageUrl: string;
   publishedAt: number;
+  rewritten?: boolean;
+}
+
+export const ORIGINAL_SPORTS_COVERS = {
+  iraqFootball: '/assets/news/iraq_football.jpg',
+  europeChampions: '/assets/news/europe_champions.jpg',
+  transfersTactics: '/assets/news/transfers_tactics.jpg',
+  worldCupArena: '/assets/news/world_cup_arena.jpg',
+  otherSports: '/assets/news/other_sports.jpg',
+  footballStadium: '/assets/news/football_stadium.jpg',
+} as const;
+
+export function isOriginalSportsCoverUrl(url: string | undefined): boolean {
+  const clean = String(url || '').trim();
+  return clean.startsWith('/assets/news/') && !clean.includes('..');
+}
+
+export function selectOriginalSportsCover(title: string, summary = ''): string {
+  const text = `${title} ${summary}`;
+  if (/(?:المنتخب العراقي|المنتخب الأولمبي|المنتخب الاولمبي|دوري نجوم العراق|كأس العراق|كاس العراق|الزوراء|القوة الجوية|نادي الشرطة|نادي الطلبة|نادي أربيل|نادي النجف|نادي الميناء|العراق|بغداد|البصرة|كربلاء|النجف|أربيل)/i.test(text)) {
+    return ORIGINAL_SPORTS_COVERS.iraqFootball;
+  }
+  if (/(?:تنس|كرة السلة|كرة الطائرة|الأولمبياد|اولمبياد|فورمولا|ملاكمة|مصارعة|ألعاب القوى|سباحة)/i.test(text)) {
+    return ORIGINAL_SPORTS_COVERS.otherSports;
+  }
+  if (/(?:انتقالات|صفقة|تعاقد|إقالة|مدرب|تجديد|عقد|رحيل|انضمام|ميركاتو|تشكيلة)/i.test(text)) {
+    return ORIGINAL_SPORTS_COVERS.transfersTactics;
+  }
+  if (/(?:كأس العالم|المونديال|فيفا|تصفيات|كأس آسيا|كأس أمم|المنتخب)/i.test(text)) {
+    return ORIGINAL_SPORTS_COVERS.worldCupArena;
+  }
+  if (/(?:دوري أبطال|دوري ابطال|يويفا|الدوري الإنجليزي|الدوري الإسباني|الدوري الإيطالي|الدوري الايطالي|الدوري الألماني|الدوري الفرنسي|ريال مدريد|برشلونة|ليفربول|مانشستر|أرسنال|ارسنال|تشيلسي|يوفنتوس|ميلان|الإنتر|انتر|باريس سان جيرمان|بايرن ميونخ)/i.test(text)) {
+    return ORIGINAL_SPORTS_COVERS.europeChampions;
+  }
+  return ORIGINAL_SPORTS_COVERS.footballStadium;
+}
+
+const ARABIC_STOPWORDS = new Set([
+  'في', 'من', 'على', 'إلى', 'الى', 'عن', 'مع', 'بعد', 'قبل', 'بين', 'حتى',
+  'هذا', 'هذه', 'ذلك', 'تلك', 'الذي', 'التي', 'الذين', 'أن', 'إن', 'او', 'أو',
+  'و', 'في', 'كل', 'بعض', 'كان', 'كانت', 'يكون', 'تكون', 'قد', 'لقد', 'لا', 'لم', 'لن', 'ما',
+]);
+
+function normalizeArabicTokens(input: string): string[] {
+  return String(input || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !ARABIC_STOPWORDS.has(t));
+}
+
+/** Measure normalized lexical overlap (0..1) so we reject near-verbatim copies of source titles */
+export function computeArabicTokenOverlap(originalText: string, rewrittenText: string): number {
+  const orig = new Set(normalizeArabicTokens(originalText));
+  const next = new Set(normalizeArabicTokens(rewrittenText));
+  if (orig.size === 0 || next.size === 0) return 1;
+  let shared = 0;
+  for (const tok of next) {
+    if (orig.has(tok)) shared += 1;
+  }
+  return shared / Math.min(orig.size, next.size);
+}
+
+let geminiNewsClient: GoogleGenAI | null = null;
+function getGeminiNewsClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!geminiNewsClient) {
+    geminiNewsClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return geminiNewsClient;
+}
+
+/**
+ * Rewrite sports news items via Gemini Interactions API (gemini-helium) in original Arabic wording
+ * so headlines & summaries never copy verbatim text from the source publisher.
+ */
+async function rewriteSportsNewsItems(items: NewsFeedItem[]): Promise<{
+  items: NewsFeedItem[];
+  errors: string[];
+}> {
+  if (!items.length) return { items: [], errors: [] };
+  const ai = getGeminiNewsClient();
+  if (!ai) {
+    return {
+      items: [],
+      errors: ['GEMINI_API_KEY غير مضبوط لإعادة صياغة الأخبار الرياضية بشكل مختلف عن المصدر.'],
+    };
+  }
+
+  const payload = items.map((item, idx) => ({
+    index: idx,
+    headline: item.title,
+    details: item.summary,
+  }));
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      store: false,
+      generation_config: { thinking_level: 'low' },
+      system_instruction:
+        'أنت محرر رياضي محترف لمنصة «صوتنا». مهمتك إعادة صياغة كل خبر رياضي بأسلوب عربي صحفي جديد كلياً ومختلف في التراكيب والألفاظ عن نص المصدر لمنع أي تطابق أو انتهاك لحقوق النشر، مع الحفاظ التام على صحة الحقائق والنتائج وأسماء الفرق واللاعبين. اكتب عنواناً جديداً مشوقاً ومباشراً لا يتجاوز 85 حرفاً، وملخصاً جديداً موجزاً من جملة أو جملتين لا يتجاوز 210 أحرف. تجنب نسخ الجمل أو تكرار نفس ترتيب الكلمات، ولا تذكر اسم المصدر داخل النص.',
+      input: `أعد صياغة الأخبار الرياضية التالية بصياغة عربية جديدة ومختلفة تماماً عن الأصل، وأرجع مصفوفة JSON فقط:\n${JSON.stringify(payload)}`,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              index: { type: 'integer' },
+              title: { type: 'string' },
+              summary: { type: 'string' },
+            },
+            required: ['index', 'title', 'summary'],
+          },
+        },
+      },
+    });
+
+    const rawJson = interaction.output_text?.trim() || '[]';
+    const parsed = JSON.parse(rawJson) as Array<{
+      index: number;
+      title: string;
+      summary: string;
+    }>;
+
+    const rewrittenMap = new Map<number, { title: string; summary: string }>();
+    for (const entry of Array.isArray(parsed) ? parsed : []) {
+      if (
+        Number.isInteger(entry?.index) &&
+        typeof entry?.title === 'string' &&
+        typeof entry?.summary === 'string'
+      ) {
+        rewrittenMap.set(entry.index, {
+          title: entry.title.trim().slice(0, 120),
+          summary: entry.summary.trim().slice(0, 260),
+        });
+      }
+    }
+
+    const accepted: NewsFeedItem[] = [];
+    const errors: string[] = [];
+
+    items.forEach((orig, idx) => {
+      const rw = rewrittenMap.get(idx);
+      if (!rw || rw.title.length < 8 || rw.summary.length < 15) {
+        errors.push(`تخطي خبر لعدم توفر صياغة بديلة صالحة: ${orig.sourceName}`);
+        return;
+      }
+      // Reject if headline is too close to the publisher's exact wording
+      const titleOverlap = computeArabicTokenOverlap(orig.title, rw.title);
+      if (titleOverlap > 0.72 || rw.title === orig.title.trim()) {
+        errors.push(`تخطي خبر بسبب تشابه العنوان مع المصدر (${Math.round(titleOverlap * 100)}%)`);
+        return;
+      }
+      accepted.push({
+        ...orig,
+        title: rw.title,
+        summary: rw.summary,
+        imageUrl: selectOriginalSportsCover(rw.title, `${orig.title} ${rw.summary}`),
+        rewritten: true,
+      });
+    });
+
+    return { items: accepted, errors };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      items: [],
+      errors: [`تعذر إعادة صياغة الأخبار الرياضية عبر Gemini: ${msg}`],
+    };
+  }
 }
 
 export const NEWS_RSS_SOURCES: NewsRssSource[] = [
@@ -70,7 +254,7 @@ const IRAQ_TITLE_REGEX =
   /(?:^|[\s:،؛.!?«»"'()[\]\-–—\/])(?:العراق|العراقي|العراقية|العراقيين|عراق|عراقي|بغداد|البصرة|أربيل|اربيل|الموصل|نينوى|كربلاء|النجف|كوردستان|كردستان|السليمانية|دهوك|كركوك|الأنبار|الانبار|ديالى|بابل|ذي قار|ميسان|القادسية|واسط|المثنى|صلاح الدين|السوداني|البرلمان العراقي|مجلس النواب العراقي|الحشد الشعبي|البيشمركة|الدينار العراقي)(?:$|[\s:،؛.!?«»"'()[\]\-–—\/])/i;
 
 const SPORTS_TITLE_REGEX =
-  /(?:^|[\s:،؛.!?«»"'()[\]\-–—\/])(?:كرة القدم|الدوري الممتاز|دوري نجوم العراق|دوري أبطال|دوري ابطال|المنتخب العراقي|المنتخب الأولمبي|المنتخب الاولمبي|كأس العراق|كاس العراق|كأس العالم|الزوراء|القوة الجوية|نادي الشرطة|نادي الطلبة|نادي أربيل|نادي النجف|نادي الميناء|ريال مدريد|برشلونة|ليفربول|مانشستر سيتي|مانشستر يونايتد|أرسنال|ارسنال|تشيلسي|يوفنتوس|ميلان|الإنتر|باريس سان جيرمان|بايرن ميونخ|فيفا|يويفا|مبابي|رونالدو|ميسي|صلاح|كأس آسيا|أميركا الجنوبية|التنس|كرة السلة|الأولمبياد)(?:$|[\s:،؛.!?«»"'()[\]\-–—\/])/i;
+  /(?:^|[\s:،؛.!?«»"'()[\]\-–—\/])(?:كرة القدم|الدوري الإنجليزي|الدوري الإسباني|الدوري الايطالي|الدوري الإيطالي|الدوري الألماني|الدوري الفرنسي|الدوري السعودي|الدوري الممتاز|دوري نجوم العراق|دوري أبطال|دوري ابطال|المنتخب العراقي|المنتخب الأولمبي|المنتخب الاولمبي|كأس العراق|كاس العراق|كأس العالم|كأس الملك|كأس السوبر|المونديال|مباراة|مباريات|هدف|أهداف|مدرب|انتقالات|الزوراء|القوة الجوية|نادي الشرطة|نادي الطلبة|نادي أربيل|نادي النجف|نادي الميناء|ريال مدريد|برشلونة|ليفربول|مانشستر سيتي|مانشستر يونايتد|أرسنال|ارسنال|تشيلسي|يوفنتوس|ميلان|الإنتر|انتر|باريس سان جيرمان|بايرن ميونخ|فيفا|يويفا|مبابي|رونالدو|ميسي|صلاح|كأس آسيا|التنس|كرة السلة|كرة الطائرة|الأولمبياد|فورمولا|ملاكمة)(?:$|[\s:،؛.!?«»"'()[\]\-–—\/])/i;
 
 function isIraqFocusedText(title: string): boolean {
   return IRAQ_TITLE_REGEX.test(title);
@@ -272,7 +456,8 @@ export function parseRssXml(xmlText: string, source: NewsRssSource): NewsFeedIte
     }
 
     const sourceUrl = extractLinkFromItem(block);
-    const imageUrl = extractImageFromItem(block, rawDesc);
+    // Never reuse or hotlink the external publisher's copyrighted article photo
+    const imageUrl = selectOriginalSportsCover(title, summary);
 
     const dateStr =
       decodeHtmlEntities(
@@ -294,8 +479,8 @@ export function parseRssXml(xmlText: string, source: NewsRssSource): NewsFeedIte
           ? 'iraq'
           : 'world';
 
-    // Skip unrelated non-Iraq items from the Iraq aggregator search feed
-    if (source.isAggregator && source.defaultScope === 'iraq' && scope !== 'iraq') {
+    // Strictly publish sports news only — skip all non-sports items
+    if (scope !== 'sports') {
       continue;
     }
 
@@ -354,9 +539,8 @@ export async function fetchLatestNewsBatch(options?: {
   items: NewsFeedItem[];
   errors: string[];
 }> {
-  const maxIraq = Math.max(0, options?.maxIraq ?? 3);
-  const maxWorld = Math.max(0, options?.maxWorld ?? 2);
-  const maxSports = Math.max(0, options?.maxSports ?? 2);
+  // Sports-only news policy: always ignore iraq/world caps and publish sports only
+  const maxSports = Math.max(0, options?.maxSports ?? 3);
   const existingKeys = options?.existingKeys ?? new Set<string>();
 
   const results = await Promise.allSettled(NEWS_RSS_SOURCES.map((s) => fetchSourceFeed(s)));
@@ -369,6 +553,7 @@ export async function fetchLatestNewsBatch(options?: {
     if (r.status === 'fulfilled') {
       if (r.value.error) errors.push(r.value.error);
       for (const item of r.value.items) {
+        if (item.scope !== 'sports') continue;
         const titleKey = item.title.trim().toLowerCase().replace(/\s+/g, ' ');
         if (
           existingKeys.has(item.externalKey) ||
@@ -386,29 +571,15 @@ export async function fetchLatestNewsBatch(options?: {
     }
   }
 
-  // Strongly prioritize items with real verified images in every scope
-  allItems.sort((a, b) => {
-    if (Boolean(a.imageUrl) !== Boolean(b.imageUrl)) return a.imageUrl ? -1 : 1;
-    const hourBucketA = Math.floor(a.publishedAt / (30 * 60 * 1000));
-    const hourBucketB = Math.floor(b.publishedAt / (30 * 60 * 1000));
-    if (hourBucketA !== hourBucketB) return hourBucketB - hourBucketA;
-    return b.publishedAt - a.publishedAt;
-  });
+  // Order newest first for selection, take up to maxSports candidates, then rewrite via Gemini so zero text matches the source
+  allItems.sort((a, b) => b.publishedAt - a.publishedAt);
+  const candidates = allItems.filter((i) => i.scope === 'sports').slice(0, maxSports);
 
-  const pickByScope = (scope: NewsScope, max: number) => {
-    const pool = allItems.filter((i) => i.scope === scope);
-    const withImage = pool.filter((i) => Boolean(i.imageUrl));
-    return (withImage.length > 0 ? withImage : pool).slice(0, max);
-  };
-
-  const iraqItems = pickByScope('iraq', maxIraq);
-  const worldItems = pickByScope('world', maxWorld);
-  const sportsItems = pickByScope('sports', maxSports);
+  const rewrittenResult = await rewriteSportsNewsItems(candidates);
+  const allErrors = [...errors, ...rewrittenResult.errors];
 
   // Order oldest-first inside the returned batch so newest lands on top after insertion
-  const combined = [...iraqItems, ...worldItems, ...sportsItems].sort(
-    (a, b) => a.publishedAt - b.publishedAt
-  );
+  const combined = rewrittenResult.items.sort((a, b) => a.publishedAt - b.publishedAt);
 
-  return { items: combined, errors };
+  return { items: combined, errors: allErrors };
 }

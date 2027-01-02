@@ -4141,7 +4141,7 @@ async function startServer(): Promise<void> {
       return;
     }
     try {
-      const result = await runNewsFeedSync({ force: true, maxIraq: 3, maxWorld: 2, maxSports: 3 });
+      const result = await runNewsFeedSync({ force: true, maxIraq: 0, maxWorld: 0, maxSports: 3 });
       res.json({ ok: true, ...result });
     } catch (err) {
       res.status(500).json({
@@ -5426,10 +5426,14 @@ async function startServer(): Promise<void> {
     }
     isNewsFeedSyncing = true;
     try {
+      const removedNonSportsIds = sawtnaStore.pruneNonSportsNewsPosts();
+      for (const postId of removedNonSportsIds) {
+        broadcastAll({ type: 'feed:post-deleted', postId });
+      }
       const existingKeys = sawtnaStore.getExistingNewsKeys();
       const { items, errors } = await fetchLatestNewsBatch({
-        maxIraq: options?.maxIraq ?? 3,
-        maxWorld: options?.maxWorld ?? 2,
+        maxIraq: 0,
+        maxWorld: 0,
         maxSports: options?.maxSports ?? 2,
         existingKeys,
       });
@@ -5445,9 +5449,9 @@ async function startServer(): Promise<void> {
         broadcastAll({ type: 'feed:post-deleted', postId });
       }
       if (createdPosts.length > 0) {
-        console.log(`[NewsFeed] Published ${createdPosts.length} automated news post(s).`);
+        console.log(`[NewsFeed] Published ${createdPosts.length} sports-only automated news post(s).`);
       } else if (errors.length > 0) {
-        console.warn(`[NewsFeed] No new posts. Source warnings: ${errors.slice(0, 3).join(' | ')}`);
+        console.warn(`[NewsFeed] No new sports posts. Source warnings: ${errors.slice(0, 3).join(' | ')}`);
       }
       return { added: createdPosts.length, checkedAt: Date.now(), errors };
     } finally {
@@ -5460,13 +5464,20 @@ async function startServer(): Promise<void> {
     console.log(`Sawtna Voice Server listening on http://0.0.0.0:${PORT}`);
     // Non-blocking startup sync for upcoming real football fixtures (next 7 days)
     void runMatchVotingSync().catch(() => {});
-    // Non-blocking startup sync for official Iraqi, world, and sports RSS news
-    const needsImageBackfill = sawtnaStore.hasImagelessNewsPosts();
+    // Prune any legacy non-sports or external-image news posts immediately on boot
+    const purgedLegacyNews = [
+      ...sawtnaStore.pruneNonSportsNewsPosts(),
+      ...sawtnaStore.pruneImagelessNewsPosts(),
+    ];
+    for (const postId of purgedLegacyNews) {
+      broadcastAll({ type: 'feed:post-deleted', postId });
+    }
+    // Non-blocking startup sync for rewritten sports-only news with original Sawtna artwork
     void runNewsFeedSync({
-      force: needsImageBackfill,
-      maxIraq: 4,
-      maxWorld: 3,
-      maxSports: 4,
+      force: purgedLegacyNews.length > 0,
+      maxIraq: 0,
+      maxWorld: 0,
+      maxSports: 3,
     }).catch(() => {});
     runRoomLeagueRotation();
   });
@@ -5476,9 +5487,9 @@ async function startServer(): Promise<void> {
   }, 15 * 60 * 1000);
   matchSyncTimer.unref?.();
 
-  // Auto-publish official Iraqi, world, and sports RSS news every 30 minutes
+  // Auto-publish official sports-only RSS news every 30 minutes
   const newsSyncTimer = setInterval(() => {
-    void runNewsFeedSync({ force: true, maxIraq: 2, maxWorld: 2, maxSports: 2 }).catch(() => {});
+    void runNewsFeedSync({ force: true, maxIraq: 0, maxWorld: 0, maxSports: 2 }).catch(() => {});
   }, NEWS_SYNC_INTERVAL_MS);
   newsSyncTimer.unref?.();
 
@@ -5488,13 +5499,13 @@ async function startServer(): Promise<void> {
   }, 30 * 1000);
   roomLeagueTimer.unref?.();
 
-  // Lightweight authoritative real-time physics tick for active Tuk-Tuk Shove games
+  // Lightweight authoritative real-time physics tick for active Tuk-Tuk Shove games (~30 Hz)
   const tukTukPhysicsTimer = setInterval(() => {
     const { updatedGameIds } = sawtnaStore.stepActiveTukTukGames(Date.now());
     for (const gid of updatedGameIds) {
       broadcastGameUpdate(gid);
     }
-  }, 55);
+  }, 33);
   tukTukPhysicsTimer.unref?.();
 
   const shutdown = async () => {
