@@ -1091,15 +1091,46 @@ function AppShell() {
             setOnlineInvites((prev) =>
               prev.some((i) => i.id === inv.id) ? prev : [inv, ...prev]
             );
-            showToastRef.current(`تحدي أونلاين جديد من ${inv.fromName}!`);
+            showToastRef.current(
+              inv.isTeamPartnerInvite
+                ? `دعوة شراكة فريق 2 ضد 2 من ${inv.fromName}!`
+                : `تحدي أونلاين جديد من ${inv.fromName}!`
+            );
           } else if (type === 'online-game:invite-responded' && data.invite) {
             const inv = data.invite as OnlineGameInvite;
             setOnlineInvites((prev) => prev.filter((i) => i.id !== inv.id));
+            if (data.game) {
+              const nextG = data.game as RoomGameState;
+              const oldId = typeof data.mergedFromGameId === 'string' ? data.mergedFromGameId : null;
+              setOnlineGames((prev) => {
+                const filtered = prev.filter((g) => g.id !== nextG.id && (!oldId || g.id !== oldId));
+                return [nextG, ...filtered];
+              });
+              if (nextG.status === 'playing') {
+                setSearchingOnlineGameId(null);
+                setActiveOnlineGameId(nextG.id);
+              }
+            }
             if (inv.status === 'accepted') {
-              showToastRef.current('قبل صديقك التحدي! بدأت المباراة الآن.');
+              const nextG = data.game as RoomGameState | undefined;
+              showToastRef.current(
+                nextG?.teamMode === 'teams' && nextG?.status === 'waiting'
+                  ? 'قبل شريكك الدعوة! جاري البحث عن فريق منافس (2 ضد 2)...'
+                  : 'قبل صديقك التحدي! بدأت المباراة الآن.'
+              );
             } else {
               showToastRef.current('تم رفض دعوة التحدي.');
             }
+          } else if (type === 'online-game:team-matched' && data.game) {
+            const matchedGame = data.game as RoomGameState;
+            const oldId = typeof data.oldGameId === 'string' ? data.oldGameId : null;
+            setOnlineGames((prev) => {
+              const filtered = prev.filter((g) => g.id !== matchedGame.id && (!oldId || g.id !== oldId));
+              return [matchedGame, ...filtered];
+            });
+            setSearchingOnlineGameId(null);
+            setActiveOnlineGameId(matchedGame.id);
+            showToastRef.current('تم العثور على فريق منافس! بدأت مباراة 2 ضد 2 الآن!');
           } else if (type === 'wallet:sync' && typeof data.coins === 'number') {
             const nextCoins = data.coins;
             setCurrentUser((prev) => ({ ...prev, coins: nextCoins }));
@@ -2734,7 +2765,8 @@ function AppShell() {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
       teamMode?: 'solo' | 'teams';
-      stakeCurrency?: 'coins' | 'gems';
+      tukTukMode?: 'fast' | 'classic';
+      stakeCurrency?: 'coins';
       entryFee?: number;
     }
   ) => {
@@ -2781,6 +2813,7 @@ function AppShell() {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
       teamMode?: 'solo' | 'teams';
+      tukTukMode?: 'fast' | 'classic';
     }
   ) => {
     try {
@@ -2814,7 +2847,8 @@ function AppShell() {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
       teamMode?: 'solo' | 'teams';
-      stakeCurrency?: 'coins' | 'gems';
+      tukTukMode?: 'fast' | 'classic';
+      stakeCurrency?: 'coins';
       entryFee?: number;
     }
   ) => {
@@ -2872,12 +2906,14 @@ function AppShell() {
   ) => {
     try {
       const res = await respondOnlineGameInviteApi(currentUser.uid, inviteId, decision);
+      if (res.user) setCurrentUser((prev) => ({ ...prev, ...res.user }));
       setOnlineInvites((prev) => prev.filter((i) => i.id !== inviteId));
       if (decision === 'accepted' && res.game) {
         const acceptedGame = res.game;
+        const oldId = res.mergedFromGameId ?? null;
         setOnlineGames((prev) => [
           acceptedGame,
-          ...prev.filter((g) => g.id !== acceptedGame.id),
+          ...prev.filter((g) => g.id !== acceptedGame.id && (!oldId || g.id !== oldId)),
         ]);
         if (acceptedGame.status === 'playing') {
           setSearchingOnlineGameId(null);
@@ -4079,6 +4115,9 @@ function AppShell() {
                           targetPoints: finishedGame.targetPoints,
                         }
                       : {}),
+                    ...(finishedGame.gameType === 'tuk_tuk_shove'
+                      ? { tukTukMode: finishedGame.tukTukMode ?? 'fast' }
+                      : {}),
                     teamMode: finishedGame.teamMode,
                   }
                 );
@@ -4212,6 +4251,9 @@ function AppShell() {
                       matchMode: finishedGame.matchMode,
                       targetPoints: finishedGame.targetPoints,
                     }
+                  : {}),
+                ...(finishedGame.gameType === 'tuk_tuk_shove'
+                  ? { tukTukMode: finishedGame.tukTukMode ?? 'fast' }
                   : {}),
                 teamMode: finishedGame.teamMode,
               };

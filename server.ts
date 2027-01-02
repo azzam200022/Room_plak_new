@@ -207,7 +207,7 @@ const getBotThinkDelayMs = (): number => 2000 + Math.floor(Math.random() * 2001)
 function scheduleBotTurnIfNeeded(gameId: string): void {
   clearBotTimer(gameId);
   const raw = sawtnaStore.getRawGame(gameId);
-  if (!raw || raw.status !== 'playing') {
+  if (!raw || raw.status !== 'playing' || raw.gameType === 'tuk_tuk_shove') {
     return;
   }
 
@@ -2006,7 +2006,7 @@ async function startServer(): Promise<void> {
   app.get('/api/game-leagues/:gameType', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
     const gt = String(req.params.gameType || '') as RoomGameType;
-    if (!['uno', 'domino', 'snakes_ladders', 'chess'].includes(gt)) {
+    if (!['uno', 'domino', 'snakes_ladders', 'chess', 'tuk_tuk_shove'].includes(gt)) {
       res.status(400).json({ ok: false, error: 'نوع اللعبة غير صالح.' });
       return;
     }
@@ -2228,14 +2228,14 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/matchmake', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, mode, maxPlayers, teamMode, matchMode, targetPoints, stakeCurrency, entryFee } = (req.body || {}) as {
-      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+    const { gameType, mode, maxPlayers, teamMode, matchMode, targetPoints, tukTukMode, entryFee } = (req.body || {}) as {
+      gameType: RoomGameType;
       mode?: 'matchmake' | 'create_public';
       maxPlayers?: 2 | 4;
       teamMode?: 'solo' | 'teams';
       matchMode?: 'single_round' | 'points';
       targetPoints?: number;
-      stakeCurrency?: 'coins' | 'gems';
+      tukTukMode?: 'fast' | 'classic';
       entryFee?: number;
     };
     const result = sawtnaStore.matchmakeOnlineGame(
@@ -2243,7 +2243,14 @@ async function startServer(): Promise<void> {
       gameType,
       mode === 'create_public' ? 'create_public' : 'matchmake',
       maxPlayers,
-      { teamMode, matchMode, targetPoints, stakeCurrency, entryFee }
+      {
+        teamMode,
+        matchMode,
+        targetPoints,
+        tukTukMode: tukTukMode === 'classic' ? 'classic' : 'fast',
+        stakeCurrency: 'coins',
+        entryFee,
+      }
     );
     if (!result.ok || !result.game) {
       res.status(400).json(result);
@@ -2268,17 +2275,19 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/practice', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, maxPlayers, teamMode, matchMode, targetPoints } = (req.body || {}) as {
-      gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+    const { gameType, maxPlayers, teamMode, matchMode, targetPoints, tukTukMode } = (req.body || {}) as {
+      gameType: RoomGameType;
       maxPlayers?: 2 | 4;
       teamMode?: 'solo' | 'teams';
       matchMode?: 'single_round' | 'points';
       targetPoints?: number;
+      tukTukMode?: 'fast' | 'classic';
     };
     const result = sawtnaStore.startOnlinePracticeGame(uid, gameType, maxPlayers, {
       teamMode,
       matchMode,
       targetPoints,
+      tukTukMode: tukTukMode === 'classic' ? 'classic' : 'fast',
     });
     if (!result.ok || !result.game) {
       res.status(400).json(result);
@@ -2299,15 +2308,15 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online-games/challenge', (req: Request, res: Response) => {
     const uid = getUidFromReq(req);
-    const { gameType, friendUid, maxPlayers, teamMode, matchMode, targetPoints, stakeCurrency, entryFee } =
+    const { gameType, friendUid, maxPlayers, teamMode, matchMode, targetPoints, tukTukMode, entryFee } =
       (req.body || {}) as {
-        gameType: 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+        gameType: RoomGameType;
         friendUid: string;
         maxPlayers?: 2 | 4;
         teamMode?: 'solo' | 'teams';
         matchMode?: 'single_round' | 'points';
         targetPoints?: number;
-        stakeCurrency?: 'coins' | 'gems';
+        tukTukMode?: 'fast' | 'classic';
         entryFee?: number;
       };
     const result = sawtnaStore.createOnlineFriendChallenge(
@@ -2315,7 +2324,14 @@ async function startServer(): Promise<void> {
       gameType,
       friendUid,
       maxPlayers,
-      { teamMode, matchMode, targetPoints, stakeCurrency, entryFee }
+      {
+        teamMode,
+        matchMode,
+        targetPoints,
+        tukTukMode: tukTukMode === 'classic' ? 'classic' : 'fast',
+        stakeCurrency: 'coins',
+        entryFee,
+      }
     );
     if (!result.ok || !result.game || !result.invite) {
       res.status(400).json(result);
@@ -2387,7 +2403,7 @@ async function startServer(): Promise<void> {
       category: 'game',
       actorUid: uid,
       action: 'تصويت على مباراة',
-      details: `${result.match.homeTeam} × ${result.match.awayTeam} (${choice} · ${Number(amount)} جوهرة)`,
+      details: `${result.match.homeTeam} × ${result.match.awayTeam} (${choice} · ${Number(amount)} ذهب)`,
     });
     res.json(result);
   });
@@ -2568,17 +2584,37 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
+    for (const affectedUid of result.affectedUids ?? [result.invite.fromUid, uid]) {
+      const u = sawtnaStore.getUser(affectedUid);
+      if (u) sendToUid(affectedUid, { type: 'user:updated', user: u });
+    }
     sendToUid(result.invite.fromUid, {
       type: 'online-game:invite-responded',
       invite: result.invite,
+      game: result.game ? sanitizeGameForViewer(result.game, result.invite.fromUid) : undefined,
+      mergedFromGameId: result.mergedFromGameId,
     });
+    if (result.mergedFromGameId && result.game) {
+      for (const p of result.game.players) {
+        sendToUid(p.uid, {
+          type: 'online-game:team-matched',
+          gameId: result.game.id,
+          oldGameId: result.mergedFromGameId,
+          game: sanitizeGameForViewer(result.game, p.uid),
+        });
+      }
+      broadcastAll({ type: 'online-game:lobby-refresh' });
+    }
     if (result.game) {
       broadcastGameUpdate(result.game.id);
     }
+    const updatedJoiner = sawtnaStore.getUser(uid);
     res.json({
       ok: true,
       invite: result.invite,
       game: result.game ? sanitizeGameForViewer(result.game, uid) : undefined,
+      mergedFromGameId: result.mergedFromGameId,
+      user: updatedJoiner,
     });
   });
 
@@ -2593,6 +2629,7 @@ async function startServer(): Promise<void> {
         teamMode: req.body?.teamMode,
         matchMode: req.body?.matchMode,
         targetPoints: req.body?.targetPoints,
+        tukTukMode: req.body?.tukTukMode === 'classic' ? 'classic' : 'fast',
       }
     );
     if (!result.ok || !result.game) {
@@ -2669,6 +2706,13 @@ async function startServer(): Promise<void> {
       if (res.roomMessage) {
         broadcastToRoom(roomId, { type: 'chat:message', roomId, message: res.roomMessage });
       }
+      const finishedEventId = res.event.id;
+      const clearTimer = setTimeout(() => {
+        if (sawtnaStore.clearFinishedPkEvent(roomId, finishedEventId)) {
+          broadcastToRoom(roomId, { type: 'event:cleared', roomId });
+        }
+      }, 6000);
+      pkBattleTimersByRoom.set(roomId, clearTimer);
     }, delayMs);
     pkBattleTimersByRoom.set(roomId, timer);
   };
@@ -2793,6 +2837,13 @@ async function startServer(): Promise<void> {
       broadcastToRoom(roomId, { type: 'gift:received', giftEvent: result.giftEvent });
       emitRoomState(roomId);
     }
+    for (const notif of result.notifications ?? []) {
+      sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+    }
+    for (const creditedUser of result.creditedUsers ?? []) {
+      sendToUid(creditedUser.uid, { type: 'user:updated', user: creditedUser });
+    }
+    syncEventWallets(result.syncedUids);
     res.json({ ok: true, event: result.event });
   });
 
@@ -3058,6 +3109,8 @@ async function startServer(): Promise<void> {
       } else if (result.scope === 'online') {
         for (const participantUid of result.participantUids ?? []) {
           sendToUid(participantUid, { type: 'online-game:closed', gameId: req.params.gameId });
+          const u = sawtnaStore.getUser(participantUid);
+          if (u) sendToUid(participantUid, { type: 'user:updated', user: u });
         }
       }
       broadcastAll({ type: 'online-game:lobby-refresh' });
@@ -5435,11 +5488,21 @@ async function startServer(): Promise<void> {
   }, 30 * 1000);
   roomLeagueTimer.unref?.();
 
+  // Lightweight authoritative real-time physics tick for active Tuk-Tuk Shove games
+  const tukTukPhysicsTimer = setInterval(() => {
+    const { updatedGameIds } = sawtnaStore.stepActiveTukTukGames(Date.now());
+    for (const gid of updatedGameIds) {
+      broadcastGameUpdate(gid);
+    }
+  }, 55);
+  tukTukPhysicsTimer.unref?.();
+
   const shutdown = async () => {
     clearInterval(wsHeartbeatTimer);
     clearInterval(matchSyncTimer);
     clearInterval(newsSyncTimer);
     clearInterval(roomLeagueTimer);
+    clearInterval(tukTukPhysicsTimer);
     for (const timer of botTimersByGameId.values()) {
       clearTimeout(timer);
     }

@@ -15,6 +15,7 @@ interface AdminGameLeaguesTabProps {
 }
 
 const GAME_OPTIONS: ReadonlyArray<{ type: RoomGameType; label: string }> = [
+  { type: 'tuk_tuk_shove', label: 'دفرة التكتك' },
   { type: 'uno', label: 'أونو' },
   { type: 'domino', label: 'الدومينو' },
   { type: 'snakes_ladders', label: 'الحية والدرج' },
@@ -26,7 +27,7 @@ export function AdminGameLeaguesTab({
   adminToken,
   onNotice,
 }: AdminGameLeaguesTabProps) {
-  const [selectedGame, setSelectedGame] = useState<RoomGameType>('uno');
+  const [selectedGame, setSelectedGame] = useState<RoomGameType>('tuk_tuk_shove');
   const [leagues, setLeagues] = useState<Partial<Record<RoomGameType, GameLeagueSnapshot>>>({});
   const [title, setTitle] = useState('');
   const [prize1, setPrize1] = useState('3000');

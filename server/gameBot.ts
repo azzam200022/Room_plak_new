@@ -226,5 +226,7 @@ export function pickBotAction(
       return { type: 'roll' };
     case 'uno':
       return pickUnoBotMove(game.state as unknown as UnoState, botUid);
+    case 'tuk_tuk_shove':
+      return null;
   }
 }

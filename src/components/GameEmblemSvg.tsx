@@ -134,6 +134,17 @@ export function GameEmblemSvg({
     );
   }
 
+  if (type === 'tuk_tuk_shove') {
+    return (
+      <img
+        src="/assets/aistudio/1798884445715_92ded331.jpg"
+        alt="دفرة التكتك"
+        className={`${className} rounded-[22%] object-cover drop-shadow-[0_6px_12px_rgba(27,11,51,0.55)]`}
+        decoding="async"
+      />
+    );
+  }
+
   // snakes_ladders
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">

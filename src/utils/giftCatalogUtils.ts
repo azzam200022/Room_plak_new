@@ -112,25 +112,29 @@ export function calculateGiftSplit(params: {
   isRoomOwnerPresent: boolean;
   appAdminUid: string;
 }): GiftSplitBreakdown {
-  const safeTotal = Number.isFinite(params.totalAmount)
-    ? Math.max(0, Math.floor(params.totalAmount))
-    : 0;
+  const safeTotal =
+    Number.isSafeInteger(params.totalAmount) && params.totalAmount > 0
+      ? params.totalAmount
+      : Number.isFinite(params.totalAmount) && params.totalAmount > 0
+        ? Math.floor(params.totalAmount)
+        : 0;
   const baseShare = Math.floor(safeTotal / 3);
   const remainder = safeTotal - baseShare * 3;
 
   const hasPresentOwner = Boolean(params.isRoomOwnerPresent && params.roomOwnerUid);
   const recipientShare = baseShare;
   const roomOwnerShare = hasPresentOwner ? baseShare : 0;
-  const appAdminShare = params.appAdminUid
+  const rawAdminShare = params.appAdminUid
     ? hasPresentOwner
       ? baseShare + remainder
       : safeTotal - recipientShare
     : 0;
+  const appAdminShare = Math.max(0, Math.min(safeTotal - recipientShare - roomOwnerShare, rawAdminShare));
 
   const creditsByUid: Record<string, GiftSplitCredit> = {};
 
   const addCredit = (uid: string, amount: number, role: GiftSplitRole) => {
-    if (!uid || amount <= 0) return;
+    if (!uid || !Number.isSafeInteger(amount) || amount <= 0) return;
     if (!creditsByUid[uid]) {
       creditsByUid[uid] = { uid, totalCoins: 0, roles: [] };
     }
@@ -145,6 +149,9 @@ export function calculateGiftSplit(params: {
   addCredit(params.appAdminUid, appAdminShare, 'app_admin');
 
   const totalAllocated = Object.values(creditsByUid).reduce((sum, c) => sum + c.totalCoins, 0);
+  if (totalAllocated > safeTotal) {
+    throw new Error('Gift split conservation violation');
+  }
 
   return {
     totalAmount: safeTotal,

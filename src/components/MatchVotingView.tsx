@@ -3,7 +3,7 @@ import {
   ArrowRight,
   CalendarClock,
   CheckCircle2,
-  Gem,
+  Coins,
   Loader2,
   Lock,
   RefreshCw,
@@ -27,7 +27,7 @@ interface MatchVotingViewProps {
 
 type FilterKey = 'all' | 'today' | 'upcoming' | 'mine' | 'finished';
 
-const QUICK_STAKES = [50, 100, 250, 500] as const;
+const QUICK_STAKES = [100, 1000, 3000] as const;
 
 function formatKickoffAr(ts: number): string {
   try {
@@ -110,7 +110,7 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
   // Stake bottom sheet state
   const [sheetMatch, setSheetMatch] = useState<VotingMatchWithMyVote | null>(null);
   const [sheetChoice, setSheetChoice] = useState<VotingMatchOutcome>('home');
-  const [stakeInput, setStakeInput] = useState<string>('100');
+  const [stakeChoice, setStakeChoice] = useState<100 | 1000 | 3000>(100);
   const [submitting, setSubmitting] = useState(false);
 
   const loadMatches = useCallback(
@@ -150,7 +150,7 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  const userGems = Math.max(0, Math.floor(Number(currentUser.gems) || 0));
+  const userCoins = Math.max(0, Math.floor(Number(currentUser.coins) || 0));
 
   const filteredMatches = useMemo(() => {
     return matches.filter((m) => {
@@ -166,19 +166,19 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
   const openVoteSheet = (match: VotingMatchWithMyVote, choice: VotingMatchOutcome) => {
     if (match.status !== 'upcoming' || nowTs >= match.kickoffAt) return;
     if (match.myVote && match.myVote.choice !== choice) {
-      setToast('لقد صوّت مسبقاً على خيار آخر في هذه المباراة، يمكنك زيادة الجواهر على نفس اختيارك فقط.');
+      setToast('لقد صوّت مسبقاً على خيار آخر في هذه المباراة، يمكنك زيادة الذهب على نفس اختيارك فقط.');
       return;
     }
     gameSoundFx.unlock();
     gameSoundFx.playUiTap();
     setSheetMatch(match);
     setSheetChoice(choice);
-    setStakeInput('100');
+    setStakeChoice(100);
   };
 
-  const stakeValue = Math.max(0, Math.floor(Number(stakeInput) || 0));
+  const stakeValue = stakeChoice;
   const projectedPayout = useMemo(() => {
-    if (!sheetMatch || stakeValue < 10) return 0;
+    if (!sheetMatch) return 0;
     const currentChoicePool =
       sheetChoice === 'home'
         ? sheetMatch.poolHomeGems
@@ -198,12 +198,8 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
 
   const handleConfirmVote = async () => {
     if (!sheetMatch || submitting) return;
-    if (stakeValue < 10) {
-      setToast('الحد الأدنى للتصويت هو 10 جواهر.');
-      return;
-    }
-    if (stakeValue > userGems) {
-      setToast('رصيدك من الجواهر غير كافٍ لإتمام التصويت.');
+    if (stakeValue > userCoins) {
+      setToast('رصيدك من الذهب غير كافٍ لإتمام التصويت.');
       return;
     }
     setSubmitting(true);
@@ -217,7 +213,7 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
       setMatches((prev) => prev.map((m) => (m.id === res.match.id ? res.match : m)));
       if (res.user && onUserUpdated) onUserUpdated(res.user);
       setSheetMatch(null);
-      setToast(`تم تسجيل تصويتك بـ ${stakeValue.toLocaleString('en-US')} جوهرة بنجاح!`);
+      setToast(`تم تسجيل تصويتك بـ ${stakeValue.toLocaleString('en-US')} ذهب بنجاح!`);
       gameSoundFx.playUiTap();
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'تعذر تسجيل التصويت.');
@@ -280,9 +276,9 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
         </div>
 
         <div className="relative z-10 flex shrink-0 items-center gap-2">
-          <div className="flex items-center gap-1 rounded-xl border border-[#48C6EF]/45 bg-[#0f2438]/85 px-2.5 py-1.5 font-mono-num text-xs font-black text-[#c7f2ff] tabular-nums backdrop-blur-sm">
-            <Gem className="h-3.5 w-3.5 text-[#48C6EF]" />
-            <span>{userGems.toLocaleString('en-US')}</span>
+          <div className="flex items-center gap-1 rounded-xl border border-[#F0B53D]/45 bg-[#2d1b06]/85 px-2.5 py-1.5 font-mono-num text-xs font-black text-[#ffe7a3] tabular-nums backdrop-blur-sm">
+            <Coins className="h-3.5 w-3.5 text-[#F0B53D]" />
+            <span>{userCoins.toLocaleString('en-US')}</span>
           </div>
           <button
             type="button"
@@ -373,7 +369,7 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
 
               const statusLabel =
                 m.status === 'cancelled'
-                  ? 'ملغاة · أُرجعت الجواهر'
+                  ? 'ملغاة · أُرجع الذهب'
                   : m.status === 'finished'
                     ? `انتهت · ${m.result ? choiceText(m, m.result) : '—'}`
                     : locked
@@ -442,10 +438,10 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
                   {/* Pool Summary Bar */}
                   <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5 text-[11px] text-purple-100/85">
                     <span className="inline-flex items-center gap-1 font-bold tabular-nums">
-                      <Gem className="h-3.5 w-3.5 text-teal-300" />
+                      <Coins className="h-3.5 w-3.5 text-amber-300" />
                       <span>مجموع الصندوق:</span>
-                      <strong className="font-mono-num text-teal-200">
-                        {pool.toLocaleString('en-US')}
+                      <strong className="font-mono-num text-amber-200">
+                        {pool.toLocaleString('en-US')} ذهب
                       </strong>
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono-num font-bold text-slate-300 tabular-nums">
@@ -522,7 +518,7 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
                       <span className="inline-flex items-center gap-1.5">
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                         <span>
-                          اختيارك: {choiceText(m, m.myVote.choice)} ({m.myVote.amountGems.toLocaleString('en-US')} جوهرة)
+                          اختيارك: {choiceText(m, m.myVote.choice)} ({m.myVote.amountGems.toLocaleString('en-US')} ذهب)
                         </span>
                       </span>
                       <span className="font-mono-num font-black tabular-nums">
@@ -576,61 +572,53 @@ export const MatchVotingView: React.FC<MatchVotingViewProps> = ({
 
             <div className="mt-4">
               <div className="mb-2 flex items-center justify-between text-xs font-bold">
-                <span className="text-amber-100">مبلغ التصويت</span>
-                <span className="font-mono-num text-teal-300 tabular-nums">
-                  متاح: {userGems.toLocaleString('en-US')}
+                <span className="text-amber-100">مبلغ التصويت (ذهب فقط)</span>
+                <span className="font-mono-num text-amber-300 tabular-nums">
+                  متاح: {userCoins.toLocaleString('en-US')} ذهب
                 </span>
               </div>
 
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 {QUICK_STAKES.map((amt) => (
                   <button
                     key={amt}
                     type="button"
-                    onClick={() => setStakeInput(String(amt))}
-                    className={`min-h-[42px] rounded-xl border font-mono-num text-xs font-black tabular-nums ${
+                    data-testid={`vote-stake-${amt}`}
+                    onClick={() => setStakeChoice(amt)}
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border font-mono-num text-xs font-black tabular-nums transition-all ${
                       stakeValue === amt
-                        ? 'border-teal-200 bg-teal-400 text-[#062426]'
-                        : 'border-white/15 bg-white/[0.05] text-teal-100'
+                        ? 'border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#1b0936] shadow'
+                        : 'border-white/15 bg-white/[0.05] text-amber-100 hover:bg-white/10'
                     }`}
                   >
-                    {amt}
+                    <Coins className={`h-3.5 w-3.5 ${stakeValue === amt ? 'text-[#1b0936]' : 'text-amber-300'}`} />
+                    <span>{amt.toLocaleString('en-US')}</span>
                   </button>
                 ))}
               </div>
-
-              <input
-                type="number"
-                min={10}
-                step={10}
-                value={stakeInput}
-                onChange={(e) => setStakeInput(e.target.value)}
-                placeholder="مبلغ مخصص (الحد الأدنى 10)"
-                className="mt-2.5 min-h-[46px] w-full rounded-2xl border border-white/15 bg-black/35 px-4 font-mono-num text-sm font-bold text-white outline-none focus:border-teal-300"
-              />
             </div>
 
-            <div className="mt-3 rounded-2xl border border-teal-300/30 bg-teal-500/10 p-3 text-xs">
+            <div className="mt-3 rounded-2xl border border-amber-300/30 bg-amber-500/10 p-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-teal-100/90">الربح المتوقع حالياً (قابل للتغير)</span>
-                <span className="font-mono-num text-sm font-black text-teal-300 tabular-nums">
-                  {projectedPayout.toLocaleString('en-US')} جوهرة
+                <span className="text-amber-100/90">الربح المتوقع حالياً (قابل للتغير)</span>
+                <span className="font-mono-num text-sm font-black text-amber-300 tabular-nums">
+                  {projectedPayout.toLocaleString('en-US')} ذهب
                 </span>
               </div>
               <p className="mt-1.5 text-[10.5px] leading-relaxed text-purple-100/75">
-                إذا أُلغيت المباراة تعود الجواهر لأصحابها. وإذا انتهت ولم يصوّت أحد على النتيجة الصحيحة يخسر المصوّتون جواهرهم.
+                إذا أُلغيت المباراة يعود الذهب لأصحابه. وإذا انتهت ولم يصوّت أحد على النتيجة الصحيحة يخسر المصوّتون ذهبهم.
               </p>
             </div>
 
             <button
               type="button"
-              disabled={submitting || stakeValue < 10}
+              disabled={submitting}
               data-testid="confirm-match-vote-btn"
               onClick={() => void handleConfirmVote()}
-              className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-teal-400 to-emerald-400 text-sm font-black text-[#052325] shadow-lg active:scale-95 disabled:opacity-50"
+              className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-amber-400 to-amber-500 text-sm font-black text-[#1b0936] shadow-lg active:scale-95 disabled:opacity-50"
             >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gem className="h-4 w-4" />}
-              <span>تأكيد التصويت بـ {stakeValue.toLocaleString('en-US')} جوهرة</span>
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Coins className="h-4 w-4" />}
+              <span>تأكيد التصويت بـ {stakeValue.toLocaleString('en-US')} ذهب</span>
             </button>
           </div>
         </div>

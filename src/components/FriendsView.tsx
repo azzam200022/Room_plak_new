@@ -54,6 +54,7 @@ const GAME_TYPE_LABEL: Record<string, string> = {
   domino: 'دومينو',
   chess: 'شطرنج',
   snakes_ladders: 'السلم والثعبان',
+  tuk_tuk_shove: 'دفرة التكتك',
 };
 
 function formatRelativePlayed(ts: number): string {

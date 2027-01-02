@@ -870,11 +870,11 @@ export function RoomEventModal({
               </button>
             </div>
           ) : selectedView === 'boxes' ? (
-            /* Step 2C: Settings for Mystery Gift Boxes (12) */
+            /* Step 2C: Settings for Mystery Gift Boxes (up to 16) */
             <div className="space-y-3 rounded-2xl border border-amber-300/25 bg-[#170931]/90 p-3.5">
               <MysteryBoxesPreviewArt />
               <p className="text-xs leading-relaxed text-purple-100/90">
-                اخفِ هدية واحدة عشوائياً داخل صناديق الهدايا وافتحها واحداً تلو الآخر أمام الجميع حتى يظهر الصندوق الذهبي.
+                اختر أي هدية لإخفائها داخل الصناديق. عند ظهور الصندوق الفائز تُرسل الهدية يدوياً من صاحب الفعالية أو أي عضو في الغرفة.
               </p>
 
               <div className="space-y-1.5">
@@ -898,11 +898,14 @@ export function RoomEventModal({
               </div>
 
               <div className="space-y-1.5">
-                <p className="text-[11px] font-bold text-amber-200">اختر الهدية المخفية</p>
-                <div className="grid max-h-[148px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5">
-                  {enabledGifts.slice(0, 18).map((g) => {
+                <p className="text-[11px] font-bold text-amber-200">
+                  اختر أي هدية ({enabledGifts.length})
+                </p>
+                <div className="grid max-h-[188px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5">
+                  {enabledGifts.map((g) => {
                     const active = selectedGift?.id === g.id;
                     const mediaUrl = sanitizeDisplayMediaUrl(g.imageUrl);
+                    const isGems = g.currency === 'gems';
                     return (
                       <button
                         key={g.id}
@@ -923,8 +926,12 @@ export function RoomEventModal({
                         <span className="max-w-full truncate text-[10px] font-bold text-white">
                           {g.name}
                         </span>
-                        <span className="font-mono-num text-[9.5px] font-extrabold text-amber-300">
-                          {g.price.toLocaleString()}
+                        <span
+                          className={`font-mono-num text-[9.5px] font-extrabold ${
+                            isGems ? 'text-sky-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {g.price.toLocaleString()} {isGems ? 'جوهرة' : 'ذهب'}
                         </span>
                       </button>
                     );
@@ -935,14 +942,14 @@ export function RoomEventModal({
               {roomAudience.length > 0 && (
                 <div className="space-y-1">
                   <p className="text-[10.5px] font-bold text-purple-200/85">
-                    مستلم الهدية (اختياري — يمكنك اختياره بعد الكشف)
+                    مستلم مقترح (اختياري — تُرسل الهدية يدوياً بعد الكشف)
                   </p>
                   <select
                     value={preselectedRecipientUid}
                     onChange={(e) => setPreselectedRecipientUid(e.target.value)}
                     className="min-h-[36px] w-full rounded-xl border border-white/15 bg-[#0e0620] px-2.5 text-xs text-white focus:border-amber-300/60 focus:outline-none"
                   >
-                    <option value="">تحديد المستلم بعد فتح الصندوق الفائز</option>
+                    <option value="">تحديد الفائز بعد فتح الصندوق الفائز</option>
                     {roomAudience.map((m) => (
                       <option key={m.uid} value={m.uid}>
                         {m.displayName}
@@ -954,11 +961,7 @@ export function RoomEventModal({
 
               <button
                 type="button"
-                disabled={
-                  busy ||
-                  !selectedGift ||
-                  (!isUnlimited && currentUser.coins < (selectedGift?.price ?? 0))
-                }
+                disabled={busy || !selectedGift}
                 data-testid="start-boxes-event-btn"
                 onClick={() => void handleStartBoxes()}
                 className="luxe-gold-btn flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl text-xs font-black disabled:opacity-50"
@@ -968,7 +971,7 @@ export function RoomEventModal({
                 ) : (
                   <>
                     <Gift className="h-4 w-4" aria-hidden="true" />
-                    <span>فتح الصناديق للمستخدمين في الغرفة ({boxCount})</span>
+                    <span>بدء صناديق الهدايا ({boxCount})</span>
                   </>
                 )}
               </button>

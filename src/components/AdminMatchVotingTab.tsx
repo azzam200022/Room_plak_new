@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Ban,
   CalendarPlus,
-  Gem,
+  Coins,
   Loader2,
   Pencil,
   RefreshCw,
@@ -145,8 +145,8 @@ export const AdminMatchVotingTab: React.FC<AdminMatchVotingTabProps> = ({
       setMatches(res.matches ?? []);
       setStatusMsg(
         decision === 'cancelled'
-          ? `تم إلغاء مباراة ${m.homeTeam} × ${m.awayTeam} واسترجاع الجواهر لأصحابها.`
-          : `تمت تسوية مباراة ${m.homeTeam} × ${m.awayTeam} وتوزيع صندوق الجواهر على الفائزين.`
+          ? `تم إلغاء مباراة ${m.homeTeam} × ${m.awayTeam} واسترجاع الذهب لأصحابه.`
+          : `تمت تسوية مباراة ${m.homeTeam} × ${m.awayTeam} وتوزيع صندوق الذهب على الفائزين.`
       );
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'تعذر تسوية المباراة.');
@@ -309,7 +309,7 @@ export const AdminMatchVotingTab: React.FC<AdminMatchVotingTabProps> = ({
                     </p>
                     <p className="mt-0.5 font-mono-num text-[11px] text-slate-300 tabular-nums">
                       {new Date(m.kickoffAt).toLocaleString('ar-EG')} ·{' '}
-                      <Gem className="inline h-3 w-3 text-teal-300" /> {m.totalPoolGems.toLocaleString('en-US')} جوهرة ·{' '}
+                      <Coins className="inline h-3 w-3 text-amber-300" /> {m.totalPoolGems.toLocaleString('en-US')} ذهب ·{' '}
                       <Users className="inline h-3 w-3 text-amber-300" /> {m.votersCount} مصوّت
                     </p>
                     <p className="mt-1 font-mono-num text-[10.5px] text-purple-200/80 tabular-nums">
@@ -377,7 +377,7 @@ export const AdminMatchVotingTab: React.FC<AdminMatchVotingTabProps> = ({
                 ) : (
                   <p className="mt-2.5 border-t border-white/10 pt-2 text-[11px] font-bold text-emerald-300">
                     {m.status === 'cancelled'
-                      ? 'ملغاة — تم استرجاع الجواهر للمصوتين.'
+                      ? 'ملغاة — تم استرجاع الذهب للمصوتين.'
                       : `مكتملة ومسوّاة · النتيجة: ${
                           m.result === 'home'
                             ? `فوز ${m.homeTeam}`

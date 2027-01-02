@@ -15,6 +15,7 @@ interface GameLeagueModalProps {
 }
 
 const GAME_TABS: ReadonlyArray<{ type: RoomGameType; label: string; iconUrl: string }> = [
+  { type: 'tuk_tuk_shove', label: 'دفرة التكتك', iconUrl: '/assets/aistudio/1798884445715_92ded331.jpg' },
   { type: 'uno', label: 'أونو', iconUrl: '/assets/games-hub/royal/uno.webp' },
   { type: 'domino', label: 'الدومينو', iconUrl: '/assets/games-hub/royal/domino.webp' },
   { type: 'snakes_ladders', label: 'الحية والدرج', iconUrl: '/assets/games-hub/royal/snakes_ladders.webp' },

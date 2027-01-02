@@ -32,7 +32,6 @@ import {
   Sparkles,
   Star,
   Trash2,
-  Trophy,
   UserCheck,
   Users,
   Volume2,
@@ -62,8 +61,6 @@ import { findCosmeticItem } from '../data/cosmeticsRegistry';
 import { AnimatedAvatarFrameOverlay, UserVerifyBadge } from './CosmeticVisuals';
 import { GiftSvg } from './GiftArtwork';
 import { QuestsAchievementsView } from './QuestsAchievementsView';
-import { UserTitlesBadges } from './UserTitlesBadges';
-import { calculateUserLevelFromXp, getXpForUserLevel } from '../utils/userLevels';
 import {
   hasUserUnlimitedCoins,
   isUserPrimaryOwner,
@@ -644,7 +641,6 @@ export function ProfileView({
               <h1 className="truncate font-display text-xl font-black text-[#ffe49a] drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]">
                 {currentUser.displayName}
               </h1>
-              <UserTitlesBadges titleIds={currentUser.equippedTitles} max={3} size="xs" />
               {vipBadgeLabel && (
                 <span className="royal-badge-sheen royal-vip-pill inline-flex shrink-0 items-center gap-1 rounded-full border bg-[#2d124e]/95 px-2.5 py-0.5 text-[11px] font-black tracking-wide text-[#ffe082]">
                   <Crown className="royal-crest-glow h-3 w-3 text-[#ffd65c]" aria-hidden="true" />
@@ -1119,60 +1115,6 @@ export function ProfileView({
         />
       ) : profileTab === 'overview' ? (
         <div className="space-y-3">
-          {/* Card: تقدم المستوى الشخصي */}
-          {(() => {
-            const rawXp =
-              typeof currentUser.userXp === 'number' && Number.isFinite(currentUser.userXp)
-                ? currentUser.userXp
-                : getXpForUserLevel(Math.max(1, currentUser.level || 1));
-            const lvl = calculateUserLevelFromXp(rawXp);
-            const effXp = lvl.xp;
-            const displayLvl = Math.max(currentUser.level || 1, lvl.level);
-            return (
-              <section className="rounded-[24px] border border-[#f2ca68]/35 bg-[linear-gradient(155deg,rgba(64,22,108,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82)]">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-amber-300/45 bg-amber-500/20 text-amber-200">
-                      <Trophy className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <div>
-                      <h2 className="font-display text-sm font-black text-white">
-                        المستوى الشخصي {displayLvl}
-                      </h2>
-                      <p className="text-[10px] font-bold" style={{ color: lvl.badgeColor }}>
-                        {lvl.title}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-extrabold">
-                    <span className="font-mono-num text-amber-200">
-                      {effXp.toLocaleString('en-US')} XP
-                    </span>
-                    <span className="text-purple-200/80">
-                      {lvl.nextLevelXp !== null
-                        ? `التالي: ${lvl.nextLevelXp.toLocaleString('en-US')} XP`
-                        : 'أعلى مستوى'}
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full border border-amber-300/25 bg-[#120624]/90">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-l from-[#ffe58f] via-[#f0b43b] to-[#c962e3] transition-all duration-500"
-                      style={{ width: `${Math.max(2, lvl.progressPct)}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] font-bold text-purple-300/80">
-                    <span>{lvl.progressPct}% مكتمل</span>
-                    {lvl.nextLevelXp !== null && (
-                      <span>متبقٍ {lvl.xpToNextLevel.toLocaleString('en-US')} XP للارتقاء</span>
-                    )}
-                  </div>
-                </div>
-              </section>
-            );
-          })()}
-
           {/* Card: غرفتي */}
           <section
             data-testid="profile-my-rooms"
@@ -1242,6 +1184,52 @@ export function ProfileView({
                         <span>إعادة فتح</span>
                       </button>
                     )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Card: الهدايا المستلمة */}
+          <section
+            data-testid="profile-received-gifts"
+            className="rounded-[24px] border border-[#d6a94f]/40 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-4 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,235,175,0.12)]"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="flex items-center gap-1.5 font-display text-base font-black text-white">
+                <Gift className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span>الهدايا المستلمة</span>
+              </h2>
+              <span className="font-mono-num text-[11px] font-bold text-amber-200/85">
+                {receivedGiftsLoading ? '...' : `${receivedGifts.length} نوع`}
+              </span>
+            </div>
+            {receivedGifts.length === 0 ? (
+              <p className="mt-3 py-4 text-center text-xs text-purple-200/70">
+                {receivedGiftsLoading ? 'جاري تحميل الهدايا...' : 'لم تستلم هدايا بعد.'}
+              </p>
+            ) : (
+              <div className="mt-3 grid grid-cols-4 gap-2">
+                {receivedGifts.map((g) => (
+                  <div
+                    key={g.giftId}
+                    className="flex flex-col items-center rounded-2xl border border-[#d8ab52]/30 bg-[linear-gradient(180deg,rgba(65,30,115,0.65)_0%,rgba(30,12,60,0.88)_100%)] px-1.5 py-2.5 text-center"
+                  >
+                    <div className="flex h-11 w-full items-center justify-center overflow-hidden">
+                      <GiftSvg
+                        giftId={g.giftId}
+                        imageUrl={g.imageUrl}
+                        alt={g.giftName}
+                        fillMode={g.imageUrl ? 'cover' : 'contain'}
+                        className={g.imageUrl ? 'h-11 w-11 rounded-xl' : 'h-10 w-10'}
+                      />
+                    </div>
+                    <span className="mt-1 w-full truncate text-[10px] font-bold text-white">
+                      {g.giftName}
+                    </span>
+                    <span className="font-mono-num mt-0.5 text-[11px] font-black text-amber-300">
+                      ×{g.count.toLocaleString('en-US')}
+                    </span>
                   </div>
                 ))}
               </div>

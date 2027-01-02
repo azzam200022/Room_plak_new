@@ -22,6 +22,7 @@ export interface RoyalGameCardProps {
 const ROYAL_CARD_FRAME_URL = '/assets/games-hub/royal/card_frame.webp';
 
 function GameArt({
+  gameType,
   iconUrl,
   title,
   sizeClass,
@@ -38,7 +39,9 @@ function GameArt({
       loading="eager"
       decoding="async"
       draggable={false}
-      className={`${sizeClass} object-contain drop-shadow-[0_10px_18px_rgba(4,2,14,0.88)] transition-transform duration-200 group-hover:scale-105`}
+      className={`${sizeClass} ${
+        gameType === 'tuk_tuk_shove' ? 'rounded-[22%] object-cover' : 'object-contain'
+      } drop-shadow-[0_10px_18px_rgba(4,2,14,0.88)] transition-transform duration-200 group-hover:scale-105`}
     />
   );
 }

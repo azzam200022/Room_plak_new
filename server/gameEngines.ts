@@ -8,7 +8,14 @@ import type {
   RoomGamePlayer,
   RoomGameState,
   RoomGameType,
+  TukTukShoveState,
 } from '../src/types.ts';
+import {
+  applyTukTukLaunch,
+  createInitialTukTukState,
+  getTukTukColorForSeat,
+  getTukTukRankingScore,
+} from '../src/game-engine/tukTukEngine.ts';
 
 export interface GameActionResult {
   ok: boolean;
@@ -45,6 +52,8 @@ export function getGameArabicTitle(gameType: RoomGameType): string {
       return 'الشطرنج';
     case 'uno':
       return 'أونو';
+    case 'tuk_tuk_shove':
+      return 'دفرة التكتك';
   }
 }
 
@@ -2064,12 +2073,15 @@ export function createGameSession(
     teamMode?: 'solo' | 'teams';
     matchMode?: DominoMatchMode;
     targetPoints?: number;
+    tukTukMode?: 'fast' | 'classic';
   }
 ): RoomGameState {
   const scope: GameScope = options?.scope ?? (options?.roomId ? 'room' : 'online');
   const maxPlayers = normalizeMaxPlayers(gameType, options?.maxPlayers);
   const teamMode: 'solo' | 'teams' =
     maxPlayers === 4 && options?.teamMode === 'teams' ? 'teams' : 'solo';
+  const tukTukMode: 'fast' | 'classic' =
+    options?.tukTukMode === 'classic' ? 'classic' : 'fast';
   const hostWithTeam: RoomGamePlayer = {
     ...host,
     team: teamMode === 'teams' ? 1 : undefined,
@@ -2091,6 +2103,22 @@ export function createGameSession(
     case 'uno':
       base = createUnoGame(id, scope, hostWithTeam, options?.roomId);
       break;
+    case 'tuk_tuk_shove':
+      base = {
+        id,
+        scope,
+        roomId: options?.roomId,
+        gameType: 'tuk_tuk_shove',
+        tukTukMode,
+        status: 'waiting',
+        hostUid: hostWithTeam.uid,
+        players: [{ ...hostWithTeam, seat: 0, color: getTukTukColorForSeat(0) }],
+        currentTurnUid: hostWithTeam.uid,
+        state: createInitialTukTukState([hostWithTeam], Date.now(), tukTukMode) as unknown as Record<string, unknown>,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      break;
   }
   return {
     ...base,
@@ -2100,6 +2128,7 @@ export function createGameSession(
     })),
     maxPlayers,
     teamMode,
+    ...(gameType === 'tuk_tuk_shove' ? { tukTukMode } : {}),
     visibility: options?.visibility,
     invitedUids: options?.invitedUids,
   };
@@ -2113,7 +2142,8 @@ export function createRoomGame(
   maxPlayers?: 2 | 4,
   matchMode?: DominoMatchMode,
   targetPoints?: number,
-  teamMode?: 'solo' | 'teams'
+  teamMode?: 'solo' | 'teams',
+  tukTukMode?: 'fast' | 'classic'
 ): RoomGameState {
   return createGameSession(id, gameType, host, {
     scope: 'room',
@@ -2122,6 +2152,7 @@ export function createRoomGame(
     teamMode,
     matchMode,
     targetPoints,
+    tukTukMode,
   });
 }
 
@@ -2160,6 +2191,12 @@ export function joinRoomGame(
   } else if (game.gameType === 'uno') {
     const st = nextState as unknown as UnoState;
     nextState.hands = { ...st.hands, [player.uid]: [] };
+  } else if (game.gameType === 'tuk_tuk_shove') {
+    nextState = createInitialTukTukState(
+      nextPlayers,
+      Date.now(),
+      game.tukTukMode === 'classic' ? 'classic' : 'fast'
+    ) as unknown as Record<string, unknown>;
   }
 
   return {
@@ -2259,6 +2296,12 @@ export function startRoomGame(game: RoomGameState, actorUid: string): GameAction
       ...nextState,
       ...makeChessTurnTiming(Date.now()),
     };
+  } else if (game.gameType === 'tuk_tuk_shove') {
+    nextState = createInitialTukTukState(
+      game.players,
+      Date.now(),
+      game.tukTukMode === 'classic' ? 'classic' : 'fast'
+    ) as unknown as Record<string, unknown>;
   }
 
   return {
@@ -2363,6 +2406,20 @@ export function applyForfeitAction(
       nextState.turnStartsAt = timing.turnStartsAt;
       nextState.turnDurationMs = timing.turnDurationMs;
       nextState.turnDeadlineAt = timing.turnDeadlineAt;
+    }
+  }
+  if (game.gameType === 'tuk_tuk_shove') {
+    const tst = nextState as unknown as TukTukShoveState;
+    if (tst.entities?.[actorUid] && tst.entities[actorUid].alive) {
+      nextState.entities = {
+        ...tst.entities,
+        [actorUid]: {
+          ...tst.entities[actorUid],
+          alive: false,
+          eliminatedAt: now,
+        },
+      };
+      nextState.eliminatedOrder = [...(tst.eliminatedOrder ?? []), actorUid];
     }
   }
 
@@ -2487,6 +2544,27 @@ export function applyGameAction(
           : undefined,
         targetUid: action.targetUid ? String(action.targetUid) : undefined,
       });
+    case 'tuk_tuk_shove': {
+      if (game.status !== 'playing') {
+        return { ok: false, error: 'المباراة ليست قيد اللعب.' };
+      }
+      if (actionType !== 'launch') {
+        return { ok: false, error: 'حركة غير صالحة.' };
+      }
+      const st = game.state as unknown as TukTukShoveState;
+      const launchRes = applyTukTukLaunch(st, actorUid, action.dx, action.dy, action.power, Date.now());
+      if (!launchRes.ok || !launchRes.state) {
+        return { ok: false, error: launchRes.error ?? 'تعذّر إطلاق التكتك.' };
+      }
+      return {
+        ok: true,
+        game: {
+          ...game,
+          state: launchRes.state as unknown as Record<string, unknown>,
+          updatedAt: Date.now(),
+        },
+      };
+    }
   }
 }
 
@@ -2566,6 +2644,9 @@ function scorePlayerProgressForRanking(game: RoomGameState, player: RoomGamePlay
     const st = game.state as unknown as UnoState;
     const count = st.hands?.[player.uid]?.length ?? st.handCounts?.[player.uid] ?? 7;
     return 10_000 - count * 100;
+  }
+  if (game.gameType === 'tuk_tuk_shove') {
+    return getTukTukRankingScore(game.state as unknown as TukTukShoveState, player.uid);
   }
   return 100 - player.seat;
 }

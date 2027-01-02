@@ -643,9 +643,70 @@ export interface AuditLogEntry {
   createdAt: number;
 }
 
-export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno';
+export type RoomGameType = 'domino' | 'snakes_ladders' | 'chess' | 'uno' | 'tuk_tuk_shove';
 
 export type GameScope = 'room' | 'online';
+
+export type TukTukColor = 'yellow' | 'red' | 'green' | 'blue';
+
+export type TukTukGameMode = 'fast' | 'classic';
+
+export interface TukTukEntityState {
+  uid: string;
+  color: TukTukColor;
+  team?: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  alive: boolean;
+  eliminatedAt?: number;
+  respawnAt?: number;
+  spawnShieldUntil?: number;
+  fallProgress?: number;
+  kos: number;
+  lastLaunchAt: number;
+  lastHitByUid?: string;
+  lastHitAt?: number;
+}
+
+export interface TukTukVfxEvent {
+  seq: number;
+  type: 'launch' | 'collision' | 'splash' | 'shrink_warn' | 'shrink';
+  x: number;
+  y: number;
+  intensity: number;
+  uid?: string;
+  targetUid?: string;
+  at: number;
+}
+
+export interface TukTukShoveState {
+  mode: TukTukGameMode;
+  targetFalls: number;
+  playerFalls: Record<string, number>;
+  teamFalls: Record<number, number>;
+  entities: Record<string, TukTukEntityState>;
+  bridgeRadius: number;
+  targetBridgeRadius: number;
+  initialBridgeRadius: number;
+  minBridgeRadius: number;
+  shrinkLevel: number;
+  maxShrinkLevels: number;
+  shrinkIntervalMs: number;
+  shrinkWarningMs: number;
+  nextShrinkAt: number;
+  warningActive: boolean;
+  startedAt: number;
+  lastTickAt: number;
+  elapsedMs: number;
+  eventSeq: number;
+  events: TukTukVfxEvent[];
+  eliminatedOrder: string[];
+  lastEvent: string;
+  launchCooldownMs: number;
+}
 
 export type DominoMatchMode = 'single_round' | 'points';
 
@@ -719,8 +780,11 @@ export interface RoomGameState {
   gameType: RoomGameType;
   maxPlayers?: 2 | 4;
   teamMode?: 'solo' | 'teams';
+  teamMatchStage?: 'partner_invite' | 'searching_opponents';
+  teamPartnerUid?: string;
   matchMode?: DominoMatchMode;
   targetPoints?: number;
+  tukTukMode?: TukTukGameMode;
   entryFee?: number;
   stakeCurrency?: CurrencyType;
   status: 'waiting' | 'playing' | 'finished';
@@ -746,6 +810,9 @@ export interface OnlineGameInvite {
   fromAvatar?: string;
   toUid: string;
   status: 'pending' | 'accepted' | 'declined' | 'expired';
+  isTeamPartnerInvite?: boolean;
+  entryFee?: number;
+  stakeCurrency?: CurrencyType;
   createdAt: number;
 }
 
@@ -849,9 +916,12 @@ export interface RoomBoxesEvent {
   giftId: string;
   giftName: string;
   giftPrice: number;
+  giftCurrency?: CurrencyType;
   giftImageUrl?: string;
   recipientUid?: string;
   recipientName?: string;
+  deliveredByUid?: string;
+  deliveredByName?: string;
   boxes: MysteryBoxItem[];
   winningBoxIndex?: number;
   giftDelivered: boolean;

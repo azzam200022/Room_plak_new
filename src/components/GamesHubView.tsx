@@ -58,14 +58,20 @@ interface GamesHubViewProps {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
       teamMode?: 'solo' | 'teams';
-      stakeCurrency?: 'coins' | 'gems';
+      tukTukMode?: 'fast' | 'classic';
+      stakeCurrency?: 'coins';
       entryFee?: number;
     }
   ) => Promise<void>;
   onStartPractice: (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
+      tukTukMode?: 'fast' | 'classic';
+    }
   ) => Promise<void>;
   onChallengeFriend: (
     gameType: RoomGameType,
@@ -75,7 +81,8 @@ interface GamesHubViewProps {
       matchMode?: DominoMatchMode;
       targetPoints?: number;
       teamMode?: 'solo' | 'teams';
-      stakeCurrency?: 'coins' | 'gems';
+      tukTukMode?: 'fast' | 'classic';
+      stakeCurrency?: 'coins';
       entryFee?: number;
     }
   ) => Promise<void>;
@@ -91,6 +98,14 @@ interface GamesHubViewProps {
 }
 
 export const HUB_GAMES: HubGameMeta[] = [
+  {
+    type: 'tuk_tuk_shove',
+    title: 'دفرة التكتك',
+    shortDesc: 'ادفع منافسيك بالتكتك فوق جسر دجلة قبل أن يتقلص كل 15 ثانية!',
+    iconUrl: '/assets/aistudio/1798884445715_92ded331.jpg',
+    playersBadge: '1v1 • 2v2 • 4 FFA',
+    supportsFour: true,
+  },
   {
     type: 'uno',
     title: 'أونو • صوتنا',
@@ -130,6 +145,16 @@ function getGameTitle(type: RoomGameType): string {
 }
 
 const GAME_PREFETCH_URLS: Partial<Record<RoomGameType, string[]>> = {
+  tuk_tuk_shove: [
+    '/assets/tuktuk/bridge.webp',
+    '/assets/tuktuk/tuktuk_yellow.webp',
+    '/assets/tuktuk/tuktuk_red.webp',
+    '/assets/tuktuk/tuktuk_green.webp',
+    '/assets/tuktuk/tuktuk_blue.webp',
+    '/assets/tuktuk/flag_you.webp',
+    '/assets/tuktuk/splash.webp',
+    '/assets/tuktuk/spark.webp',
+  ],
   uno: [
     '/assets/uno/ui_v3/table_royal_v3.webp',
     '/assets/uno/ui_v3/color_ring_v3.png',
@@ -234,7 +259,7 @@ export function GamesHubView({
   const [selectedGameType, setSelectedGameType] = useState<RoomGameType | null>(null);
   const [showMatchVoting, setShowMatchVoting] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
-  const [featuredGameType, setFeaturedGameType] = useState<RoomGameType>('uno');
+  const [featuredGameType, setFeaturedGameType] = useState<RoomGameType>('tuk_tuk_shove');
   const [gameLeagues, setGameLeagues] = useState<Partial<Record<RoomGameType, GameLeagueSnapshot>> | null>(null);
   const [leaguesLoading, setLeaguesLoading] = useState(false);
 
@@ -281,6 +306,7 @@ export function GamesHubView({
       snakes_ladders: 0,
       chess: 0,
       uno: 0,
+      tuk_tuk_shove: 0,
     };
     const seen = new Set<string>();
     for (const g of [
@@ -571,7 +597,7 @@ export function GamesHubView({
               تصويت الفرق
             </h2>
             <p className="line-clamp-1 text-[11px] font-bold text-purple-100/90">
-              توقّع نتيجة فريقك المفضل واربح الجواهر
+              توقّع نتيجة فريقك المفضل واربح الذهب
             </p>
           </div>
         </div>
@@ -720,9 +746,16 @@ export function GamesHubView({
                 <Avatar src={inv.fromAvatar} name={inv.fromName} size="sm" />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-extrabold text-white">
-                    تحدي {getGameTitle(inv.gameType)} من {inv.fromName}
+                    {inv.isTeamPartnerInvite
+                      ? `دعوة فريق 2 ضد 2 في ${getGameTitle(inv.gameType)} من ${inv.fromName}`
+                      : `تحدي ${getGameTitle(inv.gameType)} من ${inv.fromName}`}
                   </p>
-                  <p className="text-[11px] text-amber-200/80">مباراة أونلاين فورية</p>
+                  <p className="text-[11px] text-amber-200/80">
+                    {inv.isTeamPartnerInvite
+                      ? 'انضم لفريق صديقك لتبدأ المطابقة ضد فريق آخر'
+                      : 'مباراة أونلاين فورية'}
+                    {inv.entryFee ? ` · ${inv.entryFee.toLocaleString('en-US')} ذهب` : ''}
+                  </p>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -1010,7 +1043,10 @@ export function GamesHubView({
               ...(selectedGame.type === 'domino'
                 ? { matchMode: cfg.matchMode, targetPoints: cfg.targetPoints }
                 : {}),
-              stakeCurrency: cfg.stakeCurrency,
+              ...(selectedGame.type === 'tuk_tuk_shove'
+                ? { tukTukMode: cfg.tukTukMode ?? 'fast' }
+                : {}),
+              stakeCurrency: 'coins',
               entryFee: cfg.entryFee,
             });
             setSelectedGameType(null);
@@ -1034,6 +1070,9 @@ export function GamesHubView({
                 teamMode: cfg.teamMode,
                 ...(selectedGame.type === 'domino'
                   ? { matchMode: cfg.matchMode, targetPoints: cfg.targetPoints }
+                  : {}),
+                ...(selectedGame.type === 'tuk_tuk_shove'
+                  ? { tukTukMode: cfg.tukTukMode ?? 'fast' }
                   : {}),
               }
             );
@@ -1060,10 +1099,14 @@ export function GamesHubView({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-base font-black text-amber-200">
-                  تحدي صديق في {getGameTitle(challengeContext.gameType)}
+                  {challengeContext.config.teamMode === 'teams'
+                    ? `اختر شريكك في فريق ${getGameTitle(challengeContext.gameType)} (2 ضد 2)`
+                    : `تحدي صديق في ${getGameTitle(challengeContext.gameType)}`}
                 </h2>
                 <p className="text-[11px] text-purple-100/80">
-                  تُرسل دعوة فورية وتبدأ المباراة عند قبوله
+                  {challengeContext.config.teamMode === 'teams'
+                    ? 'تُرسل له دعوة للانضمام لفريقك، وعند قبوله تبدأ المطابقة ضد فريقين آخرين'
+                    : 'تُرسل دعوة فورية وتبدأ المباراة عند قبوله'}
                 </p>
               </div>
               <button
@@ -1114,7 +1157,10 @@ export function GamesHubView({
                               ...(gameType === 'domino'
                                 ? { matchMode: config.matchMode, targetPoints: config.targetPoints }
                                 : {}),
-                              stakeCurrency: config.stakeCurrency,
+                              ...(gameType === 'tuk_tuk_shove'
+                                ? { tukTukMode: config.tukTukMode ?? 'fast' }
+                                : {}),
+                              stakeCurrency: 'coins',
                               entryFee: config.entryFee,
                             }
                           );
@@ -1126,6 +1172,8 @@ export function GamesHubView({
                     >
                       {busyKey === `ch_${friend.uid}` ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : challengeContext.config.teamMode === 'teams' ? (
+                        'دعوة للفريق'
                       ) : (
                         'إرسال تحدي'
                       )}

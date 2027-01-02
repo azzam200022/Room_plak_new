@@ -34,6 +34,7 @@ const GAME_TITLES: Record<RoomGameType, string> = {
   domino: 'الدومينو 3D',
   chess: 'الشطرنج 3D',
   uno: 'أونو 3D',
+  tuk_tuk_shove: 'دفرة التكتك',
 };
 
 const GAME_DIFFICULTY: Record<RoomGameType, string> = {
@@ -41,6 +42,7 @@ const GAME_DIFFICULTY: Record<RoomGameType, string> = {
   domino: 'متوسط',
   chess: 'متقدم',
   uno: 'متوسط',
+  tuk_tuk_shove: 'سريع وحماسي',
 };
 
 const SEAT_DOT_CLASSES = [
@@ -449,19 +451,27 @@ export const MatchmakingSearchModal: React.FC<MatchmakingSearchModalProps> = ({
           {/* Main Header Copy */}
           <div className="relative z-10 text-center">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/30 bg-purple-950/65 px-3 py-0.5 text-[11px] font-bold text-amber-200/90">
-              <span>{GAME_TITLES[game.gameType]}</span>
+              <span>{GAME_TITLES[game.gameType]}{game.teamMode === 'teams' ? ' · 2 ضد 2' : ''}</span>
             </span>
 
             <h2 className="mt-2 bg-gradient-to-b from-[#fef9c3] via-[#fcd34d] to-[#d97706] bg-clip-text font-display text-xl font-black leading-snug text-transparent drop-shadow-[0_2px_10px_rgba(245,158,11,0.35)] sm:text-[22px]">
-              جاري البحث عن لاعبين لتبدأ المباراة
+              {game.teamMode === 'teams'
+                ? game.teamMatchStage === 'searching_opponents'
+                  ? 'جاري البحث عن فريق منافس (2 ضد 2)'
+                  : 'بانتظار قبول شريكك للفريق'
+                : 'جاري البحث عن لاعبين لتبدأ المباراة'}
             </h2>
 
             <p className="mt-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-purple-100/90">
               <GoldLightningSvg className="h-3.5 w-3.5 shrink-0" />
               <span>
-                {continuePulse
-                  ? 'مستمر في البحث عن أقرب منافسين جاهزين...'
-                  : 'الانتظار... قد يستغرق بضع ثوانٍ فقط'}
+                {game.teamMode === 'teams'
+                  ? game.teamMatchStage === 'searching_opponents'
+                    ? 'فريقك مكتمل (2/2)! نبحث عن ثنائي آخر لتبدأ المواجهة'
+                    : 'فور قبول شريكك للدعوة سيبدأ البحث تلقائياً عن فريق منافس'
+                  : continuePulse
+                    ? 'مستمر في البحث عن أقرب منافسين جاهزين...'
+                    : 'الانتظار... قد يستغرق بضع ثوانٍ فقط'}
               </span>
             </p>
           </div>
@@ -528,12 +538,28 @@ export const MatchmakingSearchModal: React.FC<MatchmakingSearchModalProps> = ({
                         {isSeatHost ? (
                           <>
                             <Crown className="h-2.5 w-2.5 text-amber-300" aria-hidden="true" />
-                            <span>{isSelf ? 'أنت · متصل' : 'المضيف · متصل'}</span>
+                            <span>
+                              {game.teamMode === 'teams'
+                                ? isSelf
+                                  ? 'أنت · فريقك'
+                                  : 'القائد · فريقك'
+                                : isSelf
+                                  ? 'أنت · متصل'
+                                  : 'المضيف · متصل'}
+                            </span>
                           </>
                         ) : (
                           <>
                             <Check className="h-2.5 w-2.5" aria-hidden="true" />
-                            <span>{isSelf ? 'أنت · متصل' : 'متصل · جاهز'}</span>
+                            <span>
+                              {game.teamMode === 'teams'
+                                ? isSelf
+                                  ? 'أنت · فريقك'
+                                  : 'شريكك · جاهز'
+                                : isSelf
+                                  ? 'أنت · متصل'
+                                  : 'متصل · جاهز'}
+                            </span>
                           </>
                         )}
                       </p>
@@ -541,6 +567,21 @@ export const MatchmakingSearchModal: React.FC<MatchmakingSearchModalProps> = ({
                   </div>
                 );
               }
+
+              const emptyLabel =
+                game.teamMode === 'teams'
+                  ? idx === 1
+                    ? 'شريكك'
+                    : `منافس ${idx - 1}`
+                  : `مقعد ${idx + 1}`;
+              const emptySub =
+                game.teamMode === 'teams'
+                  ? idx === 1
+                    ? 'بانتظار القبول...'
+                    : game.teamMatchStage === 'searching_opponents'
+                      ? 'جاري البحث...'
+                      : 'بعد اكتمال فريقك'
+                  : 'منتظر...';
 
               return (
                 <div
@@ -552,15 +593,16 @@ export const MatchmakingSearchModal: React.FC<MatchmakingSearchModalProps> = ({
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300/85" aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1 text-right">
-                    <p className="text-[11px] font-bold text-purple-200/85">مقعد {idx + 1}</p>
-                    <p className="text-[10px] font-medium text-amber-200/75">منتظر...</p>
+                    <p className="text-[11px] font-bold text-purple-200/85">{emptyLabel}</p>
+                    <p className="text-[10px] font-medium text-amber-200/75">{emptySub}</p>
                   </div>
                 </div>
               );
             })}
           </div>
 
-          {/* Match Mode Cards: Random vs Private Friends */}
+          {/* Match Mode Cards: Random vs Private Friends (hidden for duo-first 2v2 team matchmaking) */}
+          {game.teamMode !== 'teams' && (
           <div className="relative z-10 mt-3.5 grid grid-cols-2 gap-2.5">
             {/* Random Match Card */}
             <button
@@ -620,6 +662,7 @@ export const MatchmakingSearchModal: React.FC<MatchmakingSearchModalProps> = ({
               </div>
             </button>
           </div>
+          )}
 
           {/* Friend Invite Drawer (Always available for host, auto-opened in Private mode) */}
           {isHost && onInviteFriend && invitableFriends.length > 0 && (
@@ -683,7 +726,7 @@ export const MatchmakingSearchModal: React.FC<MatchmakingSearchModalProps> = ({
               <GoldLightningSvg className="h-4 w-4 shrink-0" />
               <span>رسوم دخول المباراة :</span>
               <span className="font-mono-num font-black text-amber-300">
-                {entryFee > 0 ? `${entryFee} ماس` : '0 ماس (مجانية)'}
+                {entryFee > 0 ? `${entryFee.toLocaleString('en-US')} ذهب` : '0 ذهب (مجانية)'}
               </span>
             </div>
             <span
@@ -746,7 +789,7 @@ export const MatchmakingSearchModal: React.FC<MatchmakingSearchModalProps> = ({
           {/* Subtle Host Quick-Start Options (Instant Bot Fill / Start Now) */}
           {isHost && (
             <div className="relative z-10 mt-2.5 flex flex-wrap items-center justify-center gap-2">
-              {onStartNow && joinedCount >= 2 && joinedCount < maxPlayers && (
+              {onStartNow && game.teamMode !== 'teams' && joinedCount >= 2 && joinedCount < maxPlayers && (
                 <button
                   type="button"
                   disabled={busyAction !== null}

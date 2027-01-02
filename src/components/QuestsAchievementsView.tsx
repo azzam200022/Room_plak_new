@@ -552,50 +552,6 @@ export const QuestsAchievementsView: React.FC<QuestsAchievementsViewProps> = ({
               </div>
             );
           })}
-
-          {/* الهدايا المستلمة */}
-          <section
-            data-testid="quests-received-gifts"
-            className="rounded-2xl border border-[#d6a94f]/35 bg-[linear-gradient(180deg,rgba(48,18,88,0.88)_0%,rgba(28,10,56,0.95)_100%)] p-3.5"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-1.5 text-xs font-black text-amber-100">
-                <Gift className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                <span>الهدايا المستلمة</span>
-              </h3>
-              <span className="font-mono-num text-[11px] font-bold text-amber-200/85">
-                {effectiveGiftsLoading ? '...' : `${effectiveReceivedGifts.length} نوع`}
-              </span>
-            </div>
-            {effectiveReceivedGifts.length === 0 ? (
-              <p className="mt-2.5 py-3 text-center text-[11px] text-purple-200/70">
-                {effectiveGiftsLoading ? 'جاري تحميل الهدايا...' : 'لم تستلم هدايا بعد.'}
-              </p>
-            ) : (
-              <div className="mt-2.5 grid grid-cols-4 gap-2">
-                {effectiveReceivedGifts.map((g) => (
-                  <div
-                    key={g.giftId}
-                    className="flex flex-col items-center rounded-xl border border-[#d8ab52]/25 bg-[#15062d]/85 px-1.5 py-2 text-center"
-                  >
-                    <GiftSvg
-                      giftId={g.giftId}
-                      imageUrl={g.imageUrl}
-                      alt={g.giftName}
-                      fillMode={g.imageUrl ? 'cover' : 'contain'}
-                      className={g.imageUrl ? 'h-10 w-10 rounded-lg' : 'h-9 w-9'}
-                    />
-                    <span className="mt-1 w-full truncate text-[9.5px] font-bold text-white">
-                      {g.giftName}
-                    </span>
-                    <span className="font-mono-num mt-0.5 text-[10px] font-black text-amber-300">
-                      ×{g.count.toLocaleString('en-US')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
         </div>
       ) : snapshot ? (
         <div className="space-y-2.5">

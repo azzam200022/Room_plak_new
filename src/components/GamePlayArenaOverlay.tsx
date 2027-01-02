@@ -80,6 +80,7 @@ import {
   type CameraPreset,
   type SceneClickAction,
 } from './ThreeGameStage';
+import { TukTukShoveArena } from './TukTukShoveArena';
 
 class WebGLSafeBoundary extends Component<
   { children: ReactNode },
@@ -199,6 +200,7 @@ const GAME_TITLES: Record<RoomGameType, string> = {
   snakes_ladders: 'الحية والدرج 3D',
   chess: 'الشطرنج 3D',
   uno: 'أونو 3D',
+  tuk_tuk_shove: 'دفرة التكتك',
 };
 
 const UNO_COLOR_STYLES: Record<
@@ -2865,7 +2867,17 @@ export function GamePlayArenaOverlay({
               onNextRound={() => void runAction({ type: 'next_round' })}
             />
           );
-        })() : (
+        })() : game.gameType === 'tuk_tuk_shove' ? (
+          <TukTukShoveArena
+            game={game}
+            currentUid={currentUser.uid}
+            spectatorCount={spectatorCount}
+            onLaunch={(dx, dy, power) => {
+              void onPerformAction(game.id, { type: 'launch', dx, dy, power });
+            }}
+            onLeave={handleRequestExitOrForfeit}
+          />
+        ) : (
           <WebGLSafeBoundary>
             <ThreeGameStage
               game={game}
@@ -2926,7 +2938,7 @@ export function GamePlayArenaOverlay({
         )}
 
         {/* Top Translucent Compact HUD (3D Stage Games) */}
-        {game.gameType !== 'domino' && (
+        {game.gameType !== 'domino' && game.gameType !== 'tuk_tuk_shove' && (
         <header
           ref={topHudRef}
           className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-1.5 p-2 sm:p-2.5"
@@ -3519,7 +3531,9 @@ export function GamePlayArenaOverlay({
                         ? 'لاعبين جاهزين · رقعة شطرنج ثابتة 3D'
                         : game.gameType === 'snakes_ladders'
                           ? 'لاعبين جاهزين · طاولة ثابتة وتغيير الزاوية من زر الكاميرا'
-                          : 'لاعبين جاهزين · اسحب المشهد لتجربة الكاميرا 3D'}
+                          : game.gameType === 'tuk_tuk_shove'
+                            ? 'لاعبين جاهزين · اسحب التكتك للخلف لدفع المنافسين عن الجسر'
+                            : 'لاعبين جاهزين · اسحب المشهد لتجربة الكاميرا 3D'}
                     </p>
                   </div>
                 </div>
@@ -4507,7 +4521,7 @@ export function GamePlayArenaOverlay({
         })()}
 
         {/* Bottom Collapsible Tactile Controls Dock (3D Stage Games) */}
-        {game.gameType !== 'domino' && game.status === 'playing' && !showResultBoard && (
+        {game.gameType !== 'domino' && game.gameType !== 'tuk_tuk_shove' && game.status === 'playing' && !showResultBoard && (
           <div
             ref={bottomDockRef}
             className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-2.5 pb-2.5 sm:px-3 sm:pb-3"

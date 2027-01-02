@@ -12,6 +12,7 @@ import type {
   RoomGameType,
   RoomSeat,
   ThrowablePlayEvent,
+  TukTukGameMode,
   UserProfile,
 } from '../types';
 import { GameEmblemSvg } from './GameEmblemSvg';
@@ -49,7 +50,12 @@ interface GameTableModalProps {
   onCreateGame: (
     gameType: RoomGameType,
     maxPlayers?: 2 | 4,
-    matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
+    matchConfig?: {
+      matchMode?: DominoMatchMode;
+      targetPoints?: number;
+      teamMode?: 'solo' | 'teams';
+      tukTukMode?: TukTukGameMode;
+    }
   ) => Promise<{ ok: boolean; error?: string }>;
   onJoinGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
   onStartGame: (gameId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -101,6 +107,12 @@ const ROOM_3D_GAMES: Array<{
   subtitle: string;
   playersRange: string;
 }> = [
+  {
+    type: 'tuk_tuk_shove',
+    title: 'دفرة التكتك',
+    subtitle: 'ادفع المنافسين عن جسر دجلة الدائري قبل تقلصه!',
+    playersRange: '1v1 / 2v2 / 4 FFA',
+  },
   {
     type: 'domino',
     title: 'الدومينو 3D',
@@ -172,6 +184,7 @@ export function GameTableModal({
   const [selectedTeamMode, setSelectedTeamMode] = useState<'solo' | 'teams'>('solo');
   const [dominoMatchMode, setDominoMatchMode] = useState<DominoMatchMode>('points');
   const [dominoTargetPoints, setDominoTargetPoints] = useState<101 | 201>(101);
+  const [tukTukMode, setTukTukMode] = useState<TukTukGameMode>('fast');
 
   if (!isOpen) return null;
 
@@ -447,6 +460,36 @@ export function GameTableModal({
           </div>
         </div>
 
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e3b94b]/20 bg-[#150d2d]/90 px-3 py-2">
+          <span className="text-[11px] font-extrabold text-amber-200">نظام دفرة التكتك</span>
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-0.5">
+            {(
+              [
+                ['fast', 'سريع (سقوط وخسارة)'],
+                ['classic', 'كلاسيكي (10 سقطات)'],
+              ] as const
+            ).map(([mVal, label]) => (
+              <button
+                key={mVal}
+                type="button"
+                data-testid={`room-tuktuk-mode-${mVal}`}
+                onClick={() => {
+                  gameSoundFx.unlock();
+                  gameSoundFx.playUiTap();
+                  setTukTukMode(mVal);
+                }}
+                className={`min-h-[28px] rounded-lg px-2.5 text-[10.5px] font-black transition-all ${
+                  tukTukMode === mVal
+                    ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-[#190934] shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="mt-3 grid grid-cols-1 gap-2.5">
           {ROOM_3D_GAMES.map((card) => {
             const effectiveMax: 2 | 4 = card.type === 'chess' ? 2 : selectedMaxPlayers;
@@ -471,6 +514,7 @@ export function GameTableModal({
                         ...(card.type === 'domino'
                           ? { matchMode: dominoMatchMode, targetPoints: dominoTargetPoints }
                           : {}),
+                        ...(card.type === 'tuk_tuk_shove' ? { tukTukMode } : {}),
                       }
                     );
                     setBusy(false);

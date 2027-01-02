@@ -440,7 +440,12 @@ export function createGameApi(
   roomId: string,
   gameType: RoomGameType,
   maxPlayers?: 2 | 4,
-  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
+  matchConfig?: {
+    matchMode?: DominoMatchMode;
+    targetPoints?: number;
+    teamMode?: 'solo' | 'teams';
+    tukTukMode?: 'fast' | 'classic';
+  }
 ) {
   return apiFetch<{ ok: true; game: RoomGameState }>(`/api/rooms/${encodeURIComponent(roomId)}/games`, uid, {
     method: 'POST',
@@ -517,7 +522,8 @@ export function matchmakeOnlineGameApi(
     matchMode?: DominoMatchMode;
     targetPoints?: number;
     teamMode?: 'solo' | 'teams';
-    stakeCurrency?: 'coins' | 'gems';
+    tukTukMode?: 'fast' | 'classic';
+    stakeCurrency?: 'coins';
     entryFee?: number;
   }
 ) {
@@ -535,7 +541,12 @@ export function startOnlinePracticeGameApi(
   uid: string,
   gameType: RoomGameType,
   maxPlayers?: 2 | 4,
-  matchConfig?: { matchMode?: DominoMatchMode; targetPoints?: number; teamMode?: 'solo' | 'teams' }
+  matchConfig?: {
+    matchMode?: DominoMatchMode;
+    targetPoints?: number;
+    teamMode?: 'solo' | 'teams';
+    tukTukMode?: 'fast' | 'classic';
+  }
 ) {
   return apiFetch<{ ok: true; game: RoomGameState }>(
     '/api/online-games/practice',
@@ -566,8 +577,10 @@ export function challengeFriendGameApi(
     matchMode?: DominoMatchMode;
     targetPoints?: number;
     teamMode?: 'solo' | 'teams';
+    tukTukMode?: 'fast' | 'classic';
     stakeCurrency?: CurrencyType;
     entryFee?: number;
+    isTeamPartnerInvite?: boolean;
   }
 ) {
   return apiFetch<{ ok: true; invite: OnlineGameInvite; game: RoomGameState; user?: UserProfile }>(
@@ -615,7 +628,13 @@ export function respondOnlineGameInviteApi(
   inviteId: string,
   decision: 'accepted' | 'declined'
 ) {
-  return apiFetch<{ ok: true; invite: OnlineGameInvite; game?: RoomGameState }>(
+  return apiFetch<{
+    ok: true;
+    invite: OnlineGameInvite;
+    game?: RoomGameState;
+    mergedFromGameId?: string;
+    user?: UserProfile;
+  }>(
     `/api/online-games/invites/${encodeURIComponent(inviteId)}/respond`,
     uid,
     {
